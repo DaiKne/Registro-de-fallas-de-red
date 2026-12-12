@@ -84,6 +84,10 @@
   margin-bottom: 20px;
 }
 
+.kpi-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .kpi-card {
   background: var(--bg-card);
   border: 1px solid var(--border-subtle);
@@ -1134,6 +1138,11 @@ summary {
 
 .ev-status {
   font-weight: 700;
+}
+
+.ev-time {
+  color: var(--text-secondary);
+  font-weight: 500;
 }
 
 .ev-status.inicio {

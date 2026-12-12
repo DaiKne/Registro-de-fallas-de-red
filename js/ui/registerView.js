@@ -2,6 +2,7 @@ import { normalizeSearchText } from '../domain/olt.js';
 import {
   buildActionDate,
   calculateDuration,
+  extractCorrelativo,
   formatEventId,
   getDefaultObservation,
   getLocalDateKey,
@@ -437,7 +438,11 @@ async function handleRegister(onEventRegistered) {
     closeRegisterModal();
 
     showToast(`${normalized.id} registrado`, 'check-circle');
-    onEventRegistered(normalized);
+    onEventRegistered({
+      ...normalized,
+      corr: refCheck.corr || extractCorrelativo(normalized.id),
+      ...(isFollowUp ? { ultimaObservacionActualizacion: newObsText } : {}),
+    });
   } finally {
     isSubmitting = false;
     if (btn) btn.disabled = false;

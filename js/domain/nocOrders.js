@@ -15,6 +15,8 @@ export const NOC_OBSERVATION_KEYWORDS = [
   'SOPORTE L1 Y L2 (NOC)',
 ];
 
+export const NOC_EXPIRED_THRESHOLD_MINUTES = 15;
+
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
@@ -86,10 +88,23 @@ function parseOrderDateMs(fecha) {
   return -Infinity;
 }
 
-function parseElapsedMinutes(raw) {
+/**
+ * Parses an elapsed duration string into total minutes, returning null when empty or unparseable.
+ */
+export function parseElapsedMinutes(raw) {
   const clean = normalizeSearchText(raw);
-  if (!clean) return Infinity;
-  const unitRe = /(\d+(?:[.,]\d+)?)\s*(sem(?:ana)?s?|dias?|h(?:oras?)?|min(?:utos?)?|seg(?:undos?)?)/g;
+  if (!clean) return null;
+
+  const hhmm = clean.match(/^(\d{1,3}):(\d{2})(?::(\d{2}))?$/);
+  if (hhmm) {
+    const hours = Number(hhmm[1]);
+    const minutes = Number(hhmm[2]);
+    const seconds = hhmm[3] !== undefined ? Number(hhmm[3]) : 0;
+    return hours * 60 + minutes + seconds / 60;
+  }
+
+  const unitRe =
+    /(\d+(?:[.,]\d+)?)\s*(sem(?:ana)?s?|d(?:ia)?s?|h(?:oras?)?|min(?:utos?)?|m|seg(?:undos?)?)(?![a-z])/g;
   let total = 0;
   let matched = false;
   let match;
@@ -99,12 +114,67 @@ function parseElapsedMinutes(raw) {
     if (!Number.isFinite(value)) continue;
     const unit = match[2];
     if (unit.startsWith('sem')) total += value * 10080;
-    else if (unit.startsWith('dia')) total += value * 1440;
+    else if (unit.startsWith('d')) total += value * 1440;
     else if (unit.startsWith('h')) total += value * 60;
-    else if (unit.startsWith('min')) total += value;
+    else if (unit.startsWith('min') || unit === 'm') total += value;
     else if (unit.startsWith('seg')) total += value / 60;
   }
-  return matched ? total : Infinity;
+  if (matched) return total;
+
+  if (/^\d+(?:[.,]\d+)?$/.test(clean)) {
+    const numeric = Number(clean.replace(',', '.'));
+    return Number.isFinite(numeric) ? numeric : null;
+  }
+
+  return null;
+}
+
+/**
+ * Formats an elapsed duration string into whole minutes ("X min"), preserving unparseable strings.
+ */
+export function formatElapsedMinutes(raw) {
+  const parsed = parseElapsedMinutes(raw);
+  if (parsed === null) {
+    return String(raw ?? '').trim();
+  }
+  return `${Math.max(0, Math.floor(parsed))} min`;
+}
+
+/**
+ * Resolves the SLA bucket and Spanish label for an order using the 15-minute threshold.
+ */
+export function resolveNocOrderSla(
+  order,
+  { thresholdMinutes = NOC_EXPIRED_THRESHOLD_MINUTES } = {}
+) {
+  const elapsed = parseElapsedMinutes(order?.tiempoTranscurrido);
+  if (elapsed !== null) {
+    return Math.floor(elapsed) >= thresholdMinutes
+      ? { sla: 'danger', slaLabel: 'Vencida' }
+      : { sla: 'ok', slaLabel: 'Con tiempo' };
+  }
+  const rawSla = order?.sla;
+  if (rawSla === 'danger') {
+    return { sla: 'danger', slaLabel: 'Vencida' };
+  }
+  if (rawSla === 'ok' || rawSla === 'warning') {
+    return { sla: 'ok', slaLabel: 'Con tiempo' };
+  }
+  return { sla: 'unknown', slaLabel: 'Sin indicador' };
+}
+
+/**
+ * Normalizes an order's elapsed time (in minutes) and SLA indicator for NOC UI consumption.
+ */
+export function normalizeNocOrderForView(order = {}) {
+  const safeOrder = order && typeof order === 'object' ? order : {};
+  const { sla, slaLabel } = resolveNocOrderSla(safeOrder);
+  return {
+    ...safeOrder,
+    tiempoTranscurrido: formatElapsedMinutes(safeOrder.tiempoTranscurrido),
+    sla,
+    slaLabel,
+  };
 }
 
 function extractOrderNumber(nroOrden) {
@@ -123,8 +193,8 @@ export function sortNocOrdersNewestFirst(orders = []) {
     const dateDiff = parseOrderDateMs(b?.fechaOrden) - parseOrderDateMs(a?.fechaOrden);
     if (dateDiff !== 0 && !Number.isNaN(dateDiff)) return dateDiff;
 
-    const elapsedA = parseElapsedMinutes(a?.tiempoTranscurrido);
-    const elapsedB = parseElapsedMinutes(b?.tiempoTranscurrido);
+    const elapsedA = parseElapsedMinutes(a?.tiempoTranscurrido) ?? Infinity;
+    const elapsedB = parseElapsedMinutes(b?.tiempoTranscurrido) ?? Infinity;
     if (elapsedA !== elapsedB) return elapsedA - elapsedB;
 
     const numDiff = extractOrderNumber(b?.nroOrden) - extractOrderNumber(a?.nroOrden);
@@ -145,15 +215,13 @@ export function computeNocOrderStats(orders = []) {
   const stats = {
     total: list.length,
     ok: 0,
-    warning: 0,
     danger: 0,
     unknown: 0,
   };
 
   for (const order of list) {
-    const sla = order?.sla;
+    const { sla } = resolveNocOrderSla(order);
     if (sla === 'ok') stats.ok += 1;
-    else if (sla === 'warning') stats.warning += 1;
     else if (sla === 'danger') stats.danger += 1;
     else stats.unknown += 1;
   }
@@ -197,7 +265,7 @@ export function filterNocOrders(
   const words = normalizeSearchText(query).split(' ').filter(Boolean);
 
   return list.filter((order) => {
-    if (cleanSla && order?.sla !== cleanSla) return false;
+    if (cleanSla && resolveNocOrderSla(order).sla !== cleanSla) return false;
     if (cleanFranq && String(order?.franquicia ?? '').trim() !== cleanFranq) return false;
     if (cleanTipo && String(order?.tipoOrden ?? '').trim() !== cleanTipo) return false;
 
@@ -230,7 +298,8 @@ export function filterNocOrders(
 /**
  * Formats a plain-text summary of a SaePlus order suitable for clipboard sharing.
  */
-export function formatNocOrderSummary(order = {}) {
+export function formatNocOrderSummary(rawOrder = {}) {
+  const order = normalizeNocOrderForView(rawOrder);
   const location = [order.franquicia, order.ciudad, order.sector]
     .map((v) => String(v ?? '').trim())
     .filter(Boolean)

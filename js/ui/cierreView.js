@@ -1,4 +1,8 @@
-import { escapeHtml, formatCierreReport } from '../domain/formatters.js';
+import {
+  escapeHtml,
+  formatCierreReport,
+  getCierreEventTimeInfo,
+} from '../domain/formatters.js';
 import { getCierreCandidateEvents, getStatusClass } from '../domain/records.js';
 import { saveCierreJornada } from '../services/api.js';
 import { getConsolidated, store } from '../state/store.js';
@@ -9,7 +13,9 @@ let currentCandidates = [];
 function renderCierreItem(r, checked) {
   const statusClass = getStatusClass(r.estado);
   const ticketLabel = r.ticket ? ` · ${escapeHtml(r.ticket)}` : '';
-  return `<label class="ev-item"><input type="checkbox" value="${escapeHtml(r.corr)}" data-estado="${escapeHtml(r.estado)}"${checked ? ' checked' : ''}><span class="ev-item-body"><b>${escapeHtml(r.id)}</b> · <span class="ev-status ${statusClass}">${escapeHtml(r.estado)}</span> · ${escapeHtml(r.tipoFalla)} en ${escapeHtml(r.olt)}${ticketLabel}</span></label>`;
+  const { summaryLabel } = getCierreEventTimeInfo(r);
+  const timeLabel = summaryLabel ? ` · <span class="ev-time">${escapeHtml(summaryLabel)}</span>` : '';
+  return `<label class="ev-item"><input type="checkbox" value="${escapeHtml(r.corr)}" data-estado="${escapeHtml(r.estado)}"${checked ? ' checked' : ''}><span class="ev-item-body"><b>${escapeHtml(r.id)}</b> · <span class="ev-status ${statusClass}">${escapeHtml(r.estado)}</span> · ${escapeHtml(r.tipoFalla)} en ${escapeHtml(r.olt)}${ticketLabel}${timeLabel}</span></label>`;
 }
 
 function renderCierreEventList({ preserveSelection = false } = {}) {

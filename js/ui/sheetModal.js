@@ -222,7 +222,11 @@ async function handleSaveSheet(onSaved, onConflict) {
 
     showToast(`${normalized.id} sincronizado`, 'check-circle');
     if (typeof onSaved === 'function') {
-      onSaved({ ...normalized, corr: targetCorr });
+      onSaved({
+        ...normalized,
+        corr: targetCorr,
+        ultimaObservacionActualizacion: newObsText,
+      });
     }
   } finally {
     isSaving = false;

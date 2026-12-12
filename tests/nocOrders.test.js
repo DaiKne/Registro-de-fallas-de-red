@@ -3,13 +3,18 @@ import assert from 'node:assert/strict';
 import {
   NOC_ALLOWED_GROUPS,
   NOC_EXCLUDED_GROUPS,
+  NOC_EXPIRED_THRESHOLD_MINUTES,
   NOC_OBSERVATION_KEYWORDS,
   computeNocOrderStats,
   extractNocFilterOptions,
   filterNocOrders,
   filterNocScopedOrders,
+  formatElapsedMinutes,
   formatNocOrderSummary,
   isNocRelevantOrder,
+  normalizeNocOrderForView,
+  parseElapsedMinutes,
+  resolveNocOrderSla,
   sortNocOrdersNewestFirst,
 } from '../js/domain/nocOrders.js';
 
@@ -31,9 +36,9 @@ const SAMPLE_ORDERS = [
     grupoTrabajo: 'CUADRILLA 1',
     razon: '',
     tiempoAtencion: '24 horas',
-    tiempoTranscurrido: '4 horas',
-    sla: 'warning',
-    slaLabel: 'Por vencer',
+    tiempoTranscurrido: '10 min',
+    sla: 'ok',
+    slaLabel: 'Con tiempo',
     hasRejections: false,
   },
   {
@@ -75,30 +80,66 @@ const SAMPLE_ORDERS = [
     grupoTrabajo: 'CUADRILLA 2',
     razon: '',
     tiempoAtencion: '48 horas',
-    tiempoTranscurrido: '1 hora',
-    sla: 'ok',
-    slaLabel: 'Con tiempo',
+    tiempoTranscurrido: '4 horas',
+    sla: 'danger',
+    slaLabel: 'Vencida',
     hasRejections: false,
   },
 ];
 
 describe('nocOrders domain helpers', () => {
-  it('computeNocOrderStats counts total and each SLA bucket accurately', () => {
+  it('computeNocOrderStats counts total and each SLA bucket without warning/Por vencer', () => {
     assert.deepEqual(computeNocOrderStats(SAMPLE_ORDERS), {
       total: 3,
       ok: 1,
-      warning: 1,
-      danger: 1,
+      danger: 2,
       unknown: 0,
     });
 
     assert.deepEqual(computeNocOrderStats([{ sla: 'weird' }]), {
       total: 1,
       ok: 0,
-      warning: 0,
       danger: 0,
       unknown: 1,
     });
+  });
+
+  it('converts elapsed durations into minutes and applies the 15-minute expiration threshold', () => {
+    assert.equal(NOC_EXPIRED_THRESHOLD_MINUTES, 15);
+    assert.equal(parseElapsedMinutes('0 horas'), 0);
+    assert.equal(parseElapsedMinutes('1 hora 30 min'), 90);
+    assert.equal(parseElapsedMinutes('00:14:00'), 14);
+    assert.equal(parseElapsedMinutes(''), null);
+
+    assert.equal(formatElapsedMinutes('0 horas'), '0 min');
+    assert.equal(formatElapsedMinutes('1 hora'), '60 min');
+    assert.equal(formatElapsedMinutes('4 horas'), '240 min');
+    assert.equal(formatElapsedMinutes('1 hora 30 min'), '90 min');
+    assert.equal(formatElapsedMinutes('00:14:00'), '14 min');
+    assert.equal(formatElapsedMinutes(''), '');
+
+    assert.deepEqual(resolveNocOrderSla({ tiempoTranscurrido: '14 min' }), {
+      sla: 'ok',
+      slaLabel: 'Con tiempo',
+    });
+    assert.deepEqual(resolveNocOrderSla({ tiempoTranscurrido: '15 min' }), {
+      sla: 'danger',
+      slaLabel: 'Vencida',
+    });
+    assert.deepEqual(resolveNocOrderSla({ tiempoTranscurrido: '', sla: 'warning' }), {
+      sla: 'ok',
+      slaLabel: 'Con tiempo',
+    });
+
+    const normalized = normalizeNocOrderForView({
+      nroOrden: 'WM900',
+      tiempoTranscurrido: '2 horas',
+      sla: 'warning',
+      slaLabel: 'Por vencer',
+    });
+    assert.equal(normalized.tiempoTranscurrido, '120 min');
+    assert.equal(normalized.sla, 'danger');
+    assert.equal(normalized.slaLabel, 'Vencida');
   });
 
   it('extractNocFilterOptions deduplicates, ignores empty strings, and sorts Spanish alphabetically', () => {
@@ -113,7 +154,8 @@ describe('nocOrders domain helpers', () => {
   });
 
   it('filterNocOrders filters by sla, franquicia, tipo, and accent-/case-insensitive query', () => {
-    assert.equal(filterNocOrders(SAMPLE_ORDERS, { sla: 'danger' }).length, 1);
+    assert.equal(filterNocOrders(SAMPLE_ORDERS, { sla: 'danger' }).length, 2);
+    assert.equal(filterNocOrders(SAMPLE_ORDERS, { sla: 'ok' }).length, 1);
     assert.equal(filterNocOrders(SAMPLE_ORDERS, { franquicia: 'WAVE MGTA' }).length, 2);
     assert.equal(
       filterNocOrders(SAMPLE_ORDERS, { tipo: 'ORDEN MIGRACION WAVE' })[0].nroOrden,
@@ -129,14 +171,15 @@ describe('nocOrders domain helpers', () => {
     assert.equal(reasonMatch[0].nroOrden, 'WM18790');
   });
 
-  it('formatNocOrderSummary formats plain text summary without HTML', () => {
-    const text = formatNocOrderSummary(SAMPLE_ORDERS[0]);
-    assert.match(text, /WM18778/);
-    assert.match(text, /WM001867/);
-    assert.match(text, /Por vencer/);
-    assert.match(text, /ORDEN DE SERVICIOS/);
+  it('formatNocOrderSummary formats plain text summary in minutes without Por vencer or HTML', () => {
+    const text = formatNocOrderSummary(SAMPLE_ORDERS[2]);
+    assert.match(text, /WM18801/);
+    assert.match(text, /WM020001/);
+    assert.match(text, /Transcurrido 240 min/);
+    assert.match(text, /SLA: Vencida/);
+    assert.doesNotMatch(text, /Por vencer/);
+    assert.match(text, /ORDEN MIGRACION WAVE/);
     assert.match(text, /WAVE MGTA/);
-    assert.match(text, /Internet lento en sector Raúl Leoni/);
     assert.equal(text.includes('<'), false);
   });
 

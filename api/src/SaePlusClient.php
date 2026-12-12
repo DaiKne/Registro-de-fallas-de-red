@@ -10,11 +10,12 @@ final class SaePlusClient
     private const DEFAULT_EMPRESA = 'wave';
     private const DEFAULT_TIMEOUT_SECONDS = 20;
     private const DEFAULT_MAX_LENGTH = 500;
+    private const EXPIRED_THRESHOLD_MINUTES = 15;
 
     /** @var array<string, array{code: string, label: string}> */
     private const SLA_COLOR_MAP = [
         '#A9D86E' => ['code' => 'ok', 'label' => 'Con tiempo'],
-        '#FCB322' => ['code' => 'warning', 'label' => 'Por vencer'],
+        '#FCB322' => ['code' => 'ok', 'label' => 'Con tiempo'],
         '#FF6C60' => ['code' => 'danger', 'label' => 'Vencida'],
     ];
 
@@ -34,6 +35,55 @@ final class SaePlusClient
         return self::SLA_COLOR_MAP[$hex] ?? ['code' => 'unknown', 'label' => 'Sin indicador'];
     }
 
+    private static function parseElapsedMinutesFromText(string $raw): ?float
+    {
+        $clean = strtolower(trim($raw));
+        if ($clean === '') {
+            return null;
+        }
+        $clean = strtr($clean, [
+            'á' => 'a',
+            'é' => 'e',
+            'í' => 'i',
+            'ó' => 'o',
+            'ú' => 'u',
+            'ü' => 'u',
+        ]);
+
+        if (preg_match('/^(\d{1,3}):(\d{2})(?::(\d{2}))?$/', $clean, $hhmm) === 1) {
+            $hours = (int) $hhmm[1];
+            $minutes = (int) $hhmm[2];
+            $seconds = isset($hhmm[3]) ? (int) $hhmm[3] : 0;
+            return $hours * 60 + $minutes + ($seconds / 60);
+        }
+
+        if (preg_match_all('/(\d+(?:[.,]\d+)?)\s*(sem(?:ana)?s?|d(?:ia)?s?|h(?:oras?)?|min(?:utos?)?|m|seg(?:undos?)?)(?![a-z])/', $clean, $matches, PREG_SET_ORDER) > 0) {
+            $total = 0.0;
+            foreach ($matches as $m) {
+                $value = (float) str_replace(',', '.', $m[1]);
+                $unit = $m[2];
+                if (str_starts_with($unit, 'sem')) {
+                    $total += $value * 10080;
+                } elseif (str_starts_with($unit, 'd')) {
+                    $total += $value * 1440;
+                } elseif (str_starts_with($unit, 'h')) {
+                    $total += $value * 60;
+                } elseif (str_starts_with($unit, 'min') || $unit === 'm') {
+                    $total += $value;
+                } elseif (str_starts_with($unit, 'seg')) {
+                    $total += $value / 60;
+                }
+            }
+            return $total;
+        }
+
+        if (preg_match('/^\d+(?:[.,]\d+)?$/', $clean) === 1) {
+            return (float) str_replace(',', '.', $clean);
+        }
+
+        return null;
+    }
+
     /**
      * @param array<string, mixed> $raw
      * @return array<string, mixed>
@@ -45,6 +95,18 @@ final class SaePlusClient
             $val = $raw[$key] ?? '';
             return is_scalar($val) ? trim((string) $val) : '';
         };
+
+        $rawElapsed = $clean('tiempo_transcurrido');
+        $parsedMinutes = self::parseElapsedMinutesFromText($rawElapsed);
+        if ($parsedMinutes !== null) {
+            $wholeMinutes = max(0, (int) floor($parsedMinutes));
+            $tiempoTranscurrido = $wholeMinutes . ' min';
+            $sla = $wholeMinutes >= self::EXPIRED_THRESHOLD_MINUTES
+                ? ['code' => 'danger', 'label' => 'Vencida']
+                : ['code' => 'ok', 'label' => 'Con tiempo'];
+        } else {
+            $tiempoTranscurrido = $rawElapsed;
+        }
 
         return [
             'idOrden' => $clean('id_orden'),
@@ -63,7 +125,7 @@ final class SaePlusClient
             'grupoTrabajo' => $clean('nombre_grupo'),
             'razon' => $clean('nombre_razon'),
             'tiempoAtencion' => $clean('tiempo_atencion'),
-            'tiempoTranscurrido' => $clean('tiempo_transcurrido'),
+            'tiempoTranscurrido' => $tiempoTranscurrido,
             'sla' => $sla['code'],
             'slaLabel' => $sla['label'],
             'hasRejections' => strtolower($clean('histrech')) === 't',

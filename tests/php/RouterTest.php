@@ -629,7 +629,7 @@ test('Router::dispatch persists and filters cierres via cierres_json_path even w
 
 test('SaePlusClient::parseSlaFromColor and normalizeOrder sanitize and normalize orders', function (): void {
     assertSame(['code' => 'ok', 'label' => 'Con tiempo'], SaePlusClient::parseSlaFromColor("<i style='color:#A9D86E;'></i>"));
-    assertSame(['code' => 'warning', 'label' => 'Por vencer'], SaePlusClient::parseSlaFromColor("<i style='color:#FCB322;'></i>"));
+    assertSame(['code' => 'ok', 'label' => 'Con tiempo'], SaePlusClient::parseSlaFromColor("<i style='color:#FCB322;'></i>"));
     assertSame(['code' => 'danger', 'label' => 'Vencida'], SaePlusClient::parseSlaFromColor("<i style='color:#FF6C60;'></i>"));
     assertSame(['code' => 'unknown', 'label' => 'Sin indicador'], SaePlusClient::parseSlaFromColor('<script>alert(1)</script>'));
 
@@ -656,6 +656,7 @@ test('SaePlusClient::parseSlaFromColor and normalizeOrder sanitize and normalize
     ]);
 
     assertSame('WM1234', $normalized['nroOrden']);
+    assertSame('240 min', $normalized['tiempoTranscurrido']);
     assertSame('danger', $normalized['sla']);
     assertSame('Vencida', $normalized['slaLabel']);
     assertSame(true, $normalized['hasRejections']);

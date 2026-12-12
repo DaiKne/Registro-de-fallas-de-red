@@ -11,9 +11,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=55">
-  <link rel="stylesheet" href="css/layout.css?v=55">
-  <link rel="stylesheet" href="css/components.css?v=55">
+  <link rel="stylesheet" href="css/variables.css?v=57">
+  <link rel="stylesheet" href="css/layout.css?v=57">
+  <link rel="stylesheet" href="css/components.css?v=57">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -211,7 +211,7 @@
         </button>
         <button type="button" class="nav-item" data-go="ticket">
           <svg class="icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>
-          <span>Tickets</span>
+          <span>Reportes</span>
         </button>
         <button type="button" class="nav-item" data-go="cierre">
           <svg class="icon" aria-hidden="true"><use href="#icon-clipboard-list"></use></svg>
@@ -366,7 +366,7 @@
           </div>
         </div>
 
-        <div class="kpi-grid" id="nocKpiGrid"></div>
+        <div class="kpi-grid kpi-grid--3" id="nocKpiGrid"></div>
 
         <div class="panel-card">
           <div class="tab-bar" id="nocChips">
@@ -377,10 +377,6 @@
             <button type="button" class="filter-btn" data-noc-sla="ok">
               <span>Con tiempo</span>
               <span class="tab-count" data-noc-count="ok">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-noc-sla="warning">
-              <span>Por vencer</span>
-              <span class="tab-count" data-noc-count="warning">0</span>
             </button>
             <button type="button" class="filter-btn" data-noc-sla="danger">
               <span>Vencidas</span>
@@ -465,7 +461,7 @@
 
       <section class="page" id="pTicket">
         <div class="page-header">
-          <h1 class="hero-title">Tickets</h1>
+          <h1 class="hero-title">Reportes</h1>
         </div>
 
         <div class="panel-card">
@@ -1024,6 +1020,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=55"></script>
+  <script type="module" src="js/main.js?v=57"></script>
 </body>
 </html>

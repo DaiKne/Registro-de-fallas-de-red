@@ -5,6 +5,7 @@ import {
   getGreeting,
   getStatusPhrase,
   formatTicketText,
+  getCierreEventTimeInfo,
   formatCierreReport,
   getInitials,
   formatFriendlyDate,
@@ -81,9 +82,10 @@ describe('formatters domain logic', () => {
     });
 
     assert.match(finalizacion, /^\*Buenas noches estimados,\*/);
-    assert.match(finalizacion, /🟢 FINALIZACION/);
-    assert.match(finalizacion, /🔹 \*HORA FINALIZACION:\* 19:15/);
+    assert.match(finalizacion, /🟢 FINALIZACIÓN/);
+    assert.match(finalizacion, /🔹 \*HORA DE FINALIZACIÓN:\* 19:15/);
     assert.match(finalizacion, /🔹 \*TARJETA:\* 1/);
+    assert.match(finalizacion, /🔹 \*OBSERVACIÓN:\*\n_Empalme realizado_/);
     assert.match(finalizacion, /🔹 \*ACCIONES IMPLEMENTADAS:\*\n_Se fusionó hilo 4_/);
     assert.match(finalizacion, /Se finaliza evento\. Para su información\.$/);
 
@@ -102,12 +104,82 @@ describe('formatters domain logic', () => {
       observacionActualizacion: 'Cuadrilla en sitio\n\nEmpalme en curso',
     });
 
-    assert.match(trackedUpdate, /🔹 \*FECHA ACTUALIZACIÓN:\* 2026-12-08 11:45:00/);
-    assert.match(trackedUpdate, /🔹 \*OBSERVACIÓN INICIAL:\*\n_Fibra cortada en troncal_/);
+    assert.match(trackedUpdate, /🔵 ACTUALIZACIÓN/);
+    assert.match(trackedUpdate, /🔹 \*FECHA DE ACTUALIZACIÓN:\* 2026-12-08\n🔹 \*HORA DE ACTUALIZACIÓN:\* 11:45/);
+    assert.doesNotMatch(trackedUpdate, /2026-12-08 11:45:00/);
+    assert.doesNotMatch(trackedUpdate, /OBSERVACIÓN INICIAL/);
+    assert.doesNotMatch(trackedUpdate, /Fibra cortada en troncal/);
+    assert.doesNotMatch(trackedUpdate, /Cuadrilla en sitio/);
     assert.match(
       trackedUpdate,
-      /🔹 \*OBSERVACIONES DE ACTUALIZACIÓN:\*\n_Cuadrilla en sitio\n\nEmpalme en curso_/
+      /🔹 \*OBSERVACIÓN DE ACTUALIZACIÓN:\*\n_Empalme en curso_/
     );
+  });
+
+  it('formats multi-line WhatsApp italics, FINALIZACION latest observation only, and edge cases cleanly', () => {
+    const multilineUpdate = formatTicketText({
+      id: 'EV-A-0000105',
+      estado: 'ACTUALIZACION',
+      analista: 'S/A',
+      fecha: '2026-12-08',
+      hora: '9:05:00',
+      fechaActualizacion: '2026-12-08 19:30:00',
+      tipoFalla: 'Corte eléctrico',
+      olt: 'HUB-BLUESKY',
+      tarjeta: '   ',
+      usuarios: '  ',
+      observacionInicial: 'Corte inicial',
+      observacionActualizacion: 'Nota previa',
+      ultimaObservacionActualizacion: 'Primer párrafo de actualización\n\nSegundo párrafo de actualización',
+      acciones: 'Línea 1\n_Línea 2_\n\n\nLínea 3',
+    });
+
+    assert.match(multilineUpdate, /^\*Buenas noches estimados,\*/);
+    assert.doesNotMatch(multilineUpdate, /S\/A/);
+    assert.match(multilineUpdate, /🔹 \*HORA DE INICIO:\* 09:05/);
+    assert.match(multilineUpdate, /🔹 \*FECHA DE ACTUALIZACIÓN:\* 2026-12-08\n🔹 \*HORA DE ACTUALIZACIÓN:\* 19:30/);
+    assert.doesNotMatch(multilineUpdate, /\*TARJETA:\*/);
+    assert.doesNotMatch(multilineUpdate, /\*USUARIOS AFECTADOS:\*/);
+    assert.doesNotMatch(multilineUpdate, /Corte inicial/);
+    assert.doesNotMatch(multilineUpdate, /Nota previa/);
+    assert.match(
+      multilineUpdate,
+      /🔹 \*OBSERVACIÓN DE ACTUALIZACIÓN:\*\n_Primer párrafo de actualización_\n\n_Segundo párrafo de actualización_/
+    );
+    assert.match(
+      multilineUpdate,
+      /🔹 \*ACCIONES IMPLEMENTADAS:\*\n_Línea 1_\n_Línea 2_\n\n_Línea 3_/
+    );
+
+    const finalizedFromHistory = formatTicketText({
+      id: 'EV-F-0000106',
+      estado: 'FINALIZACION',
+      fecha: '2026-12-08',
+      hora: '08:00',
+      horaAccion: '14:15:00',
+      fechaActualizacion: '2026-12-08 14:15:00',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      observacionInicial: 'Corte inicial',
+      observacionActualizacion: 'Cuadrilla en camino\n\nServicio restablecido al 100%',
+    });
+
+    assert.match(finalizedFromHistory, /🔹 \*FECHA DE FINALIZACIÓN:\* 2026-12-08\n🔹 \*HORA DE FINALIZACIÓN:\* 14:15/);
+    assert.doesNotMatch(finalizedFromHistory, /Corte inicial/);
+    assert.doesNotMatch(finalizedFromHistory, /Cuadrilla en camino/);
+    assert.match(finalizedFromHistory, /🔹 \*OBSERVACIÓN:\*\n_Servicio restablecido al 100%_/);
+
+    const emptyObsInicio = formatTicketText({
+      id: 'EV-I-0000107',
+      estado: 'INICIO',
+      fecha: '2026-12-08',
+      hora: '08:00',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      observacion: '',
+    });
+    assert.doesNotMatch(emptyObsInicio, /_undefined_|__/);
+    assert.doesNotMatch(emptyObsInicio, /\*OBSERVACIÓN:\*/);
   });
 
   it('formats cierre report including both active and finalized events using r.estado', () => {
@@ -152,6 +224,92 @@ describe('formatters domain logic', () => {
     );
     assert.doesNotMatch(report, /undefined/);
     assert.match(report, /\*Adicional:\* Seguimiento en curso$/);
+  });
+
+  it('includes start, update, and finalization hours in cierre event summaries and report', () => {
+    const inicioInfo = getCierreEventTimeInfo({
+      estado: 'INICIO',
+      hora: '8:30:00',
+    });
+    assert.deepEqual(inicioInfo, {
+      horaInicio: '08:30',
+      horaEvento: '',
+      actionLabel: '',
+      summaryLabel: 'Inicio: 08:30',
+    });
+
+    const updInfo = getCierreEventTimeInfo({
+      estado: 'ACTUALIZACION',
+      hora: '08:30',
+      horaAccion: '09:40',
+    });
+    assert.deepEqual(updInfo, {
+      horaInicio: '08:30',
+      horaEvento: '09:40',
+      actionLabel: 'Actualización',
+      summaryLabel: 'Inicio: 08:30 · Actualización: 09:40',
+    });
+
+    const finInfo = getCierreEventTimeInfo({
+      estado: 'FINALIZACION',
+      hora: '09:00',
+      fechaActualizacion: '2026-12-12 09:45:00',
+    });
+    assert.deepEqual(finInfo, {
+      horaInicio: '09:00',
+      horaEvento: '09:45',
+      actionLabel: 'Finalización',
+      summaryLabel: 'Inicio: 09:00 · Finalización: 09:45',
+    });
+
+    const report = formatCierreReport({
+      turno: 'Diurno',
+      fecha: '12/12/2026',
+      hora: '15:00:00',
+      proveedor: 'Sin novedades.',
+      antenas: 'Sin novedades.',
+      adicional: '',
+      eventos: [
+        {
+          id: 'EV-I-0000001',
+          estado: 'INICIO',
+          tipoFalla: 'Avería de Red',
+          olt: 'HUB-CARUPANO',
+          hora: '08:30',
+        },
+        {
+          id: 'EV-A-0000002',
+          estado: 'ACTUALIZACION',
+          tipoFalla: 'Afectación OLT',
+          olt: 'OLT6-ZONA1',
+          hora: '08:30',
+          horaAccion: '09:40',
+          tiempoAfectacion: '1 h 10 min',
+        },
+        {
+          id: 'EV-F-0000003',
+          estado: 'FINALIZACION',
+          tipoFalla: 'Corte eléctrico',
+          olt: 'HUB-BLUESKY',
+          hora: '09:00',
+          horaAccion: '09:45',
+          tiempoAfectacion: '45 min',
+        },
+      ],
+    });
+
+    const ev1Block = report.split('\n\n').find((b) => b.includes('EV-I-0000001'));
+    assert.ok(ev1Block);
+    assert.match(ev1Block, /🔹 Hora de inicio: 08:30$/);
+    assert.doesNotMatch(ev1Block, /Hora de actualización|Hora de finalización/);
+    assert.match(
+      report,
+      /EV-A-0000002[\s\S]*🔹 Hora de inicio: 08:30\n🔹 Hora de actualización: 09:40/
+    );
+    assert.match(
+      report,
+      /EV-F-0000003[\s\S]*🔹 Hora de inicio: 09:00\n🔹 Hora de finalización: 09:45/
+    );
   });
 
   it('formats cierre report when only finalized events are selected', () => {

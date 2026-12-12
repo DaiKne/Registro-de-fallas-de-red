@@ -83,6 +83,86 @@ export function mergeRecords(existingRows = [], incomingRows = []) {
 }
 
 /**
+ * Extracts the final non-empty paragraph block from a multi-paragraph observation text.
+ */
+function extractLastParagraph(text) {
+  const normalized = String(text ?? '').replace(/\r\n/g, '\n').trim();
+  if (!normalized) return '';
+  const blocks = normalized
+    .split(/\n[ \t]*\n/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+  return blocks.length ? blocks[blocks.length - 1] : '';
+}
+
+/**
+ * Reconstructs prior accumulated update text from preceding rows in the event history.
+ */
+function extractPriorUpdateHistory(priorRows, observacionInicial) {
+  for (let i = priorRows.length - 1; i >= 0; i--) {
+    const existingHistory = String(priorRows[i]?.observacionActualizacion ?? '').trim();
+    if (existingHistory !== '') {
+      return existingHistory;
+    }
+  }
+
+  const legacyEntries = [];
+  for (const row of priorRows) {
+    const est = String(row?.estado || row?.tipoRegistro || '').trim().toUpperCase();
+    if (est === 'INICIO') continue;
+    const obs = String(row?.observacion ?? '').trim();
+    if (!obs || obs === observacionInicial) continue;
+    legacyEntries.push(obs);
+  }
+  return legacyEntries.join('\n\n');
+}
+
+/**
+ * Extracts only the latest update/finalization observation for WhatsApp ticket display.
+ */
+function extractLatestUpdateObservation(sorted, observacionInicial) {
+  if (!sorted.length) return '';
+  const last = sorted[sorted.length - 1];
+  const lastEstado = String(last?.estado || last?.tipoRegistro || '').trim().toUpperCase();
+  if (lastEstado === 'INICIO') {
+    return '';
+  }
+
+  const lastTracked = String(last?.observacionActualizacion ?? '').trim();
+  if (lastTracked !== '') {
+    const priorHistory = extractPriorUpdateHistory(sorted.slice(0, -1), observacionInicial);
+    if (priorHistory !== '') {
+      if (lastTracked.startsWith(priorHistory)) {
+        const remainder = lastTracked.slice(priorHistory.length).trim();
+        if (remainder !== '') {
+          return remainder;
+        }
+      }
+      return extractLastParagraph(lastTracked);
+    }
+    if (sorted.length > 1) {
+      return lastTracked;
+    }
+    return extractLastParagraph(lastTracked);
+  }
+
+  const lastObs = String(last?.observacion ?? '').trim();
+  if (lastObs !== '' && lastObs !== observacionInicial) {
+    return lastObs;
+  }
+
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const est = String(sorted[i]?.estado || sorted[i]?.tipoRegistro || '').trim().toUpperCase();
+    if (est === 'INICIO') continue;
+    const obs = String(sorted[i]?.observacion ?? '').trim();
+    if (obs !== '' && obs !== observacionInicial) {
+      return obs;
+    }
+  }
+  return '';
+}
+
+/**
  * Groups individual log rows by correlativo and returns consolidated event summaries.
  */
 export function consolidateEvents(rows) {
@@ -139,6 +219,11 @@ export function consolidateEvents(rows) {
       observacionActualizacion = legacyEntries.join('\n\n');
     }
 
+    const ultimaObservacionActualizacion = extractLatestUpdateObservation(
+      sorted,
+      observacionInicial
+    );
+
     return {
       ...base,
       ...last,
@@ -152,6 +237,7 @@ export function consolidateEvents(rows) {
       observacionInicial,
       fechaActualizacion: last.fechaActualizacion || '',
       observacionActualizacion,
+      ultimaObservacionActualizacion,
       corr,
       n: sorted.length,
       dup,
@@ -212,7 +298,10 @@ export function calculateDuration(fecha, horaInicio, horaAccion, fechaAccion = '
   const totalMinutes = Math.floor(diffMs / 60000);
   const hours = Math.floor(totalMinutes / 60);
   const minutes = totalMinutes % 60;
-  return `${hours ? `${hours} hora(s) ` : ''}${minutes ? `${minutes} minuto(s)` : ''}`;
+  const parts = [];
+  if (hours) parts.push(`${hours} hora(s)`);
+  if (minutes) parts.push(`${minutes} minuto(s)`);
+  return parts.join(' ');
 }
 
 /**

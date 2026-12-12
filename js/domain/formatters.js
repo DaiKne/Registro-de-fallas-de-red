@@ -49,60 +49,217 @@ function getStatusEmoji(estado) {
   return '🔵';
 }
 
+function cleanText(value) {
+  if (value === null || value === undefined) return '';
+  return String(value).trim();
+}
+
+function normalizeTicketTime(value) {
+  const str = cleanText(value);
+  if (!str) return '';
+  const match = str.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (match) {
+    return `${match[1].padStart(2, '0')}:${match[2]}`;
+  }
+  return str;
+}
+
+function getEstadoLabel(estado) {
+  if (estado === 'INICIO') return 'INICIO';
+  if (estado === 'ACTUALIZACION') return 'ACTUALIZACIÓN';
+  if (estado === 'FINALIZACION') return 'FINALIZACIÓN';
+  return cleanText(estado).toUpperCase();
+}
+
+function extractLastObservationBlock(value) {
+  const normalized = cleanText(value).replace(/\r\n/g, '\n');
+  if (!normalized) return '';
+  const blocks = normalized
+    .split(/\n[ \t]*\n/)
+    .map((block) => block.trim())
+    .filter(Boolean);
+  return blocks.length ? blocks[blocks.length - 1] : '';
+}
+
+function formatWhatsAppItalic(value) {
+  const normalized = cleanText(value)
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n');
+  if (!normalized) return '';
+  return normalized
+    .split('\n')
+    .map((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return '';
+      const inner =
+        /^_(.+)_$/.test(trimmed) && !trimmed.slice(1, -1).includes('_')
+          ? trimmed.slice(1, -1).trim()
+          : trimmed;
+      return inner ? `_${inner}_` : '';
+    })
+    .join('\n');
+}
+
+function extractActionDateTime(record, estado) {
+  const fechaAct = cleanText(record.fechaActualizacion);
+  const match = fechaAct.match(/^(\d{4}-\d{2}-\d{2})(?:[T ](\d{1,2}:\d{2})(?::\d{2})?)?$/);
+  const dateFromUpdate = match ? match[1] : '';
+  const timeFromUpdate = match && match[2] ? normalizeTicketTime(match[2]) : '';
+  const actionDate =
+    dateFromUpdate ||
+    cleanText(record.fechaAccion) ||
+    (estado === 'FINALIZACION' ? cleanText(record.fechaFinal) : '');
+  const actionTime = normalizeTicketTime(record.horaAccion) || timeFromUpdate;
+  return { actionDate, actionTime };
+}
+
 /**
  * Formats a consolidated or raw event record into the WhatsApp ticket text.
  */
 export function formatTicketText(record) {
   const bullet = '🔹';
-  const icon = getStatusEmoji(record.estado);
-  const phrase = getStatusPhrase(record.estado);
-  const greeting = getGreeting(record.horaAccion || record.hora);
+  const estado = cleanText(record.estado).toUpperCase() || 'INICIO';
+  const estadoLabel = getEstadoLabel(estado);
+  const icon = getStatusEmoji(estado);
+  const phrase = getStatusPhrase(estado);
+  const horaInicio = normalizeTicketTime(record.hora);
+  const { actionDate, actionTime } = extractActionDateTime(record, estado);
+  const greeting = getGreeting(actionTime || horaInicio);
+  const analistaRaw = cleanText(record.analista);
+  const analista = analistaRaw && analistaRaw.toUpperCase() !== 'S/A' ? analistaRaw : '';
+  const id = cleanText(record.id);
+  const fecha = cleanText(record.fecha);
+  const tipoFalla = cleanText(record.tipoFalla);
+  const olt = cleanText(record.olt);
 
-  let header = `${record.analista ? `${record.analista}\n` : ''}*${greeting} estimados,*\n\n`;
-  header += `${phrase.charAt(0).toUpperCase() + phrase.slice(1)}\n*${record.tipoFalla}* en *${record.olt}*\n\n*DATOS ASOCIADOS:*\n\n`;
+  let header = `${analista ? `${analista}\n` : ''}*${greeting} estimados,*\n\n`;
+  header += `${phrase.charAt(0).toUpperCase() + phrase.slice(1)}\n*${tipoFalla}* en *${olt}*\n\n*DATOS ASOCIADOS:*\n\n`;
 
-  let body = `${bullet} *ID EVENTO:* ${record.id}\n${bullet} *FECHA DE INICIO:* ${record.fecha}\n${bullet} *HORA DE INICIO:* ${record.hora}\n${bullet} *ESTADO:* ${icon} ${record.estado}\n${bullet} *TIPO DE FALLA:* ${record.tipoFalla}\n${bullet} *HUB / OLT:* ${record.olt}`;
+  let body = `${bullet} *ID EVENTO:* ${id}\n${bullet} *FECHA DE INICIO:* ${fecha}\n${bullet} *HORA DE INICIO:* ${horaInicio}\n${bullet} *ESTADO:* ${icon} ${estadoLabel}\n${bullet} *TIPO DE FALLA:* ${tipoFalla}\n${bullet} *HUB / OLT:* ${olt}`;
 
-  if (record.estado !== 'INICIO' && record.horaAccion) {
-    body += `\n${bullet} *HORA ${record.estado}:* ${record.horaAccion}`;
-  }
-  if (record.estado !== 'INICIO' && record.fechaActualizacion) {
-    body += `\n${bullet} *FECHA ACTUALIZACIÓN:* ${record.fechaActualizacion}`;
-  }
-  if (record.tarjeta) body += `\n${bullet} *TARJETA:* ${record.tarjeta}`;
-  if (record.pon) body += `\n${bullet} *PON:* ${record.pon}`;
-  if (record.cajaNap) body += `\n${bullet} *CAJA NAP:* ${record.cajaNap}`;
-  if (record.coordenadasNap) body += `\n${bullet} *COORDENADAS NAP/AFT:* ${record.coordenadasNap}`;
-  if (record.tiempoAfectacion) body += `\n${bullet} *T. AFECTACIÓN:* ${record.tiempoAfectacion}`;
-  if (record.usuarios !== '' && record.usuarios !== undefined && record.usuarios !== null) {
-    body += `\n${bullet} *USUARIOS AFECTADOS:* ${record.usuarios}`;
-  }
-  if (record.ticket) body += `\n${bullet} *TICKET:* ${record.ticket}`;
-
-  const updateObs = String(record.observacionActualizacion ?? '').trim();
-  const initialObs = String(record.observacionInicial || record.observacion || '').trim();
-  if (updateObs) {
-    if (initialObs) {
-      body += `\n\n${bullet} *OBSERVACIÓN INICIAL:*\n_${initialObs}_`;
+  if (estado !== 'INICIO') {
+    if (actionDate) {
+      body += `\n${bullet} *FECHA DE ${estadoLabel}:* ${actionDate}`;
     }
-    body += `\n\n${bullet} *OBSERVACIONES DE ACTUALIZACIÓN:*\n_${updateObs}_`;
-  } else {
-    body += `\n\n${bullet} *OBSERVACIÓN:*\n_${record.observacion}_`;
+    if (actionTime) {
+      body += `\n${bullet} *HORA DE ${estadoLabel}:* ${actionTime}`;
+    }
   }
-  if (record.acciones) {
-    body += `\n\n${bullet} *ACCIONES IMPLEMENTADAS:*\n_${record.acciones}_`;
+
+  const tarjeta = cleanText(record.tarjeta);
+  const pon = cleanText(record.pon);
+  const cajaNap = cleanText(record.cajaNap);
+  const coordenadasNap = cleanText(record.coordenadasNap);
+  const tiempoAfectacion = cleanText(record.tiempoAfectacion);
+  const ticket = cleanText(record.ticket);
+
+  if (tarjeta) body += `\n${bullet} *TARJETA:* ${tarjeta}`;
+  if (pon) body += `\n${bullet} *PON:* ${pon}`;
+  if (cajaNap) body += `\n${bullet} *CAJA NAP:* ${cajaNap}`;
+  if (coordenadasNap) body += `\n${bullet} *COORDENADAS NAP/AFT:* ${coordenadasNap}`;
+  if (tiempoAfectacion) body += `\n${bullet} *T. AFECTACIÓN:* ${tiempoAfectacion}`;
+  if (
+    record.usuarios !== '' &&
+    record.usuarios !== undefined &&
+    record.usuarios !== null &&
+    String(record.usuarios).trim() !== ''
+  ) {
+    body += `\n${bullet} *USUARIOS AFECTADOS:* ${cleanText(record.usuarios)}`;
+  }
+  if (ticket) body += `\n${bullet} *TICKET:* ${ticket}`;
+
+  if (estado === 'INICIO') {
+    const obsText = cleanText(record.observacion || record.observacionInicial);
+    if (obsText) {
+      body += `\n\n${bullet} *OBSERVACIÓN:*\n${formatWhatsAppItalic(obsText)}`;
+    }
+  } else if (estado === 'ACTUALIZACION') {
+    const latestUpdate =
+      cleanText(record.ultimaObservacionActualizacion) ||
+      extractLastObservationBlock(record.observacionActualizacion) ||
+      cleanText(record.observacion);
+    if (latestUpdate) {
+      body += `\n\n${bullet} *OBSERVACIÓN DE ACTUALIZACIÓN:*\n${formatWhatsAppItalic(latestUpdate)}`;
+    }
+  } else {
+    const latestObs =
+      cleanText(record.ultimaObservacionActualizacion) ||
+      extractLastObservationBlock(record.observacionActualizacion) ||
+      cleanText(record.observacion);
+    if (latestObs) {
+      body += `\n\n${bullet} *OBSERVACIÓN:*\n${formatWhatsAppItalic(latestObs)}`;
+    }
+  }
+
+  const acciones = cleanText(record.acciones);
+  if (acciones) {
+    body += `\n\n${bullet} *ACCIONES IMPLEMENTADAS:*\n${formatWhatsAppItalic(acciones)}`;
   }
 
   const closing =
-    record.estado === 'FINALIZACION'
+    estado === 'FINALIZACION'
       ? 'Se finaliza evento. Para su información.'
       : 'Se requiere su apoyo para gestionar las acciones necesarias para la atención de la incidencia reportada.';
 
   return `${header}${body}\n\n${closing}`.trim();
 }
 
+function extractTimeFromTimestamp(value) {
+  const str = cleanText(value);
+  if (!str) return '';
+  const match = str.match(/[T ](\d{1,2}):(\d{2})(?::\d{2})?/);
+  if (!match) return '';
+  return `${match[1].padStart(2, '0')}:${match[2]}`;
+}
+
+/**
+ * Extracts normalized start and update/finalization hours for a Cierre de jornada event.
+ */
+export function getCierreEventTimeInfo(record) {
+  const estado = cleanText(record?.estado).toUpperCase();
+  const horaInicio = normalizeTicketTime(record?.hora);
+  const horaEvento =
+    estado !== 'INICIO'
+      ? normalizeTicketTime(record?.horaAccion) ||
+        extractTimeFromTimestamp(record?.fechaActualizacion) ||
+        extractTimeFromTimestamp(record?.timestamp)
+      : '';
+  const actionLabel =
+    estado === 'FINALIZACION'
+      ? 'Finalización'
+      : estado === 'ACTUALIZACION'
+        ? 'Actualización'
+        : '';
+
+  const parts = [];
+  if (horaInicio) {
+    parts.push(`Inicio: ${horaInicio}`);
+  }
+  if (actionLabel && horaEvento) {
+    parts.push(`${actionLabel}: ${horaEvento}`);
+  }
+
+  return {
+    horaInicio,
+    horaEvento,
+    actionLabel,
+    summaryLabel: parts.join(' · '),
+  };
+}
+
 function formatCierreEventItem(r) {
-  return `*${r.tipoFalla} en ${r.olt}*\n🔹 ID EVENTO: ${r.id}\n🔹 Ticket: ${r.ticket || '—'}\n🔹 Usuarios: ${r.usuarios || 0}\n🔹 Estatus: ${r.estado}\n🔹 T. Afectación: ${r.tiempoAfectacion || '—'}`;
+  const { horaInicio, horaEvento } = getCierreEventTimeInfo(r);
+  const estado = cleanText(r?.estado).toUpperCase();
+  let text = `*${r.tipoFalla} en ${r.olt}*\n🔹 ID EVENTO: ${r.id}\n🔹 Ticket: ${r.ticket || '—'}\n🔹 Usuarios: ${r.usuarios || 0}\n🔹 Estatus: ${r.estado}\n🔹 T. Afectación: ${r.tiempoAfectacion || '—'}`;
+  if (horaInicio) {
+    text += `\n🔹 Hora de inicio: ${horaInicio}`;
+  }
+  if (estado === 'ACTUALIZACION' && horaEvento) {
+    text += `\n🔹 Hora de actualización: ${horaEvento}`;
+  } else if (estado === 'FINALIZACION' && horaEvento) {
+    text += `\n🔹 Hora de finalización: ${horaEvento}`;
+  }
+  return text;
 }
 
 /**

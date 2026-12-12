@@ -1,6 +1,7 @@
 import { escapeHtml, formatFriendlyDate, formatTicketText } from '../domain/formatters.js';
 import {
   computeEventStats,
+  extractCorrelativo,
   getAvailableMonths,
   getLocalMonthKey,
   getStatusClass,
@@ -69,10 +70,11 @@ export function openTicketModal({
 }
 
 export function showDirectTicket(text, record = null) {
-  store.selCorr = record?.corr || null;
+  const corr = record?.corr || extractCorrelativo(record?.id) || null;
+  store.selCorr = corr;
   renderTicketTable();
-  const consolidated = record?.corr
-    ? getConsolidated().find((x) => x.corr === record.corr) || record
+  const consolidated = corr
+    ? getConsolidated().find((x) => x.corr === corr) || record
     : record;
   openTicketModal({
     title: record ? `Ticket · ${record.id}` : 'Ticket generado',

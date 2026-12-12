@@ -5,7 +5,9 @@ import {
   extractNocFilterOptions,
   filterNocOrders,
   filterNocScopedOrders,
+  formatElapsedMinutes,
   formatNocOrderSummary,
+  normalizeNocOrderForView,
   sortNocOrdersNewestFirst,
 } from '../domain/nocOrders.js';
 import { fetchNocOrdenes } from '../services/api.js';
@@ -57,14 +59,12 @@ function getOrderKey(order) {
 
 function getSlaIcon(sla) {
   if (sla === 'ok') return 'check-circle';
-  if (sla === 'warning') return 'clock';
   if (sla === 'danger') return 'alert-triangle';
   return 'activity';
 }
 
 function getSlaStatusClass(sla) {
   if (sla === 'ok') return 'finalizacion';
-  if (sla === 'warning') return 'inicio';
   if (sla === 'danger') return 'danger';
   return 'actualizacion';
 }
@@ -101,7 +101,6 @@ function updateNocTabCounts(stats) {
   const map = {
     '': stats.total,
     ok: stats.ok,
-    warning: stats.warning,
     danger: stats.danger,
   };
   document.querySelectorAll('#nocChips [data-noc-count]').forEach((el) => {
@@ -117,7 +116,6 @@ function renderNocKpiCards(stats) {
   const cards = [
     { sla: '', icon: 'clipboard-list', dark: false, value: stats.total, label: 'Total órdenes' },
     { sla: 'ok', icon: 'check-circle', dark: false, value: stats.ok, label: 'Con tiempo' },
-    { sla: 'warning', icon: 'clock', dark: false, value: stats.warning, label: 'Por vencer' },
     { sla: 'danger', icon: 'alert-triangle', dark: true, value: stats.danger, label: 'Vencidas' },
   ];
 
@@ -201,7 +199,7 @@ function renderNocRow(order) {
 
   const tipoLabel = [order.tipoOrden, order.detalleTipoOrden].filter(Boolean).join(' · ') || '—';
   const grupoLabel = order.grupoTrabajo || 'Sin asignar';
-  const tiempoText = escapeHtml(order.tiempoTranscurrido || '—');
+  const tiempoText = escapeHtml(formatElapsedMinutes(order.tiempoTranscurrido) || '—');
 
   return `<div class="noc-row ${isSelected ? 'selected' : ''}" data-noc-order="${orderIdAttr}">
     <div class="report-main-cell">
@@ -344,7 +342,7 @@ export function openNocOrderDetail(orderKey) {
       ['Fecha creación', order.fechaOrden || '—'],
       ['Fecha compromiso', order.fechaCompromiso || '—'],
       ['Tiempo atención', order.tiempoAtencion || '—'],
-      ['Tiempo transcurrido', order.tiempoTranscurrido || '—'],
+      ['Tiempo transcurrido', formatElapsedMinutes(order.tiempoTranscurrido) || '—'],
       ['Razón', order.razon || '—'],
     ];
 
@@ -422,7 +420,9 @@ export async function loadNocOrders({ manual = false, forceRefresh = false } = {
   try {
     const res = await fetchOrdersFn(store.apiBaseUrl, { refresh: forceRefresh });
     const rawOrders = Array.isArray(res?.data) ? res.data : [];
-    const scopedOrders = sortNocOrdersNewestFirst(filterNocScopedOrders(rawOrders));
+    const scopedOrders = sortNocOrdersNewestFirst(
+      filterNocScopedOrders(rawOrders).map(normalizeNocOrderForView)
+    );
     orders = scopedOrders;
     totalCount = scopedOrders.length;
     truncated = Boolean(res?.truncated);

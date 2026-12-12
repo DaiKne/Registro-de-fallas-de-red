@@ -628,7 +628,7 @@ function createMockDocument() {
   }
 
   const nocChipsEl = elements.get('nocChips');
-  for (const key of ['', 'ok', 'warning', 'danger']) {
+  for (const key of ['', 'ok', 'danger']) {
     const btn = createMockElement('button');
     btn.classList.add('filter-btn');
     if (key === '') btn.classList.add('active');
@@ -906,11 +906,16 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=55/);
-    assert.match(html, /css\/layout\.css\?v=55/);
-    assert.match(html, /css\/components\.css\?v=55/);
-    assert.match(html, /js\/main\.js\?v=55/);
-    assert.doesNotMatch(html, /\?v=54/);
+    assert.match(html, /css\/variables\.css\?v=57/);
+    assert.match(html, /css\/layout\.css\?v=57/);
+    assert.match(html, /css\/components\.css\?v=57/);
+    assert.match(html, /js\/main\.js\?v=57/);
+    assert.doesNotMatch(html, /\?v=56/);
+    assert.match(html, /<span>Reportes<\/span>/);
+    assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
+    assert.match(html, /id="nocKpiGrid"/);
+    assert.doesNotMatch(html, /data-noc-sla="warning"/);
+    assert.doesNotMatch(html, /Por vencer/);
     assert.match(html, /data-go="adminolt"/);
     assert.match(html, /id="pAdminolt"/);
     assert.match(html, /id="adminOltTable"/);
@@ -1170,8 +1175,11 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
       },
     ]);
 
+    let registeredRecord = null;
     initRegisterView({
-      onEventRegistered: () => {},
+      onEventRegistered: (rec) => {
+        registeredRecord = rec;
+      },
       onConfigSaved: () => {},
     });
 
@@ -1226,11 +1234,16 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
     assert.equal(sentBody.acciones, 'Fusión de fibra');
     assert.ok(sentBody.clientUid);
     assert.equal(store.rows.length, 2);
+    assert.equal(registeredRecord?.corr, '0000407');
+    assert.equal(registeredRecord?.ultimaObservacionActualizacion, 'Empalme en progreso');
   });
 
   it('auto-fills and updates default observations in #obs for HUB and sectorial power failures without overwriting custom text', async () => {
+    let registeredRecord = null;
     initRegisterView({
-      onEventRegistered: () => {},
+      onEventRegistered: (rec) => {
+        registeredRecord = rec;
+      },
       onConfigSaved: () => {},
     });
 
@@ -1305,8 +1318,11 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
       },
     ]);
 
+    let registeredRecord = null;
     initRegisterView({
-      onEventRegistered: () => {},
+      onEventRegistered: (rec) => {
+        registeredRecord = rec;
+      },
       onConfigSaved: () => {},
     });
 
@@ -1325,8 +1341,11 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
 
   it('opens #registerModal from #btnTopNew, preserves drafts on reopen, and closes on controls, backdrop, and Escape', async () => {
     setApiBaseUrl('https://noc.example/api');
+    let registeredRecord = null;
     initRegisterView({
-      onEventRegistered: () => {},
+      onEventRegistered: (rec) => {
+        registeredRecord = rec;
+      },
       onConfigSaved: () => {},
     });
 
@@ -1560,6 +1579,8 @@ describe('sheetModal MySQL POST and 409 conflict handling', () => {
     assert.ok(sentBody.clientUid);
     assert.equal(store.rows.length, 2);
     assert.equal(savedRec?.id, 'EV-A-0000100');
+    assert.equal(savedRec?.corr, '0000100');
+    assert.equal(savedRec?.ultimaObservacionActualizacion, 'Equipo en sitio');
     assert.equal(mockDoc.getElementById('sheet').classList.contains('show'), false);
 
     // Reopen sheet after update -> #sPrevObs preserves initial observation and #sPrevUpdates shows previous update
@@ -1634,7 +1655,7 @@ describe('sheetModal MySQL POST and 409 conflict handling', () => {
 describe('ticketView observation history rendering', () => {
   beforeEach(resetTestEnv);
 
-  it('displays both initial and update observations in #tmHistory and #mPrev when consulting a ticket', () => {
+  it('displays full history in #tmHistory while #mPrev contains only the latest update observation', () => {
     initTicketView();
     applySyncedRows([
       {
@@ -1657,12 +1678,28 @@ describe('ticketView observation history rendering', () => {
         analista: 'Lucía Silva',
         fecha: '2026-12-08',
         hora: '08:00',
+        horaAccion: '09:45',
+        fechaActualizacion: '2026-12-08 09:45:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Corte inicial en enlace',
+        observacionActualizacion: 'Cuadrilla en sitio',
+        timestamp: '2026-12-08T09:45:00-04:00',
+        tipoRegistro: 'ACTUALIZACION',
+      },
+      {
+        dbId: 202,
+        id: 'EV-A-0000200',
+        estado: 'ACTUALIZACION',
+        analista: 'Lucía Silva',
+        fecha: '2026-12-08',
+        hora: '08:00',
         horaAccion: '10:30',
         fechaActualizacion: '2026-12-08 10:30:00',
         tipoFalla: 'Avería de Red',
         olt: 'HUB-CARUPANO',
         observacion: 'Corte inicial en enlace',
-        observacionActualizacion: 'Empalme en curso',
+        observacionActualizacion: 'Cuadrilla en sitio\n\nEmpalme en curso',
         timestamp: '2026-12-08T10:30:00-04:00',
         tipoRegistro: 'ACTUALIZACION',
       },
@@ -1673,8 +1710,14 @@ describe('ticketView observation history rendering', () => {
     assert.equal(mockDoc.getElementById('tmHistory').classList.contains('is-hidden'), false);
     assert.equal(mockDoc.getElementById('tmInitObs').textContent, 'Corte inicial en enlace');
     assert.match(mockDoc.getElementById('tmUpdateDate').textContent, /2026-12-08 10:30:00/);
-    assert.match(mockDoc.getElementById('tmUpdateObs').textContent, /Empalme en curso/);
-    assert.match(mockDoc.getElementById('mPrev').textContent, /OBSERVACIÓN INICIAL[\s\S]*Corte inicial en enlace[\s\S]*OBSERVACIONES DE ACTUALIZACIÓN[\s\S]*Empalme en curso/);
+    assert.equal(mockDoc.getElementById('tmUpdateObs').textContent, 'Cuadrilla en sitio\n\nEmpalme en curso');
+    const preview = mockDoc.getElementById('mPrev').textContent;
+    assert.match(preview, /🔵 ACTUALIZACIÓN/);
+    assert.match(preview, /🔹 \*FECHA DE ACTUALIZACIÓN:\* 2026-12-08\n🔹 \*HORA DE ACTUALIZACIÓN:\* 10:30/);
+    assert.match(preview, /🔹 \*OBSERVACIÓN DE ACTUALIZACIÓN:\*\n_Empalme en curso_/);
+    assert.doesNotMatch(preview, /OBSERVACIÓN INICIAL/);
+    assert.doesNotMatch(preview, /Corte inicial en enlace/);
+    assert.doesNotMatch(preview, /Cuadrilla en sitio/);
   });
 });
 
@@ -1721,6 +1764,68 @@ describe('cierreView MySQL persistence', () => {
 
     await mockDoc.getElementById('btnGuardarCierre').click();
     assert.match(mockDoc.getElementById('toast').innerHTML, /Fallo al guardar cierre/);
+  });
+
+  it('displays start, update, and finalization hours in #cList and #cPrev for today events', () => {
+    const now = new Date();
+    const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    applySyncedRows([
+      {
+        dbId: 701,
+        id: 'EV-I-0000701',
+        estado: 'INICIO',
+        fecha: todayKey,
+        hora: '08:15',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Inicio',
+        timestamp: `${todayKey}T08:15:00-04:00`,
+        tipoRegistro: 'INICIO',
+      },
+      {
+        dbId: 702,
+        id: 'EV-A-0000702',
+        estado: 'ACTUALIZACION',
+        fecha: todayKey,
+        hora: '09:00',
+        horaAccion: '10:20',
+        fechaActualizacion: `${todayKey} 10:20:00`,
+        tipoFalla: 'Afectación OLT',
+        olt: 'OLT6-ZONA1',
+        observacion: 'Corte',
+        observacionActualizacion: 'En revisión',
+        timestamp: `${todayKey}T10:20:00-04:00`,
+        tipoRegistro: 'ACTUALIZACION',
+      },
+      {
+        dbId: 703,
+        id: 'EV-F-0000703',
+        estado: 'FINALIZACION',
+        fecha: todayKey,
+        hora: '11:00',
+        horaAccion: '11:45',
+        fechaActualizacion: `${todayKey} 11:45:00`,
+        tipoFalla: 'Corte eléctrico',
+        olt: 'HUB-BLUESKY',
+        observacion: 'Falla eléctrica',
+        observacionActualizacion: 'Restablecido',
+        timestamp: `${todayKey}T11:45:00-04:00`,
+        tipoRegistro: 'FINALIZACION',
+      },
+    ]);
+
+    initCierreView();
+    prepareCierre();
+
+    const listHtml = mockDoc.getElementById('cList').innerHTML;
+    assert.match(listHtml, /Inicio: 08:15/);
+    assert.match(listHtml, /Inicio: 09:00 · Actualización: 10:20/);
+    assert.match(listHtml, /Inicio: 11:00 · Finalización: 11:45/);
+
+    const preview = mockDoc.getElementById('cPrev').textContent;
+    assert.match(preview, /EV-I-0000701[\s\S]*🔹 Hora de inicio: 08:15/);
+    assert.match(preview, /EV-A-0000702[\s\S]*🔹 Hora de inicio: 09:00\n🔹 Hora de actualización: 10:20/);
+    assert.match(preview, /EV-F-0000703[\s\S]*🔹 Hora de inicio: 11:00\n🔹 Hora de finalización: 11:45/);
   });
 });
 
@@ -2488,8 +2593,8 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
       razon: '',
       tiempoAtencion: '24 horas',
       tiempoTranscurrido: '4 horas',
-      sla: 'warning',
-      slaLabel: 'Por vencer',
+      sla: 'danger',
+      slaLabel: 'Vencida',
       hasRejections: false,
     },
     {
@@ -2531,7 +2636,7 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
       grupoTrabajo: 'Revisiones NOC',
       razon: '',
       tiempoAtencion: '48 horas',
-      tiempoTranscurrido: '1 hora',
+      tiempoTranscurrido: '10 min',
       sla: 'ok',
       slaLabel: 'Con tiempo',
       hasRejections: false,
@@ -2643,8 +2748,12 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
     const idx18790 = listHtml.indexOf('WM18790');
     assert.ok(idx18801 >= 0 && idx18778 > idx18801 && idx18790 > idx18778, 'Expected newest orders rendered first');
 
-    // Tiempo column must NOT render "/ 24 horas", "/ 12 horas", or "/ 48 horas"
-    assert.match(listHtml, /4 horas/);
+    // Tiempo column must render minutes ("10 min", "240 min", "1680 min") and NOT hours or "/ 24 horas"
+    assert.match(listHtml, /10 min/);
+    assert.match(listHtml, /240 min/);
+    assert.match(listHtml, /1680 min/);
+    assert.doesNotMatch(listHtml, /4 horas/);
+    assert.doesNotMatch(listHtml, /Por vencer/);
     assert.doesNotMatch(listHtml, /\/\s*24 horas/);
     assert.doesNotMatch(listHtml, /\/\s*12 horas/);
     assert.doesNotMatch(listHtml, /\/\s*48 horas/);
@@ -2659,14 +2768,14 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
 
     assert.match(mockDoc.getElementById('nocKpiGrid').innerHTML, /Total/);
     assert.match(mockDoc.getElementById('nocKpiGrid').innerHTML, /Con tiempo/);
-    assert.match(mockDoc.getElementById('nocKpiGrid').innerHTML, /Por vencer/);
+    assert.doesNotMatch(mockDoc.getElementById('nocKpiGrid').innerHTML, /Por vencer/);
     assert.match(mockDoc.getElementById('nocKpiGrid').innerHTML, /Vencidas/);
 
     const countBySla = {};
     for (const el of mockDoc.querySelectorAll('[data-noc-count]')) {
       countBySla[el.dataset.nocCount] = el.textContent;
     }
-    assert.deepEqual(countBySla, { '': '3', ok: '1', warning: '1', danger: '1' });
+    assert.deepEqual(countBySla, { '': '3', ok: '1', danger: '2' });
 
     const franqOpts = mockDoc.getElementById('nocFranq').options.map((o) => o.value);
     assert.deepEqual(franqOpts, ['', 'WAVE CPNO', 'WAVE MGTA']);
@@ -2702,12 +2811,21 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
     });
     await loadNocOrders();
 
-    // Filter via KPI card (warning)
-    const warnKpi = mockDoc.querySelectorAll('[data-noc-kpi]').find((b) => b.dataset.nocKpi === 'warning');
-    await mockDoc.getElementById('nocKpiGrid').dispatchEvent({ type: 'click', target: warnKpi });
+    // Filter via KPI card (ok = Con tiempo, < 15 min)
+    const okKpi = mockDoc.querySelectorAll('[data-noc-kpi]').find((b) => b.dataset.nocKpi === 'ok');
+    await mockDoc.getElementById('nocKpiGrid').dispatchEvent({ type: 'click', target: okKpi });
     assert.match(mockDoc.getElementById('nocSubtitle').textContent, /1 de 3/);
-    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18778/);
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18801/);
+    assert.doesNotMatch(mockDoc.getElementById('nocList').innerHTML, /WM18778/);
     assert.doesNotMatch(mockDoc.getElementById('nocList').innerHTML, /WM18790/);
+
+    // Filter via KPI card (danger = Vencidas, >= 15 min)
+    const dangerKpi = mockDoc.querySelectorAll('[data-noc-kpi]').find((b) => b.dataset.nocKpi === 'danger');
+    await mockDoc.getElementById('nocKpiGrid').dispatchEvent({ type: 'click', target: dangerKpi });
+    assert.match(mockDoc.getElementById('nocSubtitle').textContent, /2 de 3/);
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18778/);
+    assert.match(mockDoc.getElementById('nocList').innerHTML, /WM18790/);
+    assert.doesNotMatch(mockDoc.getElementById('nocList').innerHTML, /WM18801/);
 
     // Clear SLA filter via tab and search
     const allTab = mockDoc.querySelectorAll('[data-noc-sla]').find((b) => b.dataset.nocSla === '');

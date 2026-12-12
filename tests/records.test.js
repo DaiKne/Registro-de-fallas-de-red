@@ -311,6 +311,122 @@ describe('records domain logic', () => {
     assert.equal(ev.observacion, 'Fibra cortada en troncal');
     assert.equal(ev.fechaActualizacion, '2026-12-08 11:45:00');
     assert.equal(ev.observacionActualizacion, 'Cuadrilla en sitio\n\nEmpalme en curso');
+    assert.equal(ev.ultimaObservacionActualizacion, 'Empalme en curso');
+  });
+
+  it('extracts ultimaObservacionActualizacion accurately for multi-paragraph updates, repeated text, legacy events, and INICIO-only events', () => {
+    const multiParagraph = consolidateEvents([
+      normalizeRecord({
+        dbId: 500,
+        id: 'EV-I-0000500',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        fecha: '2026-12-08',
+        hora: '08:00',
+        timestamp: '2026-12-08T08:00:00-04:00',
+        observacion: 'Corte inicial',
+      }),
+      normalizeRecord({
+        dbId: 501,
+        id: 'EV-A-0000500',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        fecha: '2026-12-08',
+        hora: '08:00',
+        timestamp: '2026-12-08T09:00:00-04:00',
+        observacion: 'Corte inicial',
+        observacionActualizacion: 'Primera nota',
+      }),
+      normalizeRecord({
+        dbId: 502,
+        id: 'EV-A-0000500',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        fecha: '2026-12-08',
+        hora: '08:00',
+        timestamp: '2026-12-08T10:00:00-04:00',
+        observacion: 'Corte inicial',
+        observacionActualizacion: 'Primera nota\n\nSegunda nota parte 1\n\nSegunda nota parte 2',
+      }),
+    ]);
+    assert.equal(
+      multiParagraph[0].ultimaObservacionActualizacion,
+      'Segunda nota parte 1\n\nSegunda nota parte 2'
+    );
+
+    const repeatedDefault = consolidateEvents([
+      normalizeRecord({
+        dbId: 510,
+        id: 'EV-I-0000510',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        timestamp: '2026-12-08T08:00:00-04:00',
+        observacion: 'Se presenta afectación eléctrica en el HUB',
+      }),
+      normalizeRecord({
+        dbId: 511,
+        id: 'EV-A-0000510',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        timestamp: '2026-12-08T09:00:00-04:00',
+        observacion: 'Se presenta afectación eléctrica en el HUB',
+        observacionActualizacion: 'Continúa la afectación eléctrica en el HUB',
+      }),
+      normalizeRecord({
+        dbId: 512,
+        id: 'EV-A-0000510',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        timestamp: '2026-12-08T10:00:00-04:00',
+        observacion: 'Se presenta afectación eléctrica en el HUB',
+        observacionActualizacion:
+          'Continúa la afectación eléctrica en el HUB\n\nContinúa la afectación eléctrica en el HUB',
+      }),
+    ]);
+    assert.equal(
+      repeatedDefault[0].ultimaObservacionActualizacion,
+      'Continúa la afectación eléctrica en el HUB'
+    );
+
+    const legacy = consolidateEvents([
+      normalizeRecord({
+        dbId: 520,
+        id: 'EV-I-0000520',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        timestamp: '2026-12-08T08:00:00-04:00',
+        observacion: 'Inicio legacy',
+      }),
+      normalizeRecord({
+        dbId: 521,
+        id: 'EV-A-0000520',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        timestamp: '2026-12-08T09:00:00-04:00',
+        observacion: 'Actualización 1 legacy',
+      }),
+      normalizeRecord({
+        dbId: 522,
+        id: 'EV-A-0000520',
+        estado: 'ACTUALIZACION',
+        tipoRegistro: 'ACTUALIZACION',
+        timestamp: '2026-12-08T10:00:00-04:00',
+        observacion: 'Actualización 2 legacy',
+      }),
+    ]);
+    assert.equal(legacy[0].ultimaObservacionActualizacion, 'Actualización 2 legacy');
+
+    const inicioOnly = consolidateEvents([
+      normalizeRecord({
+        dbId: 530,
+        id: 'EV-I-0000530',
+        estado: 'INICIO',
+        tipoRegistro: 'INICIO',
+        timestamp: '2026-12-08T08:00:00-04:00',
+        observacion: 'Solo inicio',
+      }),
+    ]);
+    assert.equal(inicioOnly[0].ultimaObservacionActualizacion, '');
   });
 
   it('calculates next correlativo safely ignoring malformed ids', () => {
@@ -332,6 +448,7 @@ describe('records domain logic', () => {
 
   it('calculates duration within same day and across midnight', () => {
     assert.equal(calculateDuration('2026-12-07', '09:00', '10:30'), '1 hora(s) 30 minuto(s)');
+    assert.equal(calculateDuration('2026-12-07', '09:00', '11:00'), '2 hora(s)');
     assert.equal(calculateDuration('2026-12-07', '23:30', '00:15'), '45 minuto(s)');
     assert.equal(calculateDuration('', '09:00', '10:00'), '');
     assert.equal(calculateDuration('2026-12-07', '', '10:00'), '');

@@ -58,7 +58,7 @@ const PAGE_TITLES = {
   live: 'Centro de reportes',
   noc: 'NOC · Órdenes técnicas',
   adminolt: 'AdminOLT',
-  ticket: 'Tickets',
+  ticket: 'Reportes',
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
   gestion: 'Gestión de catálogos',

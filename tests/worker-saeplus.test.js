@@ -211,7 +211,7 @@ describe('worker/saePlusClient SLA & normalization', () => {
     );
     assert.deepEqual(
       parseSlaFromColor('<i style="color: #fcb322"></i>'),
-      { code: 'warning', label: 'Por vencer' }
+      { code: 'ok', label: 'Con tiempo' }
     );
     assert.deepEqual(
       parseSlaFromColor("<i style='color:#FF6C60;'></i>"),
@@ -267,12 +267,48 @@ describe('worker/saePlusClient SLA & normalization', () => {
       grupoTrabajo: '',
       razon: '',
       tiempoAtencion: '24 horas',
-      tiempoTranscurrido: '4 horas',
+      tiempoTranscurrido: '240 min',
       sla: 'danger',
       slaLabel: 'Vencida',
       hasRejections: true,
     });
     assert.equal('color' in normalized, false);
+
+    // 10 min (< 15 min threshold) => ok / Con tiempo even if raw color was #FCB322
+    const okOrder = normalizeSaeOrder({
+      id_orden: 'OK1',
+      tiempo_transcurrido: '10 min',
+      color: "<i style='color:#FCB322;'></i>",
+    });
+    assert.equal(okOrder.tiempoTranscurrido, '10 min');
+    assert.equal(okOrder.sla, 'ok');
+    assert.equal(okOrder.slaLabel, 'Con tiempo');
+
+    // 15 min (>= 15 min threshold) => danger / Vencida even if raw color was #A9D86E
+    const expiredOrder = normalizeSaeOrder({
+      id_orden: 'EXP1',
+      tiempo_transcurrido: '15 min',
+      color: "<i style='color:#A9D86E;'></i>",
+    });
+    assert.equal(expiredOrder.tiempoTranscurrido, '15 min');
+    assert.equal(expiredOrder.sla, 'danger');
+    assert.equal(expiredOrder.slaLabel, 'Vencida');
+
+    // "0 horas" falls back to creation timestamp when hora_orden is provided
+    const nowMs = Date.UTC(2026, 11, 12, 16, 20, 0); // 12:20 Caracas (UTC-4)
+    const zeroHoursWithCreation = normalizeSaeOrder(
+      {
+        id_orden: 'CR1',
+        fecha_orden: '12/12/2026',
+        hora_orden: '12:08',
+        tiempo_transcurrido: '0 horas',
+        color: "<i style='color:#A9D86E;'></i>",
+      },
+      nowMs
+    );
+    assert.equal(zeroHoursWithCreation.tiempoTranscurrido, '12 min');
+    assert.equal(zeroHoursWithCreation.sla, 'ok');
+    assert.equal(zeroHoursWithCreation.slaLabel, 'Con tiempo');
   });
 });
 
@@ -320,8 +356,9 @@ describe('worker/saePlusClient protocol, caching, and error guards', () => {
     assert.equal(result.truncated, false);
     assert.equal(result.fetchedAt, new Date(1_700_000_000_000).toISOString());
     assert.equal(result.orders[0].nroOrden, 'WM1001');
-    assert.equal(result.orders[0].sla, 'warning');
-    assert.equal(result.orders[0].slaLabel, 'Por vencer');
+    assert.equal(result.orders[0].tiempoTranscurrido, '240 min');
+    assert.equal(result.orders[0].sla, 'danger');
+    assert.equal(result.orders[0].slaLabel, 'Vencida');
 
     assert.equal(mock.calls.length, 5);
     assert.deepEqual(
