@@ -8,6 +8,7 @@ import {
   deleteCatalogItem,
   fetchCatalogs,
   fetchCierres,
+  fetchAdminOltStatus,
   fetchHealth,
   fetchNocOrdenes,
   fetchPushPublicKey,
@@ -635,5 +636,67 @@ describe('Push API client endpoints', () => {
       }
     );
     assert.equal(unsubRes.deleted, true);
+  });
+});
+
+describe('fetchAdminOltStatus', () => {
+  it('fetches GET /adminolt/status with cache no-store, parses payload, and supports refresh=true', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: {
+            olts: [{ id: 1, key: 'olt:1', name: 'OLT-TEST', statusCode: 'online' }],
+            hubOnus: [{ key: 'hub-isleta', stateKey: 'onu:hub-isleta', statusCode: 'offline' }],
+          },
+          excludedCount: 4,
+          fetchedAt: '2026-12-12T17:00:00.000Z',
+          fromCache: true,
+        }),
+      };
+    };
+
+    const res = await fetchAdminOltStatus('api', {}, mockFetch);
+    assert.match(calls[0].url, /^api\/adminolt\/status\?t=\d+$/);
+    assert.equal(calls[0].opts.method, 'GET');
+    assert.equal(calls[0].opts.cache, 'no-store');
+    assert.equal(calls[0].opts.headers.Accept, 'application/json');
+    assert.deepEqual(res, {
+      olts: [{ id: 1, key: 'olt:1', name: 'OLT-TEST', statusCode: 'online' }],
+      hubOnus: [{ key: 'hub-isleta', stateKey: 'onu:hub-isleta', statusCode: 'offline' }],
+      excludedCount: 4,
+      fetchedAt: '2026-12-12T17:00:00.000Z',
+      fromCache: true,
+    });
+
+    await fetchAdminOltStatus('/api', { refresh: true }, mockFetch);
+    assert.match(calls[1].url, /^\/api\/adminolt\/status\?refresh=1&t=\d+$/);
+  });
+
+  it('propagates ApiError on 502 and 503 responses', async () => {
+    for (const [status, code, errorMsg] of [
+      [503, 'ADMINOLT_NOT_CONFIGURED', 'AdminOLT no configurado'],
+      [502, 'ADMINOLT_UPSTREAM_ERROR', 'Error de conexión con AdminOLT'],
+    ]) {
+      await assert.rejects(
+        () =>
+          fetchAdminOltStatus('api', {}, async () => ({
+            ok: false,
+            status,
+            json: async () => ({ ok: false, code, error: errorMsg }),
+          })),
+        (err) => {
+          assert.ok(err instanceof ApiError);
+          assert.equal(err.status, status);
+          assert.equal(err.code, code);
+          assert.equal(err.message, errorMsg);
+          return true;
+        }
+      );
+    }
   });
 });

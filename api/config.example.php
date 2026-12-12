@@ -38,4 +38,9 @@ return [
     'sae_empresa' => 'wave',
     'sae_user' => '',
     'sae_password' => '',
+
+    // Configuración de AdminOLT (solo lectura para monitor NOC; definir localmente sin subir al repositorio)
+    'adminolt_base_url' => 'https://wave.adminolt.com',
+    'adminolt_user' => '',
+    'adminolt_password' => '',
 ];

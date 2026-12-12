@@ -20,7 +20,10 @@ final class Config
      *   sae_base_url: string,
      *   sae_empresa: string,
      *   sae_user: string,
-     *   sae_password: string
+     *   sae_password: string,
+     *   adminolt_base_url: string,
+     *   adminolt_user: string,
+     *   adminolt_password: string
      * }
      */
     public static function load(?string $localConfigPath = null): array
@@ -39,6 +42,9 @@ final class Config
             'sae_empresa' => 'wave',
             'sae_user' => '',
             'sae_password' => '',
+            'adminolt_base_url' => 'https://wave.adminolt.com',
+            'adminolt_user' => '',
+            'adminolt_password' => '',
         ];
 
         $configPath = $localConfigPath ?? dirname(__DIR__) . '/config.local.php';
@@ -57,6 +63,8 @@ final class Config
             'SAE_BASE_URL' => 'sae_base_url',
             'SAE_EMPRESA' => 'sae_empresa',
             'SAE_USER' => 'sae_user',
+            'ADMINOLT_BASE_URL' => 'adminolt_base_url',
+            'ADMINOLT_USER' => 'adminolt_user',
         ];
         foreach ($envStringKeys as $envKey => $configKey) {
             $val = self::readEnv($envKey);
@@ -93,6 +101,11 @@ final class Config
             $config['sae_password'] = $saePassEnv;
         }
 
+        $adminOltPassEnv = self::readEnv('ADMINOLT_PASSWORD');
+        if ($adminOltPassEnv !== null) {
+            $config['adminolt_password'] = $adminOltPassEnv;
+        }
+
         $config['db_host'] = (string) $config['db_host'];
         $config['db_port'] = (int) $config['db_port'];
         $config['db_name'] = (string) $config['db_name'];
@@ -106,6 +119,10 @@ final class Config
         $config['sae_empresa'] = trim((string) ($config['sae_empresa'] ?? 'wave'));
         $config['sae_user'] = trim((string) ($config['sae_user'] ?? ''));
         $config['sae_password'] = (string) ($config['sae_password'] ?? '');
+        $adminOltBaseUrl = rtrim(trim((string) ($config['adminolt_base_url'] ?? 'https://wave.adminolt.com')), '/');
+        $config['adminolt_base_url'] = $adminOltBaseUrl !== '' ? $adminOltBaseUrl : 'https://wave.adminolt.com';
+        $config['adminolt_user'] = trim((string) ($config['adminolt_user'] ?? ''));
+        $config['adminolt_password'] = (string) ($config['adminolt_password'] ?? '');
 
         return $config;
     }

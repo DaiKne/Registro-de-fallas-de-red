@@ -1,5 +1,9 @@
 import { handleApiRequest } from './router.js';
-import { processNewNocOrdersForPush } from './pushRepository.js';
+import {
+  processAdminOltStatusChangesForPush,
+  processNewNocOrdersForPush,
+} from './pushRepository.js';
+import { getAdminOltClient } from './adminOltClient.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
 
@@ -17,13 +21,59 @@ export default {
     return new Response('Not Found', { status: 404 });
   },
 
-  async scheduled(_controller, env, ctx) {
-    const saeClient =
-      env?.SAE_CLIENT && typeof env.SAE_CLIENT.keepAlive === 'function'
-        ? env.SAE_CLIENT
-        : getSaePlusClient(env);
+  async scheduled(controller, env, ctx) {
+    const pushActive =
+      typeof env?.PUSH_SENDER === 'function' || getVapidConfig(env).configured;
 
-    const task = (async () => {
+    const hasScheduledTime =
+      controller?.scheduledTime !== undefined &&
+      controller?.scheduledTime !== null &&
+      controller?.scheduledTime !== '';
+    const scheduledTimeMs = hasScheduledTime ? Number(controller.scheduledTime) : NaN;
+    const runSaePlus =
+      !Number.isFinite(scheduledTimeMs) || Math.floor(scheduledTimeMs / 60000) % 2 === 0;
+
+    const adminOltTask = async () => {
+      const adminOltClient =
+        env?.ADMINOLT_CLIENT &&
+        (typeof env.ADMINOLT_CLIENT.fetchMonitorSnapshot === 'function' ||
+          typeof env.ADMINOLT_CLIENT.keepAlive === 'function')
+          ? env.ADMINOLT_CLIENT
+          : getAdminOltClient(env);
+
+      try {
+        if (
+          env?.DB &&
+          pushActive &&
+          typeof adminOltClient.fetchMonitorSnapshot === 'function'
+        ) {
+          const res = await adminOltClient.fetchMonitorSnapshot({ forceRefresh: true });
+          await processAdminOltStatusChangesForPush(env.DB, env, res);
+        } else if (typeof adminOltClient.keepAlive === 'function') {
+          await adminOltClient.keepAlive();
+        }
+      } catch (err) {
+        if (err?.code === 'ADMINOLT_NOT_CONFIGURED') {
+          return;
+        }
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            scope: 'adminolt',
+            action: 'scheduled.sync',
+            code: err?.code || 'ADMINOLT_SYNC_ERROR',
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    };
+
+    const saePlusTask = async () => {
+      const saeClient =
+        env?.SAE_CLIENT && typeof env.SAE_CLIENT.keepAlive === 'function'
+          ? env.SAE_CLIENT
+          : getSaePlusClient(env);
+
       try {
         await saeClient.keepAlive();
       } catch (err) {
@@ -38,8 +88,6 @@ export default {
         );
       }
 
-      const pushActive =
-        typeof env?.PUSH_SENDER === 'function' || getVapidConfig(env).configured;
       if (
         env?.DB &&
         pushActive &&
@@ -60,7 +108,12 @@ export default {
           );
         }
       }
-    })();
+    };
+
+    const task = Promise.allSettled([
+      adminOltTask(),
+      runSaePlus ? saePlusTask() : Promise.resolve(),
+    ]);
 
     if (ctx && typeof ctx.waitUntil === 'function') {
       ctx.waitUntil(task);

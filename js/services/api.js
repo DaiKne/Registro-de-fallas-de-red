@@ -348,6 +348,32 @@ export async function fetchNocOrdenes(
 }
 
 /**
+ * Fetches normalized OLT and HUB ONU live status from GET /adminolt/status.
+ */
+export async function fetchAdminOltStatus(
+  apiBase,
+  { refresh = false } = {},
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/adminolt/status', {
+    refresh: refresh ? '1' : undefined,
+    t: Date.now(),
+  });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  const data =
+    body?.data && typeof body.data === 'object' && !Array.isArray(body.data)
+      ? body.data
+      : null;
+  return {
+    olts: Array.isArray(data?.olts) ? data.olts : [],
+    hubOnus: Array.isArray(data?.hubOnus) ? data.hubOnus : [],
+    excludedCount: Number(body?.excludedCount ?? 0),
+    fetchedAt: String(body?.fetchedAt ?? ''),
+    fromCache: Boolean(body?.fromCache),
+  };
+}
+
+/**
  * Fetches the server VAPID public key configuration via GET /push/public-key.
  * Returns { configured: false, publicKey: '' } when the backend does not expose Push (e.g. PHP/XAMPP).
  */

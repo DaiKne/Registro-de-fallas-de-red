@@ -1,4 +1,5 @@
 import { STORAGE_KEY } from '../config.js';
+import { buildAdminOltChangeFingerprint } from '../domain/adminOlt.js';
 import { fetchPushPublicKey, subscribePush, unsubscribePush } from '../services/api.js';
 import { store } from '../state/store.js';
 import { $, showToast } from './dom.js';
@@ -376,6 +377,54 @@ export function notifyNocOrdersPush(newOrders = []) {
     data: {
       type: 'noc-order',
       orderId,
+    },
+  });
+}
+
+function formatAdminOltChangeParts(change) {
+  return {
+    name: String(change?.name || change?.itemKey || 'Equipo').trim(),
+    prev: String(change?.prevStatusLabel || change?.prevStatusCode || 'Desconocido').trim(),
+    next: String(change?.nextStatusLabel || change?.nextStatusCode || 'Desconocido').trim(),
+  };
+}
+
+/**
+ * Sends a browser/SW push notification summarizing one or more AdminOLT state changes.
+ */
+export function notifyAdminOltChangesPush(changes = []) {
+  if (!Array.isArray(changes) || changes.length === 0) {
+    return Promise.resolve(false);
+  }
+
+  let title = '';
+  let body = '';
+
+  if (changes.length === 1) {
+    const { name, prev, next } = formatAdminOltChangeParts(changes[0]);
+    title = `AdminOLT · ${name}`;
+    body = `${prev} → ${next}`;
+  } else {
+    title = `AdminOLT: ${changes.length} cambios de estado`;
+    const preview = changes
+      .slice(0, 3)
+      .map((change) => {
+        const { name, prev, next } = formatAdminOltChangeParts(change);
+        return `${name} (${prev} → ${next})`;
+      })
+      .join(', ');
+    const extra = changes.length > 3 ? `, +${changes.length - 3} más` : '';
+    body = `${preview}${extra}`;
+  }
+
+  return notifyPush({
+    title,
+    body,
+    tag: `adminolt-change-${buildAdminOltChangeFingerprint(changes)}`,
+    data: {
+      type: 'adminolt',
+      itemKey: String(changes[0]?.itemKey || ''),
+      url: '/#open=adminolt',
     },
   });
 }

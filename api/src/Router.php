@@ -18,6 +18,7 @@ final class Router
         '/registros' => ['GET', 'POST'],
         '/cierres' => ['GET', 'POST'],
         '/noc/ordenes' => ['GET'],
+        '/adminolt/status' => ['GET'],
     ];
 
     /**
@@ -192,7 +193,8 @@ final class Router
         ?PDO $pdo,
         array $config,
         ?array $capabilities = null,
-        ?callable $saeFetcher = null
+        ?callable $saeFetcher = null,
+        ?callable $adminOltFetcher = null
     ): array {
         $httpMethod = strtoupper(trim($method));
         $routePath = self::trimTrailingSlash(self::normalizeSlashes($path));
@@ -254,6 +256,28 @@ final class Router
                         'totalCount' => (int) ($result['totalCount'] ?? 0),
                         'returnedCount' => (int) ($result['returnedCount'] ?? 0),
                         'truncated' => (bool) ($result['truncated'] ?? false),
+                        'fetchedAt' => (string) ($result['fetchedAt'] ?? gmdate('c')),
+                        'fromCache' => (bool) ($result['fromCache'] ?? false),
+                    ],
+                ];
+            }
+
+            if ($routePath === '/adminolt/status') {
+                $refreshStr = strtolower(CatalogRepository::readScalarString($query['refresh'] ?? null, 'refresh'));
+                $forceRefresh = $refreshStr === '1' || $refreshStr === 'true';
+                $result = $adminOltFetcher !== null
+                    ? $adminOltFetcher($config, $forceRefresh)
+                    : AdminOltClient::fetchMonitorSnapshot($config, $forceRefresh);
+
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => [
+                            'olts' => $result['olts'] ?? [],
+                            'hubOnus' => $result['hubOnus'] ?? [],
+                        ],
+                        'excludedCount' => (int) ($result['excludedCount'] ?? 0),
                         'fetchedAt' => (string) ($result['fetchedAt'] ?? gmdate('c')),
                         'fromCache' => (bool) ($result['fromCache'] ?? false),
                     ],

@@ -83,6 +83,11 @@ export function createD1Mock({ applyMigrations = true, applySeeds = true } = {})
     sqlite.exec(schemaSql);
     const pushSql = fs.readFileSync(path.join(rootDir, 'migrations', '0003_push_subscriptions.sql'), 'utf8');
     sqlite.exec(pushSql);
+    const adminOltPushSql = fs.readFileSync(
+      path.join(rootDir, 'migrations', '0004_push_adminolt_state.sql'),
+      'utf8'
+    );
+    sqlite.exec(adminOltPushSql);
   }
   if (applySeeds) {
     const seedSql = fs.readFileSync(path.join(rootDir, 'migrations', '0002_seed_catalogs.sql'), 'utf8');

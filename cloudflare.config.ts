@@ -14,7 +14,7 @@ export default defineConfig(({ mode }) => {
       compatibilityDate: '2026-12-11',
       compatibilityFlags: ['nodejs_compat'],
       entrypoint,
-      triggers: [triggers.scheduled({ schedule: '*/2 * * * *' })],
+      triggers: [triggers.scheduled({ schedule: '*/1 * * * *' })],
       assets: {
         runWorkerFirst: ['/api/*'],
       },
@@ -32,6 +32,9 @@ export default defineConfig(({ mode }) => {
         SAE_EMPRESA: bindings.text('wave'),
         SAE_USER: bindings.secret(),
         SAE_PASSWORD: bindings.secret(),
+        ADMINOLT_BASE_URL: bindings.text('https://wave.adminolt.com'),
+        ADMINOLT_USER: bindings.secret(),
+        ADMINOLT_PASSWORD: bindings.secret(),
         VAPID_PUBLIC_KEY: bindings.secret(),
         VAPID_PRIVATE_KEY: bindings.secret(),
         VAPID_SUBJECT: bindings.text('mailto:noc@registro-noc.local'),

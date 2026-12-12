@@ -11,9 +11,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=54">
-  <link rel="stylesheet" href="css/layout.css?v=54">
-  <link rel="stylesheet" href="css/components.css?v=54">
+  <link rel="stylesheet" href="css/variables.css?v=55">
+  <link rel="stylesheet" href="css/layout.css?v=55">
+  <link rel="stylesheet" href="css/components.css?v=55">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -168,6 +168,12 @@
         <polyline points="1 20 1 14 7 14" />
         <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
       </symbol>
+      <symbol id="icon-server" viewBox="0 0 24 24">
+        <rect x="2" y="2" width="20" height="8" rx="2" ry="2" />
+        <rect x="2" y="14" width="20" height="8" rx="2" ry="2" />
+        <line x1="6" y1="6" x2="6.01" y2="6" />
+        <line x1="6" y1="18" x2="6.01" y2="18" />
+      </symbol>
     </defs>
   </svg>
 
@@ -198,6 +204,10 @@
         <button type="button" class="nav-item" data-go="noc">
           <svg class="icon" aria-hidden="true"><use href="#icon-radio"></use></svg>
           <span>SAE</span>
+        </button>
+        <button type="button" class="nav-item" data-go="adminolt">
+          <svg class="icon" aria-hidden="true"><use href="#icon-server"></use></svg>
+          <span>AdminOLT</span>
         </button>
         <button type="button" class="nav-item" data-go="ticket">
           <svg class="icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>
@@ -392,6 +402,64 @@
           </div>
 
           <div id="nocList"></div>
+        </div>
+      </section>
+
+      <section class="page" id="pAdminolt">
+        <div class="banner" id="adminOltBanner"></div>
+
+        <div class="status-strip">
+          <div class="update-info" id="adminOltSyncInfo">Conectando con AdminOLT…</div>
+          <div class="adminolt-sync-wrap">
+            <button type="button" class="btn ghost btn-compact" id="btnAdminOltRefresh">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+              <span>Actualizar</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="adminOltKpiGrid"></div>
+
+        <div class="panel-card">
+          <div class="panel-toolbar">
+            <div>
+              <h2 class="panel-title">ONUs HUB Monitoreadas</h2>
+              <p class="panel-subtitle" id="adminOltHubSubtitle">0 de 4 HUBs</p>
+            </div>
+          </div>
+          <div id="adminOltHubList"></div>
+        </div>
+
+        <div class="panel-card mt-lg">
+          <div class="tab-bar" id="adminOltChips">
+            <button type="button" class="filter-btn active" data-adminolt-status="">
+              <span>Todas</span>
+              <span class="tab-count" data-adminolt-count="">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-adminolt-status="online">
+              <span>Online</span>
+              <span class="tab-count" data-adminolt-count="online">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-adminolt-status="offline">
+              <span>Offline</span>
+              <span class="tab-count" data-adminolt-count="offline">0</span>
+            </button>
+          </div>
+
+          <div class="panel-toolbar">
+            <div>
+              <h2 class="panel-title">OLTs en AdminOLT</h2>
+              <p class="panel-subtitle" id="adminOltSubtitle">0 OLTs</p>
+            </div>
+            <div class="panel-toolbar-actions">
+              <div class="search-field">
+                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                <input id="adminOltSearch" class="search-bar" placeholder="Buscar OLT o HUB...">
+              </div>
+            </div>
+          </div>
+
+          <div id="adminOltTable"></div>
         </div>
       </section>
 
@@ -956,6 +1024,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=54"></script>
+  <script type="module" src="js/main.js?v=55"></script>
 </body>
 </html>

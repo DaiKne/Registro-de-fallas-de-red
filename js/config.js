@@ -1,10 +1,11 @@
-export const APP_VERSION = '54';
+export const APP_VERSION = '55';
 export const STORAGE_KEY = 'nocMovil';
 export const DB_SCHEMA_ID = 'mysql_registros_noc_v1';
 export const DEFAULT_API_BASE = 'api';
 
 export const POLL_INTERVAL_MS = 8000;
 export const NOC_POLL_INTERVAL_MS = 60000;
+export const ADMINOLT_POLL_INTERVAL_MS = 60000;
 export const NOC_NOTIFICATION_SOUND_URL = 'audio/noc-notification.mp3';
 export const INITIAL_CLOSED_GROUPS = 4;
 export const CLOSED_GROUPS_STEP = 6;

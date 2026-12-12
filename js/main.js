@@ -11,6 +11,11 @@ import {
   setCatalogs,
   store,
 } from './state/store.js';
+import {
+  initAdminOltView,
+  loadAdminOltStatus,
+  startAdminOltPolling,
+} from './ui/adminOltView.js';
 import { initCierreView, prepareCierre, refreshCierreEvents } from './ui/cierreView.js';
 import { $, showToast } from './ui/dom.js';
 import { initExportView, updateExportSummary } from './ui/exportView.js';
@@ -52,6 +57,7 @@ import {
 const PAGE_TITLES = {
   live: 'Centro de reportes',
   noc: 'NOC · Órdenes técnicas',
+  adminolt: 'AdminOLT',
   ticket: 'Tickets',
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
@@ -103,6 +109,8 @@ function navigateTo(pageName) {
 
   if (pageName === 'noc') {
     startNocPolling();
+  } else if (pageName === 'adminolt') {
+    startAdminOltPolling();
   }
 
   if (pageName === 'cierre') {
@@ -273,6 +281,10 @@ function handlePushDeepLinkData(data) {
     if (data.orderId) {
       openNocOrderDetail(data.orderId);
     }
+    return;
+  }
+  if (data.type === 'adminolt') {
+    navigateTo('adminolt');
   }
 }
 
@@ -286,6 +298,9 @@ function parseInitialPushHash() {
   }
   if (target === 'noc') {
     return { type: 'noc-order', orderId: params.get('order') || '' };
+  }
+  if (target === 'adminolt') {
+    return { type: 'adminolt' };
   }
   return null;
 }
@@ -321,11 +336,16 @@ export function bootstrap() {
   initNocView({
     onNavigateToNoc: () => navigateTo('noc'),
   });
+  initAdminOltView({
+    onNavigateToAdminOlt: () => navigateTo('adminolt'),
+  });
   initPushNotifications({
     onNotificationClick: handlePushDeepLinkData,
     onPushReceived: (data) => {
       if (data?.type === 'noc-order') {
         void loadNocOrders({ manual: false, forceRefresh: false });
+      } else if (data?.type === 'adminolt') {
+        void loadAdminOltStatus({ manual: false, forceRefresh: false });
       } else {
         void sync(false);
       }
@@ -390,6 +410,7 @@ export function bootstrap() {
   }
 
   startNocPolling();
+  startAdminOltPolling();
 }
 
 if (typeof document !== 'undefined') {

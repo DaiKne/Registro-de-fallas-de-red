@@ -2,7 +2,7 @@ import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { DB_SCHEMA_ID, DEFAULT_API_BASE, NOC_NOTIFICATION_SOUND_URL, NOC_POLL_INTERVAL_MS, OLT_GROUPS, STORAGE_KEY } from '../js/config.js';
+import { ADMINOLT_POLL_INTERVAL_MS, DB_SCHEMA_ID, DEFAULT_API_BASE, NOC_NOTIFICATION_SOUND_URL, NOC_POLL_INTERVAL_MS, OLT_GROUPS, STORAGE_KEY } from '../js/config.js';
 
 function createMemoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -847,6 +847,10 @@ const {
   startNocPolling,
   stopNocPolling,
 } = await import('../js/ui/nocView.js');
+const {
+  resetAdminOltViewState,
+  stopAdminOltPolling,
+} = await import('../js/ui/adminOltView.js');
 const { playNotificationSound, resetNotificationAudio } = await import('../js/ui/sound.js');
 const {
   disablePushNotifications,
@@ -887,6 +891,8 @@ function resetTestEnv() {
   clearedIntervals.length = 0;
   stopNocPolling();
   resetNocViewState();
+  stopAdminOltPolling();
+  resetAdminOltViewState();
   resetPushNotificationsState();
   mockDoc.visibilityState = 'visible';
   memoryStorage.removeItem(`${STORAGE_KEY}_push_enabled`);
@@ -900,11 +906,15 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=54/);
-    assert.match(html, /css\/layout\.css\?v=54/);
-    assert.match(html, /css\/components\.css\?v=54/);
-    assert.match(html, /js\/main\.js\?v=54/);
-    assert.doesNotMatch(html, /\?v=53/);
+    assert.match(html, /css\/variables\.css\?v=55/);
+    assert.match(html, /css\/layout\.css\?v=55/);
+    assert.match(html, /css\/components\.css\?v=55/);
+    assert.match(html, /js\/main\.js\?v=55/);
+    assert.doesNotMatch(html, /\?v=54/);
+    assert.match(html, /data-go="adminolt"/);
+    assert.match(html, /id="pAdminolt"/);
+    assert.match(html, /id="adminOltTable"/);
+    assert.match(html, /id="adminOltHubList"/);
     assert.match(html, /<link rel="manifest" href="manifest\.webmanifest">/);
     assert.equal(fs.existsSync(path.join(process.cwd(), 'manifest.webmanifest')), true);
     assert.equal(fs.existsSync(path.join(process.cwd(), 'sw.js')), true);
@@ -1394,6 +1404,20 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
           }),
         };
       }
+      if (url.startsWith('api/adminolt/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            olts: [],
+            hubOnus: [],
+            excludedCount: 0,
+            fetchedAt: '2026-12-12T16:00:00.000Z',
+            fromCache: false,
+          }),
+        };
+      }
       if (url.startsWith('api/push/public-key')) {
         return {
           ok: true,
@@ -1791,6 +1815,20 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
           }),
         };
       }
+      if (url.startsWith('api/adminolt/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            olts: [],
+            hubOnus: [],
+            excludedCount: 0,
+            fetchedAt: '2026-12-12T16:00:00.000Z',
+            fromCache: false,
+          }),
+        };
+      }
       if (url.startsWith('api/push/public-key')) {
         return {
           ok: true,
@@ -1823,7 +1861,7 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
     bootstrap();
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [8000, NOC_POLL_INTERVAL_MS]
+      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS]
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
 

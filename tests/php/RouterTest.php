@@ -13,6 +13,7 @@ require_once $srcDir . '/RegistroRepository.php';
 require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
 require_once $srcDir . '/SaePlusClient.php';
+require_once $srcDir . '/AdminOltClient.php';
 require_once $srcDir . '/Router.php';
 
 /**
@@ -693,4 +694,257 @@ test('Router::dispatch handles GET /noc/ordenes, 405, and 503 SAE_NOT_CONFIGURED
     $missingRes = Router::dispatch('GET', '/noc/ordenes', [], null, $pdo, $config, $caps);
     assertSame(503, $missingRes['status']);
     assertSame('SAE_NOT_CONFIGURED', $missingRes['body']['code']);
+});
+
+test('AdminOltClient::isExcludedOltName and normalizeOltEntry strip credentials and map live statuses', function (): void {
+    assertTrue(AdminOltClient::isExcludedOltName('OLT1-R1-CGNAT1-CRPN'));
+    assertTrue(AdminOltClient::isExcludedOltName('  olt2-r1-cgnat1-crpn  '));
+    assertTrue(AdminOltClient::isExcludedOltName('OLT2-Z2-ATAMO'));
+    assertTrue(AdminOltClient::isExcludedOltName('OLT1-R2-CGNAT1-CRPN'));
+    assertFalse(AdminOltClient::isExcludedOltName('OLT1-Z1-MGTA'));
+    assertFalse(AdminOltClient::isExcludedOltName(''));
+    assertFalse(AdminOltClient::isExcludedOltName(null));
+
+    $rawCatalog = [
+        'id' => 14,
+        'name' => '  OLT1-Z1-MGTA  ',
+        'total_onus' => '412',
+        'username' => 'fake-user',
+        'password' => 'fake-secret',
+        'host' => '192.0.2.10',
+        'ssh_port' => 2222,
+        'olt' => 'ZTE',
+        'actions' => '<a href="#">edit</a>',
+        'list_tools_to_hide' => ['a', 'b'],
+    ];
+
+    $online = AdminOltClient::normalizeOltEntry($rawCatalog, [
+        'olt_id' => 14,
+        'online' => true,
+        'uptime' => '12d',
+        'uptime_full' => '12 days, 4:10',
+        'updated_at' => '2026-12-12 10:00:00',
+    ]);
+    assertSame(14, $online['id']);
+    assertSame('olt:14', $online['key']);
+    assertSame('OLT1-Z1-MGTA', $online['name']);
+    assertSame('online', $online['statusCode']);
+    assertSame('Online', $online['statusLabel']);
+    assertSame(412, $online['totalOnus']);
+    assertSame('12 days, 4:10', $online['uptime']);
+    assertSame('12d', $online['uptimeShort']);
+    assertSame('2026-12-12 10:00:00', $online['updatedAt']);
+    foreach (['username', 'password', 'host', 'ssh_port', 'olt', 'actions', 'list_tools_to_hide'] as $stripped) {
+        assertArrayNotHasKey($stripped, $online);
+    }
+
+    $timedOut = AdminOltClient::normalizeOltEntry($rawCatalog, [
+        'olt_id' => 14,
+        'online' => false,
+        'timedOut' => true,
+        'updated_at' => '',
+    ]);
+    assertSame('offline', $timedOut['statusCode']);
+    assertSame('Offline (sin respuesta)', $timedOut['statusLabel']);
+    assertSame('—', $timedOut['uptime']);
+    assertSame('—', $timedOut['uptimeShort']);
+
+    $offlineNormal = AdminOltClient::normalizeOltEntry($rawCatalog, [
+        'olt_id' => 14,
+        'online' => false,
+        'updated_at' => '2026-12-12 10:05:00',
+    ]);
+    assertSame('offline', $offlineNormal['statusCode']);
+    assertSame('Offline', $offlineNormal['statusLabel']);
+    assertSame('2026-12-12 10:05:00', $offlineNormal['updatedAt']);
+
+    $unknown = AdminOltClient::normalizeOltEntry($rawCatalog, null);
+    assertSame('unknown', $unknown['statusCode']);
+    assertSame('Desconocido', $unknown['statusLabel']);
+    assertSame('—', $unknown['uptime']);
+    assertSame('—', $unknown['uptimeShort']);
+    assertSame('', $unknown['updatedAt']);
+});
+
+test('AdminOltClient::normalizeHubOnuEntry maps 4 monitored HUB ONUs and strips PII', function (): void {
+    $targets = [
+        ['key' => 'hub-isleta', 'sourceName' => '4861-Kelvin-Rodriguez-HUB-Tortu', 'displayName' => 'HUB - Isleta'],
+        ['key' => 'hub-boca-de-rio', 'sourceName' => '17938-WAVE-HUB-BDR', 'displayName' => 'HUB - Boca de Rio'],
+        ['key' => 'hub-boca-de-pozo', 'sourceName' => '17992-HUB-BDPZ', 'displayName' => 'HUB - Boca de Pozo'],
+        ['key' => 'hub-boca-de-pozo-corpoelec', 'sourceName' => '17993-BDPZ-CORPOELEC', 'displayName' => 'HUB - Boca de Pozo - Corpoelec'],
+    ];
+
+    $onlineHub = AdminOltClient::normalizeHubOnuEntry($targets[0], [
+        'id' => '4861',
+        'name' => '4861-Kelvin-Rodriguez-HUB-Tortu',
+        'olt__name' => 'OLT1-Z1-MGTA',
+        'status' => 'Online',
+        'phone' => '0000-0000000',
+        'address' => 'Direccion Demo',
+        'latitude' => '10.0',
+        'longitude' => '-63.0',
+        'sn' => 'ZTEG00000001',
+        'wan_ip_onu' => '192.0.2.55',
+        'comment' => 'Nota interna',
+    ]);
+    assertSame('hub-isleta', $onlineHub['key']);
+    assertSame('onu:hub-isleta', $onlineHub['stateKey']);
+    assertSame('4861-Kelvin-Rodriguez-HUB-Tortu', $onlineHub['sourceName']);
+    assertSame('HUB - Isleta', $onlineHub['displayName']);
+    assertSame(4861, $onlineHub['onuId']);
+    assertSame('OLT1-Z1-MGTA', $onlineHub['oltName']);
+    assertSame('online', $onlineHub['statusCode']);
+    assertSame('Online', $onlineHub['statusLabel']);
+    assertSame('Online', $onlineHub['statusRaw']);
+    foreach (['phone', 'address', 'latitude', 'longitude', 'sn', 'wan_ip_onu', 'comment'] as $piiKey) {
+        assertArrayNotHasKey($piiKey, $onlineHub);
+    }
+
+    $powerFailHub = AdminOltClient::normalizeHubOnuEntry($targets[1], [
+        'id' => 17938,
+        'olt__name' => 'OLT2-Z1-MGTA',
+        'status' => 'Power fail',
+    ]);
+    assertSame('HUB - Boca de Rio', $powerFailHub['displayName']);
+    assertSame(17938, $powerFailHub['onuId']);
+    assertSame('offline', $powerFailHub['statusCode']);
+    assertSame('Power fail', $powerFailHub['statusLabel']);
+    assertSame('Power fail', $powerFailHub['statusRaw']);
+
+    $missingHub = AdminOltClient::normalizeHubOnuEntry($targets[2], null);
+    assertSame('HUB - Boca de Pozo', $missingHub['displayName']);
+    assertNull($missingHub['onuId']);
+    assertSame('', $missingHub['oltName']);
+    assertSame('unknown', $missingHub['statusCode']);
+    assertSame('No encontrada', $missingHub['statusLabel']);
+    assertSame('', $missingHub['statusRaw']);
+
+    $corpoelecHub = AdminOltClient::normalizeHubOnuEntry($targets[3], [
+        'id' => 17993,
+        'olt__name' => 'OLT2-Z1-MGTA',
+        'status' => 'LOS',
+    ]);
+    assertSame('HUB - Boca de Pozo - Corpoelec', $corpoelecHub['displayName']);
+    assertSame('offline', $corpoelecHub['statusCode']);
+    assertSame('LOS', $corpoelecHub['statusLabel']);
+
+    // status_onu must take precedence over status when both are present
+    $htmlStatusPrecedence = AdminOltClient::normalizeHubOnuEntry($targets[0], [
+        'id' => 4861,
+        'olt__name' => 'OLT1-Z1-MGTA',
+        'status' => '<span class="badge">HTML</span>',
+        'status_onu' => 'Online',
+    ]);
+    assertSame('online', $htmlStatusPrecedence['statusCode']);
+    assertSame('Online', $htmlStatusPrecedence['statusLabel']);
+    assertSame('Online', $htmlStatusPrecedence['statusRaw']);
+
+    $flagStatusPrecedence = AdminOltClient::normalizeHubOnuEntry($targets[1], [
+        'id' => 17938,
+        'olt__name' => 'OLT2-Z1-MGTA',
+        'status' => '1',
+        'status_onu' => 'Power fail',
+    ]);
+    assertSame('offline', $flagStatusPrecedence['statusCode']);
+    assertSame('Power fail', $flagStatusPrecedence['statusLabel']);
+    assertSame('Power fail', $flagStatusPrecedence['statusRaw']);
+
+    // Empty/whitespace status_onu falls back to status
+    $emptyStatusOnuFallback = AdminOltClient::normalizeHubOnuEntry($targets[2], [
+        'id' => 17992,
+        'olt__name' => 'OLT2-Z1-MGTA',
+        'status' => 'LOS',
+        'status_onu' => '   ',
+    ]);
+    assertSame('offline', $emptyStatusOnuFallback['statusCode']);
+    assertSame('LOS', $emptyStatusOnuFallback['statusLabel']);
+    assertSame('LOS', $emptyStatusOnuFallback['statusRaw']);
+});
+
+test('AdminOltClient::resolveSameOriginRedirectPath accepts same-origin non-login redirects and rejects login, cross-origin, or empty targets', function (): void {
+    $baseUrl = 'https://wave.adminolt.com';
+    $baseOrigin = 'https://wave.adminolt.com';
+
+    assertSame('/panel/', AdminOltClient::resolveSameOriginRedirectPath('/panel/', $baseUrl, $baseOrigin));
+    assertSame('/panel/?tab=1', AdminOltClient::resolveSameOriginRedirectPath('https://wave.adminolt.com/panel/?tab=1', $baseUrl, $baseOrigin));
+    assertNull(AdminOltClient::resolveSameOriginRedirectPath('/accounts/login/?next=/panel/', $baseUrl, $baseOrigin));
+    assertNull(AdminOltClient::resolveSameOriginRedirectPath('/Accounts/Login/', $baseUrl, $baseOrigin));
+    assertNull(AdminOltClient::resolveSameOriginRedirectPath('https://evil.example/panel/', $baseUrl, $baseOrigin));
+    assertNull(AdminOltClient::resolveSameOriginRedirectPath('//evil.example/panel/', $baseUrl, $baseOrigin));
+    assertNull(AdminOltClient::resolveSameOriginRedirectPath('', $baseUrl, $baseOrigin));
+    assertNull(AdminOltClient::resolveSameOriginRedirectPath('   ', $baseUrl, $baseOrigin));
+});
+
+test('Router::dispatch handles GET /adminolt/status, 405, and 503 ADMINOLT_NOT_CONFIGURED', function (): void {
+    $caps = routerTest_baseCapabilities();
+    $envKeys = ['ADMINOLT_BASE_URL', 'ADMINOLT_USER', 'ADMINOLT_PASSWORD'];
+    $savedEnv = [];
+    foreach ($envKeys as $envKey) {
+        $savedEnv[$envKey] = [
+            'getenv' => getenv($envKey),
+            'hasEnv' => array_key_exists($envKey, $_ENV),
+            'env' => $_ENV[$envKey] ?? null,
+            'hasServer' => array_key_exists($envKey, $_SERVER),
+            'server' => $_SERVER[$envKey] ?? null,
+        ];
+        putenv($envKey);
+        unset($_ENV[$envKey], $_SERVER[$envKey]);
+    }
+    try {
+        $loadedDefaults = Config::load('');
+        assertSame('https://wave.adminolt.com', $loadedDefaults['adminolt_base_url']);
+        assertSame('', $loadedDefaults['adminolt_user']);
+        assertSame('', $loadedDefaults['adminolt_password']);
+    } finally {
+        foreach ($envKeys as $envKey) {
+            $prev = $savedEnv[$envKey];
+            if ($prev['getenv'] !== false) {
+                putenv($envKey . '=' . $prev['getenv']);
+            } else {
+                putenv($envKey);
+            }
+            if ($prev['hasEnv']) {
+                $_ENV[$envKey] = $prev['env'];
+            } else {
+                unset($_ENV[$envKey]);
+            }
+            if ($prev['hasServer']) {
+                $_SERVER[$envKey] = $prev['server'];
+            } else {
+                unset($_SERVER[$envKey]);
+            }
+        }
+    }
+
+    $config = routerTest_defaultConfig();
+
+    $receivedRefresh = null;
+    $mockAdminOltFetcher = static function (array $cfg, bool $forceRefresh) use (&$receivedRefresh): array {
+        $receivedRefresh = $forceRefresh;
+        return [
+            'olts' => [['id' => 1, 'key' => 'olt:1', 'name' => 'OLT-DEMO', 'statusCode' => 'online']],
+            'hubOnus' => [['key' => 'hub-isleta', 'stateKey' => 'onu:hub-isleta', 'statusCode' => 'online']],
+            'excludedCount' => 4,
+            'fetchedAt' => '2026-12-12T12:00:00+00:00',
+            'fromCache' => false,
+        ];
+    };
+
+    $okRes = Router::dispatch('GET', '/adminolt/status', ['refresh' => '1'], null, null, $config, $caps, null, $mockAdminOltFetcher);
+    assertSame(200, $okRes['status']);
+    assertSame(true, $okRes['body']['ok']);
+    assertSame(true, $receivedRefresh);
+    assertSame('OLT-DEMO', $okRes['body']['data']['olts'][0]['name']);
+    assertSame('hub-isleta', $okRes['body']['data']['hubOnus'][0]['key']);
+    assertSame(4, $okRes['body']['excludedCount']);
+    assertSame('2026-12-12T12:00:00+00:00', $okRes['body']['fetchedAt']);
+    assertSame(false, $okRes['body']['fromCache']);
+
+    $methodRes = Router::dispatch('POST', '/adminolt/status', [], [], null, $config, $caps, null, $mockAdminOltFetcher);
+    assertSame(405, $methodRes['status']);
+    assertSame('METHOD_NOT_ALLOWED', $methodRes['body']['code']);
+
+    $missingRes = Router::dispatch('GET', '/adminolt/status', [], null, null, $config, $caps);
+    assertSame(503, $missingRes['status']);
+    assertSame('ADMINOLT_NOT_CONFIGURED', $missingRes['body']['code']);
 });

@@ -32,9 +32,11 @@ import {
   broadcastWebPush,
   buildRegistroPushPayload,
   deletePushSubscription,
+  processAdminOltStatusChangesForPush,
   processNewNocOrdersForPush,
   upsertPushSubscription,
 } from './pushRepository.js';
+import { getAdminOltClient } from './adminOltClient.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
 
@@ -50,6 +52,7 @@ const STATIC_ROUTES = {
   '/cierres': ['GET', 'POST'],
   '/cierres/export': ['GET'],
   '/noc/ordenes': ['GET'],
+  '/adminolt/status': ['GET'],
   '/push/public-key': ['GET'],
   '/push/subscribe': ['POST'],
   '/push/unsubscribe': ['POST'],
@@ -189,6 +192,32 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         totalCount: result.totalCount,
         returnedCount: result.returnedCount,
         truncated: result.truncated,
+        fetchedAt: result.fetchedAt,
+        fromCache: Boolean(result.fromCache),
+      },
+    };
+  }
+
+  if (routePath === '/adminolt/status') {
+    const refreshStr = readScalarString(query.refresh ?? null, 'refresh').toLowerCase();
+    const forceRefresh = refreshStr === '1' || refreshStr === 'true';
+    const adminOltClient =
+      env?.ADMINOLT_CLIENT && typeof env.ADMINOLT_CLIENT.fetchMonitorSnapshot === 'function'
+        ? env.ADMINOLT_CLIENT
+        : getAdminOltClient(env);
+    const result = await adminOltClient.fetchMonitorSnapshot({ forceRefresh });
+    if (!result.fromCache && env?.DB && isPushEnabled(env)) {
+      await runBackgroundTask(ctx, processAdminOltStatusChangesForPush(env.DB, env, result));
+    }
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: {
+          olts: result.olts,
+          hubOnus: result.hubOnus,
+        },
+        excludedCount: result.excludedCount,
         fetchedAt: result.fetchedAt,
         fromCache: Boolean(result.fromCache),
       },

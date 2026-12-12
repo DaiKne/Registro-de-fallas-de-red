@@ -86,6 +86,7 @@ node scripts/export-mysql-dump-to-d1.mjs database/registros_noc.sql .cloudflare/
    - `/` (interfaz principal carga correctamente sin errores en consola)
    - `/api/health` (`ok: true`, `database: "connected"`)
    - `/api/noc/ordenes` (órdenes técnicas de SaePlus para la sección **NOC**, una vez configurados los secretos locales)
+   - `/api/adminolt/status` (estado en vivo de OLTs y ONUs HUB para la sección **AdminOLT**, una vez configurados los secretos locales)
    - Crear un reporte de prueba, editar un catálogo en **Gestión** y guardar un **Cierre de jornada**.
 
 ### Secretos de SaePlus (Sección NOC)
@@ -107,6 +108,32 @@ npx wrangler secret put SAE_PASSWORD --name registro-noc
 ```
 
 3. **En XAMPP / PHP (`api/`)**: define `sae_user` y `sae_password` dentro de `api/config.local.php` (o mediante variables de entorno `SAE_USER` / `SAE_PASSWORD`).
+
+### Secretos de AdminOLT (Sección AdminOLT)
+
+La sección **AdminOLT** consulta en solo lectura el estado de OLTs y ONUs HUB mediante `/api/adminolt/status` usando `ADMINOLT_USER` y `ADMINOLT_PASSWORD` en el servidor (nunca en el navegador ni en el repositorio):
+
+1. **Aplica la migración `0004_push_adminolt_state.sql`** en D1 (local y remoto) para el estado persistido de alertas Push de AdminOLT:
+
+```powershell
+.\node_modules\.bin\cf.cmd d1 migrations apply <DATABASE_UUID> --dir ./migrations
+```
+
+2. **En desarrollo local (`cf dev`)**: agrega las variables en `.dev.vars` (ignorado por Git):
+
+```dotenv
+ADMINOLT_USER=<USUARIO_ADMINOLT>
+ADMINOLT_PASSWORD=<CONTRASENA_ADMINOLT>
+```
+
+3. **En producción (Cloudflare Workers)**: registra los secretos con Wrangler:
+
+```powershell
+npx wrangler secret put ADMINOLT_USER --name registro-noc
+npx wrangler secret put ADMINOLT_PASSWORD --name registro-noc
+```
+
+4. **En XAMPP / PHP (`api/`)**: define `adminolt_user` y `adminolt_password` dentro de `api/config.local.php` (o mediante variables de entorno `ADMINOLT_USER` / `ADMINOLT_PASSWORD`).
 
 ### Notificaciones Push (Web Push / VAPID)
 

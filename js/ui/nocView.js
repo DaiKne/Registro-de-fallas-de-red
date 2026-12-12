@@ -9,13 +9,17 @@ import {
   sortNocOrdersNewestFirst,
 } from '../domain/nocOrders.js';
 import { fetchNocOrdenes } from '../services/api.js';
-import {
-  createBackgroundInterval,
-  syncAppBadgeAndTitle,
-} from '../services/backgroundKeepAlive.js';
+import { createBackgroundInterval } from '../services/backgroundKeepAlive.js';
 import { store } from '../state/store.js';
 import { $, copyText, showToast } from './dom.js';
 import { renderIcon } from './icons.js';
+import {
+  clearAllUnreadNotifications,
+  getNocUnreadOrdersList,
+  renderNotificationCenter,
+  resetNotificationCenterState,
+  setNocUnreadOrders,
+} from './notificationCenter.js';
 import { notifyNocOrdersPush } from './pushNotifications.js';
 import { playNotificationSound } from './sound.js';
 
@@ -33,7 +37,6 @@ let docListenersBound = false;
 
 let hasBaseline = false;
 let seenOrderIds = new Set();
-let unreadOrders = [];
 
 let slaFilter = '';
 let franqFilter = '';
@@ -173,48 +176,11 @@ function setNotifPanelOpen(isOpen) {
 }
 
 export function renderNocNotifications() {
-  const badge = $('nocNotifBadge');
-  const clearBtn = $('btnNocNotifClear');
-  const listEl = $('nocNotifList');
-  const count = unreadOrders.length;
-  syncAppBadgeAndTitle(count);
-
-  if (badge) {
-    badge.textContent = String(count);
-    badge.classList.toggle('is-hidden', count === 0);
-  }
-  if (clearBtn) {
-    clearBtn.classList.toggle('is-hidden', count === 0);
-  }
-  if (!listEl) return;
-
-  if (count === 0) {
-    listEl.innerHTML = '<div class="notif-empty">Sin órdenes nuevas por ahora.</div>';
-    return;
-  }
-
-  listEl.innerHTML = unreadOrders
-    .slice(0, 25)
-    .map((order) => {
-      const key = escapeHtml(getOrderKey(order));
-      const dotClass = getSlaStatusClass(order.sla);
-      const title = `${order.nroOrden || '—'} · ${order.cliente || order.nroContrato || 'Orden NOC'}`;
-      const sub = [order.grupoTrabajo || 'Sin asignar', order.tipoOrden, order.observacion]
-        .filter(Boolean)
-        .join(' · ');
-      return `<button type="button" class="notif-item" data-notif-order="${key}">
-        <span class="notif-item-dot ${dotClass}"></span>
-        <span class="notif-item-body">
-          <div class="notif-item-title">${escapeHtml(title)}</div>
-          <div class="notif-item-sub">${escapeHtml(sub || 'Nueva orden asignada al NOC')}</div>
-        </span>
-      </button>`;
-    })
-    .join('');
+  renderNotificationCenter();
 }
 
 export function getNocUnreadOrders() {
-  return [...unreadOrders];
+  return getNocUnreadOrdersList();
 }
 
 function renderNocRow(order) {
@@ -424,9 +390,10 @@ function trackOrderNotifications(scopedOrders) {
   }
 
   if (newOnes.length > 0) {
-    const existingKeys = new Set(unreadOrders.map(getOrderKey));
+    const currentUnread = getNocUnreadOrdersList();
+    const existingKeys = new Set(currentUnread.map(getOrderKey));
     const dedupedNew = newOnes.filter((o) => !existingKeys.has(getOrderKey(o)));
-    unreadOrders = [...dedupedNew, ...unreadOrders];
+    setNocUnreadOrders([...dedupedNew, ...currentUnread]);
     const latest = newOnes[0];
     void playSoundFn();
     void notifyOrdersPushFn(newOnes);
@@ -436,6 +403,7 @@ function trackOrderNotifications(scopedOrders) {
         : `${newOnes.length} nuevas órdenes NOC`,
       'bell'
     );
+    return;
   }
 
   renderNocNotifications();
@@ -518,7 +486,6 @@ export function resetNocViewState() {
   isLoading = false;
   hasBaseline = false;
   seenOrderIds = new Set();
-  unreadOrders = [];
   slaFilter = '';
   franqFilter = '';
   tipoFilter = '';
@@ -531,7 +498,7 @@ export function resetNocViewState() {
   playSoundFn = playNotificationSound;
   notifyOrdersPushFn = notifyNocOrdersPush;
   setNotifPanelOpen(false);
-  renderNocNotifications();
+  resetNotificationCenterState();
 }
 
 function applySlaFilter(nextSla) {
@@ -623,8 +590,7 @@ export function initNocView({
   });
 
   $('btnNocNotifClear')?.addEventListener('click', () => {
-    unreadOrders = [];
-    renderNocNotifications();
+    clearAllUnreadNotifications();
   });
 
   $('btnNocNotifGoNoc')?.addEventListener('click', () => {
@@ -636,8 +602,7 @@ export function initNocView({
     const item = event.target.closest('[data-notif-order]');
     if (!item) return;
     const key = item.dataset.notifOrder;
-    unreadOrders = unreadOrders.filter((o) => getOrderKey(o) !== key);
-    renderNocNotifications();
+    setNocUnreadOrders(getNocUnreadOrdersList().filter((o) => getOrderKey(o) !== key));
     setNotifPanelOpen(false);
     onNavigateToNocFn?.();
     openNocOrderDetail(key);

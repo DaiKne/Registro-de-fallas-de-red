@@ -5,6 +5,11 @@ import {
   sortNocOrdersNewestFirst,
 } from '../js/domain/nocOrders.js';
 import {
+  buildAdminOltChangeFingerprint,
+  buildAdminOltStateMap,
+  detectAdminOltStateChanges,
+} from '../js/domain/adminOlt.js';
+import {
   base64UrlDecode,
   getVapidConfig,
   sendWebPushMessage,
@@ -32,6 +37,16 @@ export async function ensurePushTables(db) {
       'CREATE TABLE IF NOT EXISTS push_noc_state (' +
         'id INTEGER PRIMARY KEY CHECK (id = 1), ' +
         "seen_ids_json TEXT NOT NULL DEFAULT '[]', " +
+        'updated_at TEXT NOT NULL' +
+        ')'
+    )
+    .run();
+
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS push_adminolt_state (' +
+        'id INTEGER PRIMARY KEY CHECK (id = 1), ' +
+        "states_json TEXT NOT NULL DEFAULT '{}', " +
         'updated_at TEXT NOT NULL' +
         ')'
     )
@@ -365,6 +380,119 @@ export async function processNewNocOrdersForPush(
   return {
     baselineInitialized: false,
     newCount: newOrders.length,
+    ...broadcastResult,
+  };
+}
+
+/**
+ * Builds the Web Push payload for one or more AdminOLT OLT/HUB ONU state changes.
+ */
+export function buildAdminOltChangesPushPayload(changes = []) {
+  const list = Array.isArray(changes) ? changes : [];
+  let title;
+  let body;
+
+  if (list.length === 1) {
+    const single = list[0] || {};
+    title = `AdminOLT · ${single.name || ''}`;
+    body = `${single.prevStatusLabel || ''} → ${single.nextStatusLabel || ''}`;
+  } else {
+    title = `AdminOLT: ${list.length} cambios de estado`;
+    const preview = list
+      .slice(0, 3)
+      .map((c) => `${c?.name || ''} (${c?.prevStatusLabel || ''} → ${c?.nextStatusLabel || ''})`)
+      .join(', ');
+    body = list.length > 3 ? `${preview}, +${list.length - 3} más` : preview;
+  }
+
+  return {
+    title,
+    body,
+    tag: `adminolt-change-${buildAdminOltChangeFingerprint(list)}`,
+    data: {
+      type: 'adminolt',
+      itemKey: list[0]?.itemKey || '',
+      changes: list.slice(0, 10),
+      url: '/#open=adminolt',
+    },
+  };
+}
+
+/**
+ * Diffs an AdminOLT snapshot against persisted D1 state and broadcasts Web Push on transitions.
+ */
+export async function processAdminOltStatusChangesForPush(
+  db,
+  env,
+  snapshot,
+  { fetchImpl = globalThis.fetch } = {}
+) {
+  await ensurePushTables(db);
+  const now = nowCaracasSql();
+
+  const row = await db
+    .prepare('SELECT states_json FROM push_adminolt_state WHERE id = 1 LIMIT 1')
+    .first();
+
+  if (!row) {
+    const baselineMap = buildAdminOltStateMap(snapshot);
+    await db
+      .prepare(
+        'INSERT INTO push_adminolt_state (id, states_json, updated_at) VALUES (1, ?, ?) ' +
+          'ON CONFLICT(id) DO UPDATE SET states_json = excluded.states_json, updated_at = excluded.updated_at'
+      )
+      .bind(JSON.stringify(baselineMap), now)
+      .run();
+
+    return {
+      baselineInitialized: true,
+      changeCount: 0,
+      changes: [],
+      sent: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  let prevMap = {};
+  try {
+    const parsed = JSON.parse(String(row.states_json || '{}'));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      prevMap = parsed;
+    }
+  } catch {
+    prevMap = {};
+  }
+
+  const changes = detectAdminOltStateChanges(prevMap, snapshot);
+  const nextMap = buildAdminOltStateMap(snapshot, prevMap);
+  await db
+    .prepare('UPDATE push_adminolt_state SET states_json = ?, updated_at = ? WHERE id = 1')
+    .bind(JSON.stringify(nextMap), now)
+    .run();
+
+  if (changes.length === 0) {
+    return {
+      baselineInitialized: false,
+      changeCount: 0,
+      changes: [],
+      sent: 0,
+      failed: 0,
+      pruned: 0,
+    };
+  }
+
+  const broadcastResult = await broadcastWebPush(
+    db,
+    env,
+    buildAdminOltChangesPushPayload(changes),
+    { fetchImpl }
+  );
+
+  return {
+    baselineInitialized: false,
+    changeCount: changes.length,
+    changes,
     ...broadcastResult,
   };
 }

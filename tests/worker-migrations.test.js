@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createD1Mock } from './helpers/d1Mock.js';
 
 describe('D1 SQLite migrations and catalog seeds', () => {
-  it('creates all 7 tables with expected columns, unique constraints, and seeds 14 analistas, 8 tipos_de_fallas, and 50 equipos idempotently', async () => {
+  it('creates all 8 tables with expected columns, unique constraints, and seeds 14 analistas, 8 tipos_de_fallas, and 50 equipos idempotently', async () => {
     const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
     try {
       const tablesRes = await db
@@ -15,6 +15,7 @@ describe('D1 SQLite migrations and catalog seeds', () => {
           'analistas',
           'correlativo_secuencia',
           'equipo_hub_olt',
+          'push_adminolt_state',
           'push_noc_state',
           'push_subscriptions',
           'registros',
