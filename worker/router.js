@@ -29,8 +29,6 @@ import {
 } from './registroRepository.js';
 import { createCierre, exportCierresJson, listCierres } from './cierreRepository.js';
 import {
-  broadcastWebPush,
-  buildRegistroPushPayload,
   deletePushSubscription,
   processAdminOltStatusChangesForPush,
   processNewNocOrdersForPush,
@@ -359,13 +357,6 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
 
     const body = await readBody();
     const created = await createRegistro(db, body);
-    if (!created.deduplicated && isPushEnabled(env)) {
-      const excludeEndpoint = typeof body?.pushEndpoint === 'string' ? body.pushEndpoint : '';
-      await runBackgroundTask(
-        ctx,
-        broadcastWebPush(db, env, buildRegistroPushPayload(created.data), { excludeEndpoint })
-      );
-    }
     return {
       status: created.deduplicated ? 200 : 201,
       body: {

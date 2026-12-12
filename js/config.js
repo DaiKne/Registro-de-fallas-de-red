@@ -1,4 +1,4 @@
-export const APP_VERSION = '57';
+export const APP_VERSION = '58';
 export const STORAGE_KEY = 'nocMovil';
 export const DB_SCHEMA_ID = 'mysql_registros_noc_v1';
 export const DEFAULT_API_BASE = 'api';

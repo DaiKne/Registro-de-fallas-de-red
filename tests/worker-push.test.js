@@ -93,7 +93,7 @@ describe('worker Push endpoints and automatic notifications', () => {
     }
   });
 
-  it('broadcasts Web Push on new/updated registros, skips sender endpoint, skips duplicates, and prunes 410 endpoints', async () => {
+  it('does NOT broadcast Web Push on INICIO, ACTUALIZACION, or FINALIZACION registros', async () => {
     const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
     const sentMessages = [];
     const env = {
@@ -101,73 +101,83 @@ describe('worker Push endpoints and automatic notifications', () => {
       CORS_ALLOWED_ORIGINS: '*',
       PUSH_SENDER: async (sub, payload) => {
         sentMessages.push({ endpoint: sub.endpoint, payload });
-        if (sub.endpoint.endsWith('/gone')) {
-          return { ok: false, status: 410, expired: true };
-        }
         return { ok: true, status: 201, expired: false };
       },
     };
 
     try {
-      const subSender = makeFakeSubscription('https://push.example/sub/sender');
       const subOther = makeFakeSubscription('https://push.example/sub/other');
-      const subGone = makeFakeSubscription('https://push.example/sub/gone');
-
-      for (const sub of [subSender, subOther, subGone]) {
-        const res = await worker.fetch(
-          makeRequest('/api/push/subscribe', { method: 'POST', body: sub }),
-          env
-        );
-        assert.equal(res.status, 201);
-      }
-
-      const postBody = {
-        estado: 'INICIO',
-        analista: 'David Moro',
-        fecha: '2026-12-12',
-        hora: '09:30',
-        tipoFalla: 'Avería de Red',
-        olt: 'HUB-CARUPANO',
-        observacion: 'Corte en troncal',
-        clientUid: 'push-uid-1',
-        pushEndpoint: subSender.endpoint,
-      };
-
-      const createRes = await worker.fetch(
-        makeRequest('/api/registros', { method: 'POST', body: postBody }),
+      const subRes = await worker.fetch(
+        makeRequest('/api/push/subscribe', { method: 'POST', body: subOther }),
         env
       );
-      assert.equal(createRes.status, 201);
+      assert.equal(subRes.status, 201);
 
-      // Sender was excluded; subOther and subGone received push
-      assert.deepEqual(
-        sentMessages.map((m) => m.endpoint),
-        [subOther.endpoint, subGone.endpoint]
-      );
-      assert.equal(sentMessages[0].payload.title, 'Nuevo evento NOC');
-      assert.match(sentMessages[0].payload.body, /EV-I-0000001/);
-      assert.equal(sentMessages[0].payload.data.type, 'registro');
-
-      // subGone was pruned after returning 410
-      const remaining = await db.prepare('SELECT endpoint FROM push_subscriptions ORDER BY id ASC').all();
-      assert.deepEqual(
-        remaining.results.map((r) => r.endpoint),
-        [subSender.endpoint, subOther.endpoint]
-      );
-
-      // Deduplicated retry must not send another push
-      const dupRes = await worker.fetch(
-        makeRequest('/api/registros', { method: 'POST', body: postBody }),
+      const inicioRes = await worker.fetch(
+        makeRequest('/api/registros', {
+          method: 'POST',
+          body: {
+            estado: 'INICIO',
+            analista: 'David Moro',
+            fecha: '2026-12-12',
+            hora: '09:30',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacion: 'Corte en troncal',
+            clientUid: 'push-uid-inicio',
+          },
+        }),
         env
       );
-      assert.equal(dupRes.status, 200);
-      assert.equal(sentMessages.length, 2);
+      assert.equal(inicioRes.status, 201);
+      const inicioJson = await inicioRes.json();
+
+      const updateRes = await worker.fetch(
+        makeRequest('/api/registros', {
+          method: 'POST',
+          body: {
+            id: inicioJson.id,
+            estado: 'ACTUALIZACION',
+            analista: 'David Moro',
+            fecha: '2026-12-12',
+            hora: '09:30',
+            horaAccion: '10:00',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacion: 'Cuadrilla en sitio',
+            clientUid: 'push-uid-upd',
+          },
+        }),
+        env
+      );
+      assert.equal(updateRes.status, 201);
+
+      const finalRes = await worker.fetch(
+        makeRequest('/api/registros', {
+          method: 'POST',
+          body: {
+            id: inicioJson.id,
+            estado: 'FINALIZACION',
+            analista: 'David Moro',
+            fecha: '2026-12-12',
+            hora: '09:30',
+            horaAccion: '10:30',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacion: 'Restablecido',
+            clientUid: 'push-uid-fin',
+          },
+        }),
+        env
+      );
+      assert.equal(finalRes.status, 201);
+      assert.equal(sentMessages.length, 0);
     } finally {
       close();
     }
   });
 
-  it('initializes baseline on first SAE poll and pushes on subsequent new scoped orders via /api/noc/ordenes and scheduled()', async () => {
+  it('initializes baseline on first SAE poll, pushes on subsequent new scoped orders, and prunes 410 endpoints', async () => {
     const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
     const sentMessages = [];
 
@@ -201,6 +211,9 @@ describe('worker Push endpoints and automatic notifications', () => {
       CORS_ALLOWED_ORIGINS: '*',
       PUSH_SENDER: async (sub, payload) => {
         sentMessages.push({ endpoint: sub.endpoint, payload });
+        if (sub.endpoint.endsWith('/gone')) {
+          return { ok: false, status: 410, expired: true };
+        }
         return { ok: true, status: 201, expired: false };
       },
       SAE_CLIENT: {
@@ -222,7 +235,9 @@ describe('worker Push endpoints and automatic notifications', () => {
 
     try {
       const sub = makeFakeSubscription('https://push.example/sub/noc1');
+      const subGone = makeFakeSubscription('https://push.example/sub/gone');
       await worker.fetch(makeRequest('/api/push/subscribe', { method: 'POST', body: sub }), env);
+      await worker.fetch(makeRequest('/api/push/subscribe', { method: 'POST', body: subGone }), env);
 
       // 1) Initial GET /api/noc/ordenes initializes baseline without spamming
       const firstRes = await worker.fetch(makeRequest('/api/noc/ordenes'), env);
@@ -256,16 +271,23 @@ describe('worker Push endpoints and automatic notifications', () => {
       );
       await Promise.all(waited);
 
-      assert.equal(sentMessages.length, 1);
+      assert.equal(sentMessages.length, 2);
       assert.equal(sentMessages[0].payload.title, 'Nueva orden SAE: WM101');
       assert.match(sentMessages[0].payload.body, /Cliente Dos/);
       assert.equal(sentMessages[0].payload.data.type, 'noc-order');
       assert.equal(sentMessages[0].payload.data.orderId, 'ORD-101');
 
+      // subGone was pruned after returning 410
+      const remaining = await db.prepare('SELECT endpoint FROM push_subscriptions ORDER BY id ASC').all();
+      assert.deepEqual(
+        remaining.results.map((r) => r.endpoint),
+        [sub.endpoint]
+      );
+
       // 3) Re-polling same orders must not push again
       const thirdRes = await worker.fetch(makeRequest('/api/noc/ordenes'), env);
       assert.equal(thirdRes.status, 200);
-      assert.equal(sentMessages.length, 1);
+      assert.equal(sentMessages.length, 2);
     } finally {
       close();
     }

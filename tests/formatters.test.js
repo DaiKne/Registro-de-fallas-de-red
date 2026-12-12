@@ -226,40 +226,62 @@ describe('formatters domain logic', () => {
     assert.match(report, /\*Adicional:\* Seguimiento en curso$/);
   });
 
-  it('includes start, update, and finalization hours in cierre event summaries and report', () => {
+  it('includes start, update, and finalization dates and hours in cierre event summaries and report', () => {
     const inicioInfo = getCierreEventTimeInfo({
       estado: 'INICIO',
+      fecha: '2026-12-12',
       hora: '8:30:00',
     });
     assert.deepEqual(inicioInfo, {
+      fechaInicio: '12/12/2026',
       horaInicio: '08:30',
+      inicioValue: '12/12/2026 08:30',
+      fechaEvento: '',
       horaEvento: '',
+      eventoValue: '',
       actionLabel: '',
-      summaryLabel: 'Inicio: 08:30',
+      summaryLabel: 'Inicio: 12/12/2026 08:30',
     });
+
+    const timeOnlyInfo = getCierreEventTimeInfo({
+      estado: 'INICIO',
+      hora: '8:30:00',
+    });
+    assert.equal(timeOnlyInfo.summaryLabel, 'Inicio: 08:30');
 
     const updInfo = getCierreEventTimeInfo({
       estado: 'ACTUALIZACION',
-      hora: '08:30',
+      fecha: '2026-12-11',
+      hora: '22:00',
       horaAccion: '09:40',
+      fechaActualizacion: '2026-12-12 09:40:00',
     });
     assert.deepEqual(updInfo, {
-      horaInicio: '08:30',
+      fechaInicio: '11/12/2026',
+      horaInicio: '22:00',
+      inicioValue: '11/12/2026 22:00',
+      fechaEvento: '12/12/2026',
       horaEvento: '09:40',
+      eventoValue: '12/12/2026 09:40',
       actionLabel: 'Actualización',
-      summaryLabel: 'Inicio: 08:30 · Actualización: 09:40',
+      summaryLabel: 'Inicio: 11/12/2026 22:00 · Actualización: 12/12/2026 09:40',
     });
 
     const finInfo = getCierreEventTimeInfo({
       estado: 'FINALIZACION',
+      fecha: '2026-12-12',
       hora: '09:00',
       fechaActualizacion: '2026-12-12 09:45:00',
     });
     assert.deepEqual(finInfo, {
+      fechaInicio: '12/12/2026',
       horaInicio: '09:00',
+      inicioValue: '12/12/2026 09:00',
+      fechaEvento: '12/12/2026',
       horaEvento: '09:45',
+      eventoValue: '12/12/2026 09:45',
       actionLabel: 'Finalización',
-      summaryLabel: 'Inicio: 09:00 · Finalización: 09:45',
+      summaryLabel: 'Inicio: 12/12/2026 09:00 · Finalización: 12/12/2026 09:45',
     });
 
     const report = formatCierreReport({
@@ -275,6 +297,7 @@ describe('formatters domain logic', () => {
           estado: 'INICIO',
           tipoFalla: 'Avería de Red',
           olt: 'HUB-CARUPANO',
+          fecha: '2026-12-12',
           hora: '08:30',
         },
         {
@@ -282,17 +305,21 @@ describe('formatters domain logic', () => {
           estado: 'ACTUALIZACION',
           tipoFalla: 'Afectación OLT',
           olt: 'OLT6-ZONA1',
-          hora: '08:30',
+          fecha: '2026-12-11',
+          hora: '22:00',
           horaAccion: '09:40',
-          tiempoAfectacion: '1 h 10 min',
+          fechaActualizacion: '2026-12-12 09:40:00',
+          tiempoAfectacion: '11 h 40 min',
         },
         {
           id: 'EV-F-0000003',
           estado: 'FINALIZACION',
           tipoFalla: 'Corte eléctrico',
           olt: 'HUB-BLUESKY',
+          fecha: '2026-12-12',
           hora: '09:00',
           horaAccion: '09:45',
+          fechaActualizacion: '2026-12-12 09:45:00',
           tiempoAfectacion: '45 min',
         },
       ],
@@ -300,15 +327,15 @@ describe('formatters domain logic', () => {
 
     const ev1Block = report.split('\n\n').find((b) => b.includes('EV-I-0000001'));
     assert.ok(ev1Block);
-    assert.match(ev1Block, /🔹 Hora de inicio: 08:30$/);
-    assert.doesNotMatch(ev1Block, /Hora de actualización|Hora de finalización/);
+    assert.match(ev1Block, /🔹 Inicio: 12\/12\/2026 08:30$/);
+    assert.doesNotMatch(ev1Block, /Actualización:|Finalización:/);
     assert.match(
       report,
-      /EV-A-0000002[\s\S]*🔹 Hora de inicio: 08:30\n🔹 Hora de actualización: 09:40/
+      /EV-A-0000002[\s\S]*🔹 Inicio: 11\/12\/2026 22:00\n🔹 Actualización: 12\/12\/2026 09:40/
     );
     assert.match(
       report,
-      /EV-F-0000003[\s\S]*🔹 Hora de inicio: 09:00\n🔹 Hora de finalización: 09:45/
+      /EV-F-0000003[\s\S]*🔹 Inicio: 12\/12\/2026 09:00\n🔹 Finalización: 12\/12\/2026 09:45/
     );
   });
 

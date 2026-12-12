@@ -212,18 +212,44 @@ function extractTimeFromTimestamp(value) {
   return `${match[1].padStart(2, '0')}:${match[2]}`;
 }
 
+function formatCierreDate(value) {
+  const str = cleanText(value);
+  if (!str) return '';
+  const iso = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:$|[T ])/);
+  if (iso) {
+    return `${iso[3]}/${iso[2]}/${iso[1]}`;
+  }
+  const dmy = str.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:$|[T ])/);
+  if (dmy) {
+    return `${dmy[1]}/${dmy[2]}/${dmy[3]}`;
+  }
+  return '';
+}
+
 /**
- * Extracts normalized start and update/finalization hours for a Cierre de jornada event.
+ * Extracts normalized start and update/finalization dates and hours for a Cierre de jornada event.
  */
 export function getCierreEventTimeInfo(record) {
   const estado = cleanText(record?.estado).toUpperCase();
+  const fechaInicio = formatCierreDate(record?.fecha);
   const horaInicio = normalizeTicketTime(record?.hora);
+  const inicioValue = [fechaInicio, horaInicio].filter(Boolean).join(' ');
+
+  const fechaEvento =
+    estado !== 'INICIO'
+      ? formatCierreDate(record?.fechaActualizacion) ||
+        formatCierreDate(record?.fechaAccion) ||
+        (estado === 'FINALIZACION' ? formatCierreDate(record?.fechaFinal) : '') ||
+        formatCierreDate(record?.timestamp)
+      : '';
   const horaEvento =
     estado !== 'INICIO'
       ? normalizeTicketTime(record?.horaAccion) ||
         extractTimeFromTimestamp(record?.fechaActualizacion) ||
         extractTimeFromTimestamp(record?.timestamp)
       : '';
+  const eventoValue = [fechaEvento, horaEvento].filter(Boolean).join(' ');
+
   const actionLabel =
     estado === 'FINALIZACION'
       ? 'Finalización'
@@ -232,32 +258,36 @@ export function getCierreEventTimeInfo(record) {
         : '';
 
   const parts = [];
-  if (horaInicio) {
-    parts.push(`Inicio: ${horaInicio}`);
+  if (inicioValue) {
+    parts.push(`Inicio: ${inicioValue}`);
   }
-  if (actionLabel && horaEvento) {
-    parts.push(`${actionLabel}: ${horaEvento}`);
+  if (actionLabel && eventoValue) {
+    parts.push(`${actionLabel}: ${eventoValue}`);
   }
 
   return {
+    fechaInicio,
     horaInicio,
+    inicioValue,
+    fechaEvento,
     horaEvento,
+    eventoValue,
     actionLabel,
     summaryLabel: parts.join(' · '),
   };
 }
 
 function formatCierreEventItem(r) {
-  const { horaInicio, horaEvento } = getCierreEventTimeInfo(r);
+  const { inicioValue, eventoValue } = getCierreEventTimeInfo(r);
   const estado = cleanText(r?.estado).toUpperCase();
   let text = `*${r.tipoFalla} en ${r.olt}*\n🔹 ID EVENTO: ${r.id}\n🔹 Ticket: ${r.ticket || '—'}\n🔹 Usuarios: ${r.usuarios || 0}\n🔹 Estatus: ${r.estado}\n🔹 T. Afectación: ${r.tiempoAfectacion || '—'}`;
-  if (horaInicio) {
-    text += `\n🔹 Hora de inicio: ${horaInicio}`;
+  if (inicioValue) {
+    text += `\n🔹 Inicio: ${inicioValue}`;
   }
-  if (estado === 'ACTUALIZACION' && horaEvento) {
-    text += `\n🔹 Hora de actualización: ${horaEvento}`;
-  } else if (estado === 'FINALIZACION' && horaEvento) {
-    text += `\n🔹 Hora de finalización: ${horaEvento}`;
+  if (estado === 'ACTUALIZACION' && eventoValue) {
+    text += `\n🔹 Actualización: ${eventoValue}`;
+  } else if (estado === 'FINALIZACION' && eventoValue) {
+    text += `\n🔹 Finalización: ${eventoValue}`;
   }
   return text;
 }

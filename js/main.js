@@ -27,7 +27,6 @@ import {
   initLiveView,
   renderLiveList,
   setConnectionStatus,
-  showNewEventsBanner,
 } from './ui/liveView.js';
 import { initMultiselect, populateOlts } from './ui/multiselect.js';
 import {
@@ -36,7 +35,7 @@ import {
   openNocOrderDetail,
   startNocPolling,
 } from './ui/nocView.js';
-import { initPushNotifications, notifyEventsPush } from './ui/pushNotifications.js';
+import { initPushNotifications } from './ui/pushNotifications.js';
 import {
   fillDefaultDateTime,
   handleEstadoChange,
@@ -45,7 +44,6 @@ import {
   populateCatalogSelects,
 } from './ui/registerView.js';
 import { initSheetModal, openSheet } from './ui/sheetModal.js';
-import { playNotificationSound } from './ui/sound.js';
 import { initTheme } from './ui/theme.js';
 import {
   initTicketView,
@@ -207,16 +205,8 @@ export async function sync(full = false, { manual = full } = {}) {
       }
     }
 
-    const { nuevas, changed } = syncResult;
+    const { changed } = syncResult;
     setConnectionStatus(true, store.rows.length);
-
-    if (nuevas.length) {
-      const latest = nuevas[nuevas.length - 1];
-      showNewEventsBanner(nuevas);
-      void playNotificationSound();
-      void notifyEventsPush(nuevas);
-      showToast(`${latest.id} · ticket generado`, 'bell');
-    }
 
     if (changed) {
       refreshAllViews();

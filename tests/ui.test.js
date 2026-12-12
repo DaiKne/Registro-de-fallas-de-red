@@ -906,11 +906,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=57/);
-    assert.match(html, /css\/layout\.css\?v=57/);
-    assert.match(html, /css\/components\.css\?v=57/);
-    assert.match(html, /js\/main\.js\?v=57/);
-    assert.doesNotMatch(html, /\?v=56/);
+    assert.match(html, /css\/variables\.css\?v=58/);
+    assert.match(html, /css\/layout\.css\?v=58/);
+    assert.match(html, /css\/components\.css\?v=58/);
+    assert.match(html, /js\/main\.js\?v=58/);
+    assert.doesNotMatch(html, /\?v=57/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
     assert.match(html, /id="nocKpiGrid"/);
@@ -1766,9 +1766,14 @@ describe('cierreView MySQL persistence', () => {
     assert.match(mockDoc.getElementById('toast').innerHTML, /Fallo al guardar cierre/);
   });
 
-  it('displays start, update, and finalization hours in #cList and #cPrev for today events', () => {
+  it('displays start, update, and finalization dates and hours in #cList and #cPrev for today events', () => {
     const now = new Date();
     const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const todayDmy = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const prevKey = `${yesterday.getFullYear()}-${String(yesterday.getMonth() + 1).padStart(2, '0')}-${String(yesterday.getDate()).padStart(2, '0')}`;
+    const prevDmy = `${String(yesterday.getDate()).padStart(2, '0')}/${String(yesterday.getMonth() + 1).padStart(2, '0')}/${yesterday.getFullYear()}`;
+
     applySyncedRows([
       {
         dbId: 701,
@@ -1786,8 +1791,8 @@ describe('cierreView MySQL persistence', () => {
         dbId: 702,
         id: 'EV-A-0000702',
         estado: 'ACTUALIZACION',
-        fecha: todayKey,
-        hora: '09:00',
+        fecha: prevKey,
+        hora: '22:00',
         horaAccion: '10:20',
         fechaActualizacion: `${todayKey} 10:20:00`,
         tipoFalla: 'Afectación OLT',
@@ -1818,14 +1823,14 @@ describe('cierreView MySQL persistence', () => {
     prepareCierre();
 
     const listHtml = mockDoc.getElementById('cList').innerHTML;
-    assert.match(listHtml, /Inicio: 08:15/);
-    assert.match(listHtml, /Inicio: 09:00 · Actualización: 10:20/);
-    assert.match(listHtml, /Inicio: 11:00 · Finalización: 11:45/);
+    assert.ok(listHtml.includes(`Inicio: ${todayDmy} 08:15`));
+    assert.ok(listHtml.includes(`Inicio: ${prevDmy} 22:00 · Actualización: ${todayDmy} 10:20`));
+    assert.ok(listHtml.includes(`Inicio: ${todayDmy} 11:00 · Finalización: ${todayDmy} 11:45`));
 
     const preview = mockDoc.getElementById('cPrev').textContent;
-    assert.match(preview, /EV-I-0000701[\s\S]*🔹 Hora de inicio: 08:15/);
-    assert.match(preview, /EV-A-0000702[\s\S]*🔹 Hora de inicio: 09:00\n🔹 Hora de actualización: 10:20/);
-    assert.match(preview, /EV-F-0000703[\s\S]*🔹 Hora de inicio: 11:00\n🔹 Hora de finalización: 11:45/);
+    assert.ok(preview.includes(`🔹 Inicio: ${todayDmy} 08:15`));
+    assert.ok(preview.includes(`🔹 Inicio: ${prevDmy} 22:00\n🔹 Actualización: ${todayDmy} 10:20`));
+    assert.ok(preview.includes(`🔹 Inicio: ${todayDmy} 11:00\n🔹 Finalización: ${todayDmy} 11:45`));
   });
 });
 
@@ -1950,10 +1955,12 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
       ['', 'API Analista', 'S/A']
     );
 
-    // Full sync because store.lastDbId === 0
+    // Full sync because store.lastDbId === 0 (must NOT trigger banner or ticket toast notifications)
     await sync(false);
     assert.equal(store.lastDbId, 5);
     assert.equal(store.rows.length, 1);
+    assert.equal(mockDoc.getElementById('banner').classList.contains('show'), false);
+    assert.doesNotMatch(mockDoc.getElementById('toast').innerHTML, /ticket generado/);
 
     // Incremental sync detects totalCount mismatch -> triggers full resync
     await sync(false);
@@ -3178,7 +3185,7 @@ describe('Push notifications UI and fallback integration', () => {
     assert.equal(mockDoc.getElementById('pushStatusText').textContent, 'Activas (navegador)');
     assert.equal(mockDoc.getElementById('btnPushToggle').textContent, 'Desactivar');
 
-    await notifyEventsPush([
+    const eventNotifSent = await notifyEventsPush([
       {
         dbId: 77,
         id: 'EV-I-0000077',
@@ -3187,18 +3194,25 @@ describe('Push notifications UI and fallback integration', () => {
         tipoFalla: 'Avería de Red',
         olt: 'HUB-CARUPANO',
       },
+      {
+        dbId: 78,
+        id: 'EV-A-0000077',
+        corr: '0000077',
+        estado: 'ACTUALIZACION',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+      },
+      {
+        dbId: 79,
+        id: 'EV-F-0000077',
+        corr: '0000077',
+        estado: 'FINALIZACION',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+      },
     ]);
-    assert.equal(shown.length, 1);
-    assert.equal(shown[0].title, 'Nuevo evento NOC');
-    assert.equal(shown[0].options.tag, 'noc-registro-77');
-    assert.match(shown[0].options.body, /EV-I-0000077/);
-
-    shown[0].onclick();
-    assert.equal(focused, 1);
-    assert.equal(shown[0].closed, true);
-    assert.deepEqual(clickedData, [
-      { type: 'registro', id: 'EV-I-0000077', corr: '0000077', dbId: 77 },
-    ]);
+    assert.equal(eventNotifSent, false);
+    assert.equal(shown.length, 0);
 
     await notifyNocOrdersPush([
       {
@@ -3209,9 +3223,14 @@ describe('Push notifications UI and fallback integration', () => {
         tipoOrden: 'ORDEN DE RECLAMOS WAVE',
       },
     ]);
-    assert.equal(shown.length, 2);
-    assert.equal(shown[1].title, 'Nueva orden SAE: WM5500');
-    assert.equal(shown[1].options.tag, 'noc-order-ORD-55');
+    assert.equal(shown.length, 1);
+    assert.equal(shown[0].title, 'Nueva orden SAE: WM5500');
+    assert.equal(shown[0].options.tag, 'noc-order-ORD-55');
+
+    shown[0].onclick();
+    assert.equal(focused, 1);
+    assert.equal(shown[0].closed, true);
+    assert.deepEqual(clickedData, [{ type: 'noc-order', orderId: 'ORD-55' }]);
   });
 
   it('registers Service Worker, subscribes to PushManager with VAPID public key, handles SW click messages, and unsubscribes', async () => {

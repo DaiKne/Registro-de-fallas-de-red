@@ -326,31 +326,8 @@ export async function notifyPush({ title, body, tag, data = {} } = {}) {
   }
 }
 
-export function notifyEventsPush(nuevas = []) {
-  if (!Array.isArray(nuevas) || nuevas.length === 0) return Promise.resolve(false);
-  const latest = nuevas[nuevas.length - 1];
-  const estado = String(latest.estado || '').toUpperCase();
-  let title = 'Nuevo evento NOC';
-  if (estado === 'ACTUALIZACION') title = 'Evento NOC actualizado';
-  else if (estado === 'FINALIZACION') title = 'Evento NOC finalizado';
-
-  const body =
-    nuevas.length === 1
-      ? `${latest.id} · ${latest.tipoFalla || 'Incidencia'} en ${latest.olt || 'Red'}`
-      : `${nuevas.length} eventos nuevos · Último: ${latest.id} (${latest.olt || latest.tipoFalla})`;
-
-  const tagKey = latest.dbId || latest.id || latest.corr || Date.now();
-  return notifyPush({
-    title,
-    body,
-    tag: `noc-registro-${tagKey}`,
-    data: {
-      type: 'registro',
-      id: latest.id || '',
-      corr: latest.corr || '',
-      dbId: latest.dbId ?? null,
-    },
-  });
+export function notifyEventsPush(_nuevas = []) {
+  return Promise.resolve(false);
 }
 
 export function notifyNocOrdersPush(newOrders = []) {
