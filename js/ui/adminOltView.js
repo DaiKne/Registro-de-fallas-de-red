@@ -37,8 +37,19 @@ let searchQuery = '';
 let fetchStatusFn = fetchAdminOltStatus;
 let activePollIntervalMs = ADMINOLT_POLL_INTERVAL_MS;
 let onNavigateToAdminOltFn = null;
+let onDataUpdatedFn = null;
 let playSoundFn = playNotificationSound;
 let notifyChangesPushFn = notifyAdminOltChangesPush;
+
+export function getAdminOltSnapshot() {
+  return {
+    olts,
+    hubOnus,
+    fetchedAt,
+    lastError,
+    isLoading,
+  };
+}
 
 let boundElements = new WeakSet();
 let boundDocuments = new WeakSet();
@@ -338,6 +349,7 @@ export async function loadAdminOltStatus({ manual = false, forceRefresh = false 
   updateAdminOltSyncInfo();
   if (!olts.length && !hubOnus.length) {
     renderAdminOltView();
+    onDataUpdatedFn?.();
   }
 
   try {
@@ -354,6 +366,7 @@ export async function loadAdminOltStatus({ manual = false, forceRefresh = false 
 
     trackAdminOltStateChanges({ olts: nextOlts, hubOnus: nextHubs });
     renderAdminOltView();
+    onDataUpdatedFn?.();
 
     if (manual) {
       showToast(`AdminOLT actualizado · ${olts.length} OLTs`, 'check-circle');
@@ -363,6 +376,7 @@ export async function loadAdminOltStatus({ manual = false, forceRefresh = false 
     lastError = err instanceof Error && err.message ? err.message : 'Error al consultar AdminOLT';
     isLoading = false;
     renderAdminOltView();
+    onDataUpdatedFn?.();
     if (manual) {
       showToast(lastError, 'alert-triangle');
     }
@@ -422,6 +436,7 @@ export function resetAdminOltViewState() {
   fetchStatusFn = fetchAdminOltStatus;
   activePollIntervalMs = ADMINOLT_POLL_INTERVAL_MS;
   onNavigateToAdminOltFn = null;
+  onDataUpdatedFn = null;
   playSoundFn = playNotificationSound;
   notifyChangesPushFn = notifyAdminOltChangesPush;
   boundElements = new WeakSet();
@@ -453,6 +468,7 @@ export function initAdminOltView({
   fetchStatusImpl = fetchAdminOltStatus,
   pollIntervalMs = ADMINOLT_POLL_INTERVAL_MS,
   onNavigateToAdminOlt = null,
+  onDataUpdated = null,
   playSoundImpl = playNotificationSound,
   notifyChangesPushImpl = notifyAdminOltChangesPush,
 } = {}) {
@@ -460,6 +476,7 @@ export function initAdminOltView({
   activePollIntervalMs =
     Number(pollIntervalMs) > 0 ? Number(pollIntervalMs) : ADMINOLT_POLL_INTERVAL_MS;
   onNavigateToAdminOltFn = typeof onNavigateToAdminOlt === 'function' ? onNavigateToAdminOlt : null;
+  onDataUpdatedFn = typeof onDataUpdated === 'function' ? onDataUpdated : null;
   playSoundFn = typeof playSoundImpl === 'function' ? playSoundImpl : playNotificationSound;
   notifyChangesPushFn =
     typeof notifyChangesPushImpl === 'function' ? notifyChangesPushImpl : notifyAdminOltChangesPush;

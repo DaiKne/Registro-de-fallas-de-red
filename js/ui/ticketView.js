@@ -44,7 +44,7 @@ function syncTicketTabs() {
 }
 
 export function closeTicketModal() {
-  $('ticketModal').classList.remove('show');
+  $('ticketModal')?.classList.remove('show');
 }
 
 export function openTicketModal({
@@ -105,19 +105,25 @@ export function openTicketFor(corr) {
 }
 
 export function renderTicketTable() {
+  const container = $('tTable');
+  if (!container) return;
+
   const all = getConsolidated();
   const currentMonth = getLocalMonthKey();
   const months = getAvailableMonths(all, { includeCurrentMonth: true });
-  ticketPeriod = syncMonthSelectOptions($('tPeriod'), months, {
-    selectedValue: ticketPeriod,
-    allLabel: 'Todas las fechas',
-    allPosition: 'first',
-    currentMonth,
-    extraOptions: [
-      { value: 'today', label: 'Hoy' },
-      { value: '7d', label: 'Últimos 7 días' },
-    ],
-  });
+  const periodSelect = $('tPeriod');
+  if (periodSelect) {
+    ticketPeriod = syncMonthSelectOptions(periodSelect, months, {
+      selectedValue: ticketPeriod,
+      allLabel: 'Todas las fechas',
+      allPosition: 'first',
+      currentMonth,
+      extraOptions: [
+        { value: 'today', label: 'Hoy' },
+        { value: '7d', label: 'Últimos 7 días' },
+      ],
+    });
+  }
 
   const periodEvents = prepareTicketEvents(all, { period: ticketPeriod });
   updateTicketCounts(computeEventStats(periodEvents));
@@ -128,9 +134,6 @@ export function renderTicketTable() {
     status: ticketStatus,
     period: ticketPeriod,
   });
-
-  const container = $('tTable');
-  if (!container) return;
 
   if (!filtered.length) {
     container.innerHTML =
@@ -193,7 +196,7 @@ export function initTicketView() {
   ticketLimit = TICKET_PAGE_STEP;
   syncTicketTabs();
 
-  $('mSearch').addEventListener('input', () => {
+  $('mSearch')?.addEventListener('input', () => {
     ticketLimit = TICKET_PAGE_STEP;
     renderTicketTable();
   });
@@ -204,7 +207,7 @@ export function initTicketView() {
     renderTicketTable();
   });
 
-  $('tChips').addEventListener('click', (event) => {
+  $('tChips')?.addEventListener('click', (event) => {
     const btn = event.target.closest('.filter-btn');
     if (!btn) return;
     ticketStatus = btn.dataset.ts || '';
@@ -213,7 +216,7 @@ export function initTicketView() {
     renderTicketTable();
   });
 
-  $('tTable').addEventListener('click', (event) => {
+  $('tTable')?.addEventListener('click', (event) => {
     const moreBtn = event.target.closest('[data-action="more-tickets"]');
     if (moreBtn) {
       ticketLimit += TICKET_PAGE_STEP;
@@ -226,22 +229,22 @@ export function initTicketView() {
     openTicketFor(rowEl.dataset.selectCorr);
   });
 
-  modal.addEventListener('click', (event) => {
+  modal?.addEventListener('click', (event) => {
     if (event.target === modal) {
       closeTicketModal();
     }
   });
 
-  $('btnCloseTicketModal').addEventListener('click', closeTicketModal);
-  $('btnCloseTicketFooter').addEventListener('click', closeTicketModal);
+  $('btnCloseTicketModal')?.addEventListener('click', closeTicketModal);
+  $('btnCloseTicketFooter')?.addEventListener('click', closeTicketModal);
 
   document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && modal.classList.contains('show')) {
+    if (event.key === 'Escape' && modal?.classList.contains('show')) {
       closeTicketModal();
     }
   });
 
-  $('btnCopyTicket').addEventListener('click', () => {
-    copyText($('mPrev').textContent);
+  $('btnCopyTicket')?.addEventListener('click', () => {
+    copyText($('mPrev')?.textContent || '');
   });
 }

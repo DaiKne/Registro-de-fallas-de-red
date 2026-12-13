@@ -11,9 +11,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=67">
-  <link rel="stylesheet" href="css/layout.css?v=67">
-  <link rel="stylesheet" href="css/components.css?v=67">
+  <link rel="stylesheet" href="css/variables.css?v=68">
+  <link rel="stylesheet" href="css/layout.css?v=68">
+  <link rel="stylesheet" href="css/components.css?v=68">
 </head>
 <body class="auth-locked">
   <svg class="svg-sprite" aria-hidden="true">
@@ -328,7 +328,7 @@
         </button>
         <div>
           <div class="topbar-date" id="topbarDate">Cargando fecha…</div>
-          <div class="topbar-title" id="topbarTitle">Centro de reportes</div>
+          <div class="topbar-title" id="topbarTitle">Vista general</div>
         </div>
       </div>
       <div class="topbar-actions">
@@ -367,59 +367,101 @@
 
     <main class="main">
       <section class="page on" id="pLive">
-        <div class="banner" id="banner"></div>
-
         <div class="status-strip">
-          <div class="month-filter-control">
-            <label class="month-filter-label" for="liveMonth">
-              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-calendar"></use></svg>
-              <span>Mes</span>
-            </label>
-            <select id="liveMonth" class="select-compact" aria-label="Filtrar vista general por mes"></select>
+          <div class="overview-status-meta">
+            <span class="overview-health-badge is-neutral" id="overviewHealthBadge">Sincronizando…</span>
+            <div class="update-info" id="overviewSyncInfo">Resumen en vivo de SAE, AdminOLT, SmartOLT y Reportes</div>
           </div>
-          <div class="update-info" id="sub">Conectando…</div>
+          <div class="adminolt-sync-wrap">
+            <button type="button" class="btn ghost btn-compact" id="btnOverviewRefresh">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+              <span>Actualizar todo</span>
+            </button>
+          </div>
         </div>
 
-        <div class="kpi-grid" id="kpiGrid"></div>
+        <div class="kpi-grid overview-kpi-grid" id="overviewKpiGrid"></div>
 
-        <div class="panel-card">
-          <div class="tab-bar" id="chips">
-            <button type="button" class="filter-btn active" data-e="">
-              <span>Todos</span>
-              <span class="tab-count" data-count-for="">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-e="INICIO">
-              <span>Iniciados</span>
-              <span class="tab-count" data-count-for="INICIO">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-e="ACTUALIZACION">
-              <span>Actualizados</span>
-              <span class="tab-count" data-count-for="ACTUALIZACION">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-e="FINALIZACION">
-              <span>Finalizados</span>
-              <span class="tab-count" data-count-for="FINALIZACION">0</span>
-            </button>
-          </div>
-
-          <div class="panel-toolbar">
-            <div>
-              <h2 class="panel-title">Incidencias</h2>
-              <p class="panel-subtitle" id="listSubtitle">0 reportes</p>
-            </div>
-            <div class="panel-toolbar-actions">
-              <div class="search-field">
-                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-                <input id="q" class="search-bar" placeholder="Buscar reporte, equipo o ID...">
+        <div class="overview-grid">
+          <div class="panel-card overview-card" id="overviewSaeCard">
+            <div class="panel-toolbar overview-card-head">
+              <div class="overview-card-title-wrap">
+                <span class="overview-card-icon">
+                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-radio"></use></svg>
+                </span>
+                <div>
+                  <h2 class="panel-title">Órdenes en SAE</h2>
+                  <p class="panel-subtitle" id="overviewSaeSubtitle">Consultando SaePlus…</p>
+                </div>
               </div>
-              <button type="button" class="btn ghost btn-compact" id="btnQuickExport">
+              <button type="button" class="btn ghost btn-compact" data-overview-go="noc">
+                <span>Ver SAE</span>
                 <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>
-                <span>Exportar</span>
               </button>
             </div>
+            <div class="overview-metrics" id="overviewSaeMetrics"></div>
+            <div class="overview-card-body" id="overviewSaeList"></div>
           </div>
 
-          <div id="list"></div>
+          <div class="panel-card overview-card" id="overviewAdminOltCard">
+            <div class="panel-toolbar overview-card-head">
+              <div class="overview-card-title-wrap">
+                <span class="overview-card-icon">
+                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-server"></use></svg>
+                </span>
+                <div>
+                  <h2 class="panel-title">OLT's en AdminOLT</h2>
+                  <p class="panel-subtitle" id="overviewAdminOltSubtitle">Consultando AdminOLT…</p>
+                </div>
+              </div>
+              <button type="button" class="btn ghost btn-compact" data-overview-go="adminolt">
+                <span>Ver AdminOLT</span>
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>
+              </button>
+            </div>
+            <div class="overview-metrics" id="overviewAdminOltMetrics"></div>
+            <div class="overview-card-body" id="overviewAdminOltList"></div>
+          </div>
+
+          <div class="panel-card overview-card" id="overviewSmartOltCard">
+            <div class="panel-toolbar overview-card-head">
+              <div class="overview-card-title-wrap">
+                <span class="overview-card-icon">
+                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-activity"></use></svg>
+                </span>
+                <div>
+                  <h2 class="panel-title">Equipos en SmartOLT</h2>
+                  <p class="panel-subtitle" id="overviewSmartOltSubtitle">Esperando agente local</p>
+                </div>
+              </div>
+              <button type="button" class="btn ghost btn-compact" data-overview-go="smartolt">
+                <span>Ver SmartOLT</span>
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>
+              </button>
+            </div>
+            <div class="overview-metrics" id="overviewSmartOltMetrics"></div>
+            <div class="overview-card-body" id="overviewSmartOltList"></div>
+          </div>
+
+          <div class="panel-card overview-card" id="overviewReportsCard">
+            <div class="panel-toolbar overview-card-head">
+              <div class="overview-card-title-wrap">
+                <span class="overview-card-icon">
+                  <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-ticket"></use></svg>
+                </span>
+                <div>
+                  <h2 class="panel-title">Reportes</h2>
+                  <p class="panel-subtitle" id="overviewReportsSubtitle">0 activos</p>
+                </div>
+              </div>
+              <button type="button" class="btn ghost btn-compact" data-overview-go="ticket">
+                <span>Ver Reportes</span>
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>
+              </button>
+            </div>
+            <div class="overview-metrics" id="overviewReportsMetrics"></div>
+            <div class="overview-card-body" id="overviewReportsList"></div>
+          </div>
         </div>
       </section>
 
@@ -683,45 +725,59 @@
           <h1 class="hero-title">Reportes</h1>
         </div>
 
+        <div class="banner" id="banner"></div>
+
+        <div class="status-strip">
+          <div class="month-filter-control">
+            <label class="month-filter-label" for="liveMonth">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-calendar"></use></svg>
+              <span>Mes</span>
+            </label>
+            <select id="liveMonth" class="select-compact" aria-label="Filtrar reportes por mes"></select>
+          </div>
+          <div class="update-info" id="sub">Conectando…</div>
+        </div>
+
+        <div class="kpi-grid" id="kpiGrid"></div>
+
         <div class="panel-card">
-          <div class="tab-bar" id="tChips">
-            <button type="button" class="filter-btn active" data-ts="">
+          <div class="tab-bar" id="chips">
+            <button type="button" class="filter-btn active" data-e="">
               <span>Todos</span>
-              <span class="tab-count" data-tcount="">0</span>
+              <span class="tab-count" data-count-for="">0</span>
             </button>
-            <button type="button" class="filter-btn" data-ts="ACTIVOS">
-              <span>Activos</span>
-              <span class="tab-count" data-tcount="ACTIVOS">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-ts="INICIO">
+            <button type="button" class="filter-btn" data-e="INICIO">
               <span>Iniciados</span>
-              <span class="tab-count" data-tcount="INICIO">0</span>
+              <span class="tab-count" data-count-for="INICIO">0</span>
             </button>
-            <button type="button" class="filter-btn" data-ts="ACTUALIZACION">
+            <button type="button" class="filter-btn" data-e="ACTUALIZACION">
               <span>Actualizados</span>
-              <span class="tab-count" data-tcount="ACTUALIZACION">0</span>
+              <span class="tab-count" data-count-for="ACTUALIZACION">0</span>
             </button>
-            <button type="button" class="filter-btn" data-ts="FINALIZACION">
+            <button type="button" class="filter-btn" data-e="FINALIZACION">
               <span>Finalizados</span>
-              <span class="tab-count" data-tcount="FINALIZACION">0</span>
+              <span class="tab-count" data-count-for="FINALIZACION">0</span>
             </button>
           </div>
 
           <div class="panel-toolbar">
-            <div class="search-field">
-              <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-              <input id="mSearch" class="search-bar" placeholder="Buscar por ID, falla, HUB/OLT o ticket...">
+            <div>
+              <h2 class="panel-title">Incidencias</h2>
+              <p class="panel-subtitle" id="listSubtitle">0 reportes</p>
             </div>
             <div class="panel-toolbar-actions">
-              <select id="tPeriod" class="select-compact" aria-label="Filtrar por fecha">
-                <option value="">Todas las fechas</option>
-                <option value="today">Hoy</option>
-                <option value="7d">Últimos 7 días</option>
-              </select>
+              <div class="search-field">
+                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                <input id="q" class="search-bar" placeholder="Buscar reporte, equipo o ID...">
+              </div>
+              <button type="button" class="btn ghost btn-compact" id="btnQuickExport">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>
+                <span>Exportar</span>
+              </button>
             </div>
           </div>
 
-          <div id="tTable"></div>
+          <div id="list"></div>
         </div>
       </section>
 
@@ -1249,6 +1305,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=67"></script>
+  <script type="module" src="js/main.js?v=68"></script>
 </body>
 </html>

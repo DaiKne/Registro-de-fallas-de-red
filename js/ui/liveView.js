@@ -181,7 +181,7 @@ export function renderLiveList() {
   updateTabCounts(stats);
   renderKpiCards(stats);
 
-  const query = $('q').value.toLowerCase();
+  const query = ($('q')?.value || '').toLowerCase();
   const filtered = monthlyEvents.filter(
     (r) =>
       (!store.filtro || r.estado === store.filtro) &&
@@ -247,19 +247,25 @@ export function renderLiveList() {
     html += `<div class="panel-footer"><span>Mostrando <b>${filtered.length}</b> de <b>${monthlyEvents.length}</b> (${escapeHtml(periodLabel)})</span></div>`;
   }
 
-  $('list').innerHTML = html;
+  const listEl = $('list');
+  if (listEl) {
+    listEl.innerHTML = html;
+  }
 }
 
 export function setConnectionStatus(online, rowsCount) {
   const pill = $('live');
   const txt = $('liveTxt');
+  const sub = $('sub');
   if (online) {
-    pill.className = 'live-pill';
-    txt.textContent = 'EN VIVO';
-    $('sub').textContent = `Actualizado ${new Date().toLocaleTimeString('es-VE')} · ${rowsCount} registros`;
+    if (pill) pill.className = 'live-pill';
+    if (txt) txt.textContent = 'EN VIVO';
+    if (sub) {
+      sub.textContent = `Actualizado ${new Date().toLocaleTimeString('es-VE')} · ${rowsCount} registros`;
+    }
   } else {
-    pill.className = 'live-pill off';
-    txt.textContent = 'SIN CONEXIÓN';
+    if (pill) pill.className = 'live-pill off';
+    if (txt) txt.textContent = 'SIN CONEXIÓN';
   }
 }
 
@@ -267,37 +273,38 @@ export function showNewEventsBanner(nuevas) {
   if (!nuevas.length) return;
   const latest = nuevas[nuevas.length - 1];
   const banner = $('banner');
+  if (!banner) return;
   banner.className = 'banner show';
   banner.innerHTML = `<span class="banner-inner">${renderIcon('bell', 'icon-sm')}<span><b>${nuevas.length} evento(s) nuevo(s)</b>. Último: <b>${escapeHtml(latest.id)}</b> · ${escapeHtml(latest.tipoFalla)} en ${escapeHtml(latest.olt)}.</span></span><button type="button" class="btn-action btn-ticket" data-action="go-ticket">${renderIcon('ticket', 'icon-sm')}Ver ticket</button>`;
 }
 
 export function initLiveView({ onOpenSheet, onOpenTicket, onGoToTickets }) {
-  $('q').addEventListener('input', renderLiveList);
+  $('q')?.addEventListener('input', renderLiveList);
 
   $('liveMonth')?.addEventListener('change', (event) => {
     setLiveMonth(event.target.value || '');
     renderLiveList();
   });
 
-  $('chips').addEventListener('click', (event) => {
+  $('chips')?.addEventListener('click', (event) => {
     const chipBtn = event.target.closest('.filter-btn');
     if (!chipBtn) return;
     applyFilterSelection(chipBtn.dataset.e || '');
   });
 
-  $('kpiGrid').addEventListener('click', (event) => {
+  $('kpiGrid')?.addEventListener('click', (event) => {
     const kpiBtn = event.target.closest('[data-kpi-filter]');
     if (!kpiBtn) return;
     applyFilterSelection(kpiBtn.dataset.kpiFilter || '');
   });
 
-  $('banner').addEventListener('click', (event) => {
+  $('banner')?.addEventListener('click', (event) => {
     if (event.target.closest('[data-action="go-ticket"]')) {
       onGoToTickets();
     }
   });
 
-  $('list').addEventListener('click', (event) => {
+  $('list')?.addEventListener('click', (event) => {
     const actionEl = event.target.closest('[data-action]');
     if (!actionEl) return;
 

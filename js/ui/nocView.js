@@ -50,8 +50,20 @@ let selectedOrderId = '';
 let fetchOrdersFn = fetchNocOrdenes;
 let activePollIntervalMs = NOC_POLL_INTERVAL_MS;
 let onNavigateToNocFn = null;
+let onDataUpdatedFn = null;
 let playSoundFn = playNotificationSound;
 let notifyOrdersPushFn = notifyNocOrdersPush;
+
+export function getNocSnapshot() {
+  return {
+    orders,
+    totalCount,
+    truncated,
+    fetchedAt,
+    lastError,
+    isLoading,
+  };
+}
 
 function getOrderKey(order) {
   return String(order?.idOrden || order?.nroOrden || '').trim();
@@ -415,6 +427,7 @@ export async function loadNocOrders({ manual = false, forceRefresh = false } = {
   updateNocSyncInfo();
   if (!orders.length) {
     renderNocOrders();
+    onDataUpdatedFn?.();
   }
 
   try {
@@ -432,6 +445,7 @@ export async function loadNocOrders({ manual = false, forceRefresh = false } = {
     isLoading = false;
     trackOrderNotifications(scopedOrders);
     renderNocOrders();
+    onDataUpdatedFn?.();
     if (manual) {
       showToast(`NOC actualizado · ${orders.length} orden(es)`, 'check-circle');
     }
@@ -440,6 +454,7 @@ export async function loadNocOrders({ manual = false, forceRefresh = false } = {
     lastError = err instanceof Error && err.message ? err.message : 'Error al consultar SaePlus';
     isLoading = false;
     renderNocOrders();
+    onDataUpdatedFn?.();
     if (manual) {
       showToast(lastError, 'alert-triangle');
     }
@@ -495,6 +510,7 @@ export function resetNocViewState() {
   fetchOrdersFn = fetchNocOrdenes;
   activePollIntervalMs = NOC_POLL_INTERVAL_MS;
   onNavigateToNocFn = null;
+  onDataUpdatedFn = null;
   playSoundFn = playNotificationSound;
   notifyOrdersPushFn = notifyNocOrdersPush;
   setNotifPanelOpen(false);
@@ -511,12 +527,14 @@ export function initNocView({
   fetchOrdersImpl = fetchNocOrdenes,
   pollIntervalMs = NOC_POLL_INTERVAL_MS,
   onNavigateToNoc = null,
+  onDataUpdated = null,
   playSoundImpl = playNotificationSound,
   notifyOrdersPushImpl = notifyNocOrdersPush,
 } = {}) {
   fetchOrdersFn = fetchOrdersImpl;
   activePollIntervalMs = Number(pollIntervalMs) > 0 ? Number(pollIntervalMs) : NOC_POLL_INTERVAL_MS;
   onNavigateToNocFn = typeof onNavigateToNoc === 'function' ? onNavigateToNoc : null;
+  onDataUpdatedFn = typeof onDataUpdated === 'function' ? onDataUpdated : null;
   playSoundFn = typeof playSoundImpl === 'function' ? playSoundImpl : playNotificationSound;
   notifyOrdersPushFn =
     typeof notifyOrdersPushImpl === 'function' ? notifyOrdersPushImpl : notifyNocOrdersPush;

@@ -38,8 +38,17 @@ let pollHandle = null;
 let fetchStatusFn = fetchSmartOltStatus;
 let activePollIntervalMs = SMARTOLT_POLL_INTERVAL_MS;
 let onNavigateToSmartOltFn = null;
+let onDataUpdatedFn = null;
 let playSoundFn = playNotificationSound;
 let notifyChangesPushFn = notifySmartOltChangesPush;
+
+export function getSmartOltSnapshot() {
+  return {
+    ...snapshot,
+    lastError,
+    isLoading,
+  };
+}
 
 let boundElements = new WeakSet();
 let boundDocuments = new WeakSet();
@@ -683,6 +692,9 @@ export async function refreshSmartOltView({ manual = false } = {}) {
   isLoading = true;
   setRefreshButtonBusy(true);
   renderAgentStatusBar();
+  if (!snapshot.hasData) {
+    onDataUpdatedFn?.();
+  }
 
   try {
     const res = await fetchStatusFn(store.apiBaseUrl);
@@ -711,6 +723,7 @@ export async function refreshSmartOltView({ manual = false } = {}) {
       trackSmartOltStateChanges(snapshot.data);
     }
     renderSmartOltView();
+    onDataUpdatedFn?.();
 
     if (manual) {
       showToast('SmartOLT actualizado', 'check-circle');
@@ -721,6 +734,7 @@ export async function refreshSmartOltView({ manual = false } = {}) {
       err instanceof Error && err.message ? err.message : 'Error al consultar SmartOLT';
     isLoading = false;
     renderSmartOltView();
+    onDataUpdatedFn?.();
     if (manual) {
       showToast(lastError, 'alert-triangle');
     }
@@ -784,6 +798,7 @@ export function resetSmartOltViewState() {
   fetchStatusFn = fetchSmartOltStatus;
   activePollIntervalMs = SMARTOLT_POLL_INTERVAL_MS;
   onNavigateToSmartOltFn = null;
+  onDataUpdatedFn = null;
   playSoundFn = playNotificationSound;
   notifyChangesPushFn = notifySmartOltChangesPush;
   boundElements = new WeakSet();
@@ -802,6 +817,7 @@ export function initSmartOltView({
   fetchStatusImpl = fetchSmartOltStatus,
   pollIntervalMs = SMARTOLT_POLL_INTERVAL_MS,
   onNavigateToSmartOlt = null,
+  onDataUpdated = null,
   playSoundImpl = playNotificationSound,
   notifyChangesPushImpl = notifySmartOltChangesPush,
 } = {}) {
@@ -810,6 +826,7 @@ export function initSmartOltView({
     Number(pollIntervalMs) > 0 ? Number(pollIntervalMs) : SMARTOLT_POLL_INTERVAL_MS;
   onNavigateToSmartOltFn =
     typeof onNavigateToSmartOlt === 'function' ? onNavigateToSmartOlt : null;
+  onDataUpdatedFn = typeof onDataUpdated === 'function' ? onDataUpdated : null;
   playSoundFn = typeof playSoundImpl === 'function' ? playSoundImpl : playNotificationSound;
   notifyChangesPushFn =
     typeof notifyChangesPushImpl === 'function' ? notifyChangesPushImpl : notifySmartOltChangesPush;

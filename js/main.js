@@ -49,6 +49,7 @@ import {
   startNocPolling,
   stopNocPolling,
 } from './ui/nocView.js';
+import { initOverviewView, renderOverviewView } from './ui/overviewView.js';
 import { initPushNotifications } from './ui/pushNotifications.js';
 import {
   fillDefaultDateTime,
@@ -73,7 +74,7 @@ import {
 } from './ui/ticketView.js';
 
 const PAGE_TITLES = {
-  live: 'Centro de reportes',
+  live: 'Vista general',
   noc: 'NOC · Órdenes técnicas',
   adminolt: 'AdminOLT',
   smartolt: 'SmartOLT',
@@ -215,12 +216,16 @@ function navigateTo(pageName) {
     titleEl.textContent = PAGE_TITLES[pageName];
   }
 
-  if (pageName === 'noc') {
+  if (pageName === 'live') {
+    renderOverviewView();
+  } else if (pageName === 'noc') {
     startNocPolling();
   } else if (pageName === 'adminolt') {
     startAdminOltPolling();
   } else if (pageName === 'smartolt') {
     startSmartOltPolling();
+  } else if (pageName === 'ticket') {
+    renderLiveList();
   }
 
   if (pageName === 'cierre') {
@@ -250,6 +255,7 @@ function hasCatalogData(catalogs) {
 }
 
 function refreshAllViews() {
+  renderOverviewView();
   renderLiveList();
   renderTicketTable();
   populateOlts(store.rows, store.catalogs.equipos);
@@ -374,7 +380,7 @@ function handlePushDeepLinkData(data) {
   if (!data || typeof data !== 'object') return;
   if (data.type === 'registro') {
     if (!data.corr || !openTicketFor(data.corr)) {
-      navigateTo('live');
+      navigateTo('ticket');
     }
     return;
   }
@@ -447,12 +453,29 @@ function initAppViewsOnce() {
   initTicketView();
   initNocView({
     onNavigateToNoc: () => navigateTo('noc'),
+    onDataUpdated: () => renderOverviewView(),
   });
   initAdminOltView({
     onNavigateToAdminOlt: () => navigateTo('adminolt'),
+    onDataUpdated: () => renderOverviewView(),
   });
   initSmartOltView({
     onNavigateToSmartOlt: () => navigateTo('smartolt'),
+    onDataUpdated: () => renderOverviewView(),
+  });
+  initOverviewView({
+    onNavigate: (page) => navigateTo(page),
+    onOpenNocOrder: (orderKey) => openNocOrderDetail(orderKey),
+    onOpenTicket: (corr) => openTicketFor(corr),
+    onRefreshAll: () => {
+      void sync(true, { manual: true });
+      void loadNocOrders({ manual: false, forceRefresh: true });
+      void loadAdminOltStatus({ manual: false, forceRefresh: true });
+      void refreshSmartOltView({ manual: false });
+    },
+    onRetryNoc: () => void loadNocOrders({ manual: true, forceRefresh: true }),
+    onRetryAdminOlt: () => void loadAdminOltStatus({ manual: true, forceRefresh: true }),
+    onRetrySmartOlt: () => void refreshSmartOltView({ manual: true }),
   });
   initPushNotifications({
     onNotificationClick: (data) => {

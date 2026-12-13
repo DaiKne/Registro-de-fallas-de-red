@@ -245,6 +245,9 @@ function matchesSimpleSelector(el, sel) {
   if (sel === '[data-noc-kpi]') return el.dataset?.nocKpi !== undefined;
   if (sel === '[data-noc-order]') return el.dataset?.nocOrder !== undefined;
   if (sel === '[data-notif-order]') return el.dataset?.notifOrder !== undefined;
+  if (sel === '[data-overview-go]') return el.dataset?.overviewGo !== undefined;
+  if (sel === '[data-overview-noc-order]') return el.dataset?.overviewNocOrder !== undefined;
+  if (sel === '[data-overview-ticket]') return el.dataset?.overviewTicket !== undefined;
   return el.tagName === sel.toUpperCase();
 }
 
@@ -621,6 +624,26 @@ function createMockDocument() {
     ['btnNocNotifClear', 'button'],
     ['nocNotifList', 'div'],
     ['btnNocNotifGoNoc', 'button'],
+    ['overviewHealthBadge', 'span'],
+    ['overviewSyncInfo', 'div'],
+    ['btnOverviewRefresh', 'button'],
+    ['overviewKpiGrid', 'div'],
+    ['overviewSaeCard', 'div'],
+    ['overviewSaeSubtitle', 'p'],
+    ['overviewSaeMetrics', 'div'],
+    ['overviewSaeList', 'div'],
+    ['overviewAdminOltCard', 'div'],
+    ['overviewAdminOltSubtitle', 'p'],
+    ['overviewAdminOltMetrics', 'div'],
+    ['overviewAdminOltList', 'div'],
+    ['overviewSmartOltCard', 'div'],
+    ['overviewSmartOltSubtitle', 'p'],
+    ['overviewSmartOltMetrics', 'div'],
+    ['overviewSmartOltList', 'div'],
+    ['overviewReportsCard', 'div'],
+    ['overviewReportsSubtitle', 'p'],
+    ['overviewReportsMetrics', 'div'],
+    ['overviewReportsList', 'div'],
     ['toast', 'div'],
   ];
 
@@ -881,6 +904,7 @@ const {
   resetSmartOltViewState,
   stopSmartOltPolling,
 } = await import('../js/ui/smartOltView.js');
+const { resetOverviewViewState } = await import('../js/ui/overviewView.js');
 const { playNotificationSound, resetNotificationAudio } = await import('../js/ui/sound.js');
 const {
   disablePushNotifications,
@@ -927,6 +951,7 @@ function resetTestEnv() {
   resetAdminOltViewState();
   stopSmartOltPolling();
   resetSmartOltViewState();
+  resetOverviewViewState();
   resetPushNotificationsState();
   resetExportCierresCache();
   mockDoc.visibilityState = 'visible';
@@ -942,11 +967,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=67/);
-    assert.match(html, /css\/layout\.css\?v=67/);
-    assert.match(html, /css\/components\.css\?v=67/);
-    assert.match(html, /js\/main\.js\?v=67/);
-    assert.doesNotMatch(html, /\?v=66/);
+    assert.match(html, /css\/variables\.css\?v=68/);
+    assert.match(html, /css\/layout\.css\?v=68/);
+    assert.match(html, /css\/components\.css\?v=68/);
+    assert.match(html, /js\/main\.js\?v=68/);
+    assert.doesNotMatch(html, /\?v=67/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
     assert.match(html, /id="nocKpiGrid"/);
@@ -981,7 +1006,10 @@ describe('index.html MySQL UI integration', () => {
     assert.match(html, /id="sHistoryBox"/);
     assert.match(html, /id="tmHistory"/);
 
-    assert.match(html, /id="tPeriod"/);
+    assert.match(html, /id="overviewKpiGrid"/);
+    assert.match(html, /id="overviewSaeCard"/);
+    assert.match(html, /id="liveMonth"/);
+    assert.doesNotMatch(html, /id="tPeriod"/);
     assert.doesNotMatch(html, /id="tMonth"/);
     assert.doesNotMatch(html, /id="autoList"/);
     assert.doesNotMatch(html, /Tickets generados automáticamente/);
