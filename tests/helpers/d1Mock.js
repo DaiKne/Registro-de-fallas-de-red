@@ -88,6 +88,11 @@ export function createD1Mock({ applyMigrations = true, applySeeds = true } = {})
       'utf8'
     );
     sqlite.exec(adminOltPushSql);
+    const cierresSql = fs.readFileSync(
+      path.join(rootDir, 'migrations', '0005_cierres_jornada.sql'),
+      'utf8'
+    );
+    sqlite.exec(cierresSql);
   }
   if (applySeeds) {
     const seedSql = fs.readFileSync(path.join(rootDir, 'migrations', '0002_seed_catalogs.sql'), 'utf8');

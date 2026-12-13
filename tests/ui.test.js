@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ADMINOLT_POLL_INTERVAL_MS, DB_SCHEMA_ID, DEFAULT_API_BASE, NOC_NOTIFICATION_SOUND_URL, NOC_POLL_INTERVAL_MS, OLT_GROUPS, STORAGE_KEY } from '../js/config.js';
+import { createD1Mock, createKvMock } from './helpers/d1Mock.js';
+import worker from '../worker/index.js';
 
 function createMemoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -449,10 +451,20 @@ function createMockDocument() {
     ['btnTopNew', 'button'],
     ['pLive', 'section'],
     ['pNoc', 'section'],
+    ['pAdminolt', 'section'],
     ['pTicket', 'section'],
     ['pCierre', 'section'],
     ['pExport', 'section'],
     ['pGestion', 'section'],
+    ['authGate', 'div'],
+    ['authForm', 'form'],
+    ['authPinInput', 'input'],
+    ['btnAuthTogglePin', 'button'],
+    ['authError', 'div'],
+    ['btnAuthSubmit', 'button'],
+    ['authRoleBadge', 'div'],
+    ['authRoleLabel', 'span'],
+    ['btnLogout', 'button'],
     ['banner', 'div'],
     ['live', 'span'],
     ['liveTxt', 'span'],
@@ -514,11 +526,13 @@ function createMockDocument() {
     ['eStatus', 'select'],
     ['eMonth', 'select'],
     ['eSummary', 'div'],
+    ['btnExportExcel', 'button'],
     ['btnExportCsv', 'button'],
     ['btnExportJson', 'button'],
     ['eCierreMonth', 'select'],
     ['eCierreDate', 'input'],
     ['eCierreSummary', 'div'],
+    ['btnExportCierresExcel', 'button'],
     ['btnExportCierresCsv', 'button'],
     ['btnExportCierresJson', 'button'],
     ['sheet', 'div'],
@@ -613,13 +627,13 @@ function createMockDocument() {
     register(id, tag);
   }
 
-  for (const id of ['pLive', 'pNoc', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
 
   const sidebarEl = elements.get('sidebar');
-  for (const go of ['live', 'noc', 'ticket', 'cierre', 'export', 'gestion']) {
+  for (const go of ['live', 'noc', 'adminolt', 'ticket', 'cierre', 'export', 'gestion']) {
     const navBtn = createMockElement('button');
     navBtn.classList.add('nav-item');
     if (go === 'live') navBtn.classList.add('active');
@@ -754,6 +768,7 @@ function createMockDocument() {
 
 const originalDescriptors = {
   localStorage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'),
+  sessionStorage: Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage'),
   document: Object.getOwnPropertyDescriptor(globalThis, 'document'),
   window: Object.getOwnPropertyDescriptor(globalThis, 'window'),
   fetch: Object.getOwnPropertyDescriptor(globalThis, 'fetch'),
@@ -766,6 +781,7 @@ const memoryStorage = createMemoryStorage({
   [`${STORAGE_KEY}_db_id`]: DB_SCHEMA_ID,
   [`${STORAGE_KEY}_rows`]: '[]',
 });
+const memorySessionStorage = createMemoryStorage();
 let mockDoc = createMockDocument();
 const intervalCalls = [];
 const clearedIntervals = [];
@@ -773,6 +789,10 @@ const clearedIntervals = [];
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: memoryStorage,
+});
+Object.defineProperty(globalThis, 'sessionStorage', {
+  configurable: true,
+  value: memorySessionStorage,
 });
 Object.defineProperty(globalThis, 'document', {
   configurable: true,
@@ -817,7 +837,12 @@ const {
 } = await import('../js/state/store.js');
 const { formatMonthLabel, getLocalMonthKey } = await import('../js/domain/records.js');
 const { initLiveView, renderLiveList } = await import('../js/ui/liveView.js');
-const { initExportView, updateExportSummary } = await import('../js/ui/exportView.js');
+const {
+  initExportView,
+  refreshCierresAvailability,
+  resetExportCierresCache,
+  updateExportSummary,
+} = await import('../js/ui/exportView.js');
 const { populateOlts, initMultiselect } = await import('../js/ui/multiselect.js');
 const {
   closeRegisterModal,
@@ -862,9 +887,11 @@ const {
   notifyNocOrdersPush,
   resetPushNotificationsState,
 } = await import('../js/ui/pushNotifications.js');
-const { bootstrap, loadCatalogsFromApi, sync } = await import('../js/main.js');
+const { clearSession, loginWithPin } = await import('../js/services/auth.js');
+const { bootstrap, loadCatalogsFromApi, logout, sync } = await import('../js/main.js');
 
 after(() => {
+  logout();
   for (const [key, desc] of Object.entries(originalDescriptors)) {
     if (desc) {
       Object.defineProperty(globalThis, key, desc);
@@ -894,8 +921,10 @@ function resetTestEnv() {
   stopAdminOltPolling();
   resetAdminOltViewState();
   resetPushNotificationsState();
+  resetExportCierresCache();
   mockDoc.visibilityState = 'visible';
   memoryStorage.removeItem(`${STORAGE_KEY}_push_enabled`);
+  clearSession({ storage: memorySessionStorage });
   globalThis.confirm = () => true;
   globalThis.fetch = async (url) => {
     throw new Error(`Unexpected fetch: ${url}`);
@@ -906,11 +935,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=58/);
-    assert.match(html, /css\/layout\.css\?v=58/);
-    assert.match(html, /css\/components\.css\?v=58/);
-    assert.match(html, /js\/main\.js\?v=58/);
-    assert.doesNotMatch(html, /\?v=57/);
+    assert.match(html, /css\/variables\.css\?v=61/);
+    assert.match(html, /css\/layout\.css\?v=61/);
+    assert.match(html, /css\/components\.css\?v=61/);
+    assert.match(html, /js\/main\.js\?v=61/);
+    assert.doesNotMatch(html, /\?v=60/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
     assert.match(html, /id="nocKpiGrid"/);
@@ -977,6 +1006,9 @@ describe('index.html MySQL UI integration', () => {
     assert.match(html, /id="eCierreMonth"/);
     assert.match(html, /id="eCierreDate"/);
     assert.match(html, /id="eCierreSummary"/);
+    assert.match(html, /id="btnExportExcel"/);
+    assert.match(html, /id="btnExportCsv"/);
+    assert.match(html, /id="btnExportCierresExcel"/);
     assert.match(html, /id="btnExportCierresCsv"/);
     assert.match(html, /id="btnExportCierresJson"/);
     assert.doesNotMatch(html, /id="gCierreMonth"|id="gCierreDate"/);
@@ -1447,6 +1479,7 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
       throw new Error(`Unexpected fetch URL: ${url}`);
     };
 
+    loginWithPin('wave2026', { storage: memorySessionStorage });
     bootstrap();
     await new Promise((resolve) => setTimeout(resolve, 20));
     await mockDoc.getElementById('btnTopNew').click();
@@ -1970,6 +2003,7 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
 
     // Bootstrap hydrates cached state and schedules polling
     requestedUrls.length = 0;
+    loginWithPin('wave2026', { storage: memorySessionStorage });
     bootstrap();
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
@@ -2571,9 +2605,203 @@ describe('monthly filters across Vista General, Tickets, and Exportar Datos', ()
       assert.equal(decJson.count, 1);
       assert.equal(decJson.cierres[0].id, 'cierre-dic-11');
       assert.match(mockDoc.getElementById('toast').innerHTML, /Exportados 1 cierre\(s\) en JSON/);
+
+      // 3. Export cierres in native Excel (.xlsx)
+      await mockDoc.getElementById('btnExportCierresExcel').click();
+      assert.equal(downloadedAnchor?.download, 'cierres_jornada_2026-12-11.xlsx');
+      assert.equal(
+        downloadedBlob.type,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      const cierreXlsxBytes = new Uint8Array(await downloadedBlob.arrayBuffer());
+      assert.equal(cierreXlsxBytes[0], 0x50);
+      assert.equal(cierreXlsxBytes[1], 0x4b);
+      assert.match(mockDoc.getElementById('toast').innerHTML, /Exportados 1 cierre\(s\) en Excel \(\.xlsx\)/);
+
+      // 4. Export incidentes in native Excel (.xlsx)
+      mockDoc.getElementById('eScope').value = 'consolidated';
+      mockDoc.getElementById('eStatus').value = '';
+      mockDoc.getElementById('eMonth').value = '';
+      await mockDoc.getElementById('btnExportExcel').click();
+      assert.match(downloadedAnchor?.download, /^noc-wave-fallas-consolidado-.*\.xlsx$/);
+      assert.equal(
+        downloadedBlob.type,
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      const repXlsxBytes = new Uint8Array(await downloadedBlob.arrayBuffer());
+      assert.equal(repXlsxBytes[0], 0x50);
+      assert.equal(repXlsxBytes[1], 0x4b);
+      assert.match(mockDoc.getElementById('toast').innerHTML, /Exportados 1 registro\(s\) en Excel \(\.xlsx\)/);
     } finally {
       URL.createObjectURL = origCreateObjectURL;
       mockDoc.createElement = origCreateElement;
+    }
+  });
+
+  it('end-to-end: saves a Cierre de jornada to real D1+KV backend and exports it in Excel (.xlsx), CSV, and JSON', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const kv = createKvMock();
+    const env = { DB: db, CIERRES_KV: kv, CORS_ALLOWED_ORIGINS: '*' };
+
+    const origCreateObjectURL = URL.createObjectURL;
+    const origCreateElement = mockDoc.createElement;
+    let downloadedBlob = null;
+    let downloadedAnchor = null;
+
+    URL.createObjectURL = (blob) => {
+      downloadedBlob = blob;
+      return 'blob:e2e-cierre-export';
+    };
+    mockDoc.createElement = (tag) => {
+      const el = origCreateElement(tag);
+      if (tag === 'a') downloadedAnchor = el;
+      return el;
+    };
+
+    try {
+      globalThis.fetch = async (url, opts = {}) => {
+        const reqUrl = /^https?:\/\//i.test(String(url))
+          ? String(url)
+          : `https://noc.local/${String(url).replace(/^\/+/, '')}`;
+        return worker.fetch(new Request(reqUrl, opts), env);
+      };
+
+      const today = new Date();
+      const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+      const todayMonth = todayIso.slice(0, 7);
+
+      applySyncedRows([
+        {
+          dbId: 101,
+          id: 'EV-I-0000101',
+          estado: 'INICIO',
+          fecha: todayIso,
+          hora: '09:00',
+          tipoFalla: 'Avería de Red',
+          olt: 'HUB-CARUPANO',
+          usuarios: 12,
+          observacion: 'Corte activo',
+          timestamp: `${todayIso}T09:00:00-04:00`,
+          tipoRegistro: 'INICIO',
+        },
+        {
+          dbId: 102,
+          id: 'EV-F-0000102',
+          estado: 'FINALIZACION',
+          fecha: todayIso,
+          hora: '10:00',
+          horaAccion: '11:30',
+          fechaActualizacion: `${todayIso} 11:30:00`,
+          tipoFalla: 'Afectación OLT',
+          olt: 'OLT6-ZONA1',
+          usuarios: 8,
+          observacion: 'Restablecido',
+          timestamp: `${todayIso}T11:30:00-04:00`,
+          tipoRegistro: 'FINALIZACION',
+        },
+      ]);
+
+      initCierreView({
+        onSaved: () => {
+          void refreshCierresAvailability();
+        },
+      });
+      initExportView();
+      prepareCierre();
+
+      mockDoc.getElementById('cTurno').value = 'Diurno';
+      mockDoc.getElementById('cFecha').value = '13/12/2026';
+      mockDoc.getElementById('cHora').value = '18:30:00';
+      mockDoc.getElementById('cAna').value = 'David Moro';
+      mockDoc.getElementById('cProv').value = 'Inter sin fallas';
+      mockDoc.getElementById('cAnt').value = 'Sin novedad';
+      mockDoc.getElementById('cAdd').value = 'Validación E2E';
+
+      await mockDoc.getElementById('btnGuardarCierre').click();
+      assert.match(mockDoc.getElementById('toast').innerHTML, /Reporte de cierre guardado correctamente/);
+
+      // 1. Verify row is genuinely persisted in SQLite D1 AND KV JSON
+      const dbRows = (await db.prepare('SELECT * FROM cierres_jornada').all()).results;
+      assert.equal(dbRows.length, 1);
+      const savedRow = dbRows[0];
+      assert.equal(savedRow.turno, 'Diurno');
+      assert.equal(savedRow.fecha, '13/12/2026');
+      assert.equal(savedRow.fecha_iso, '2026-12-13');
+      assert.equal(savedRow.analista_nombre, 'David Moro');
+      assert.equal(savedRow.proveedor, 'Inter sin fallas');
+      assert.equal(savedRow.adicional, 'Validación E2E');
+      assert.equal(savedRow.total_eventos, 2);
+      assert.equal(savedRow.activos, 1);
+      assert.equal(savedRow.finalizados, 1);
+
+      const kvDoc = JSON.parse(await kv.get('cierres_jornada.json'));
+      assert.equal(kvDoc.cierres.length, 1);
+      assert.equal(kvDoc.cierres[0].id, savedRow.id);
+
+      // 2. Refresh Export view availability and confirm live summary updates
+      await refreshCierresAvailability();
+      assert.match(
+        mockDoc.getElementById('eCierreSummary').textContent,
+        /^1 cierre\(s\) de jornada guardado\(s\) listo\(s\) para descargar\.$/
+      );
+
+      // Filter by the saved month/date and ensure it matches
+      mockDoc.getElementById('eCierreMonth').value = '2026-12';
+      mockDoc.getElementById('eCierreDate').value = '2026-12-13';
+      await mockDoc.getElementById('eCierreDate').dispatchEvent('change');
+      assert.match(
+        mockDoc.getElementById('eCierreSummary').textContent,
+        /^1 cierre\(s\) de jornada encontrado\(s\) para la fecha 2026-12-13/
+      );
+
+      // 3. Export Excel (.xlsx) and inspect xl/sharedStrings.xml inside the ZIP
+      await mockDoc.getElementById('btnExportCierresExcel').click();
+      assert.equal(downloadedAnchor?.download, 'cierres_jornada_2026-12-13.xlsx');
+      const xlsxBytes = new Uint8Array(await downloadedBlob.arrayBuffer());
+      assert.equal(xlsxBytes[0], 0x50);
+      assert.equal(xlsxBytes[1], 0x4b);
+
+      const decoder = new TextDecoder('utf-8');
+      const dv = new DataView(xlsxBytes.buffer, xlsxBytes.byteOffset, xlsxBytes.byteLength);
+      let offset = 0;
+      let sharedStringsXml = '';
+      while (offset + 4 <= xlsxBytes.length && dv.getUint32(offset, true) === 0x04034b50) {
+        const size = dv.getUint32(offset + 18, true);
+        const nameLen = dv.getUint16(offset + 26, true);
+        const extraLen = dv.getUint16(offset + 28, true);
+        const name = decoder.decode(xlsxBytes.subarray(offset + 30, offset + 30 + nameLen));
+        const dataStart = offset + 30 + nameLen + extraLen;
+        if (name === 'xl/sharedStrings.xml') {
+          sharedStringsXml = decoder.decode(xlsxBytes.subarray(dataStart, dataStart + size));
+        }
+        offset = dataStart + size;
+      }
+      assert.ok(sharedStringsXml.includes(savedRow.id));
+      assert.ok(sharedStringsXml.includes('David Moro'));
+      assert.ok(sharedStringsXml.includes('Inter sin fallas'));
+      assert.ok(sharedStringsXml.includes('Validación E2E'));
+      assert.ok(sharedStringsXml.includes('EV-I-0000101'));
+
+      // 4. Export CSV
+      await mockDoc.getElementById('btnExportCierresCsv').click();
+      assert.equal(downloadedAnchor?.download, 'cierres_jornada_2026-12-13.csv');
+      const csvText = await downloadedBlob.text();
+      assert.ok(csvText.includes(savedRow.id));
+      assert.ok(csvText.includes('Inter sin fallas'));
+      assert.ok(csvText.includes(';2;1;1;'));
+
+      // 5. Export JSON
+      await mockDoc.getElementById('btnExportCierresJson').click();
+      assert.equal(downloadedAnchor?.download, 'cierres_jornada_2026-12-13.json');
+      const jsonObj = JSON.parse(await downloadedBlob.text());
+      assert.equal(jsonObj.count, 1);
+      assert.equal(jsonObj.cierres[0].id, savedRow.id);
+      assert.equal(jsonObj.cierres[0].mensajeCompleto, savedRow.mensaje_completo);
+      assert.ok(todayMonth.length === 7);
+    } finally {
+      URL.createObjectURL = origCreateObjectURL;
+      mockDoc.createElement = origCreateElement;
+      close();
     }
   });
 });

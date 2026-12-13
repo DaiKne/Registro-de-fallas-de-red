@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   EXPORT_COLUMNS,
   CIERRE_EXPORT_COLUMNS,
+  XLSX_MIME_TYPE,
   sortExportRecordsDescending,
   filterExportRecords,
   escapeCsvCell,
@@ -12,7 +13,49 @@ import {
   buildCierresCsv,
   buildCierresJson,
   buildCierresExportFilename,
+  buildReportesXlsx,
+  buildCierresXlsx,
 } from '../js/domain/export.js';
+import { crc32 } from '../js/domain/xlsx.js';
+
+function readZipEntries(zipBytes) {
+  assert.ok(zipBytes instanceof Uint8Array);
+  assert.equal(zipBytes[0], 0x50);
+  assert.equal(zipBytes[1], 0x4b);
+  assert.equal(zipBytes[2], 0x03);
+  assert.equal(zipBytes[3], 0x04);
+
+  const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
+  const decoder = new TextDecoder('utf-8');
+  const entries = new Map();
+
+  let offset = 0;
+  while (offset + 4 <= zipBytes.length) {
+    const sig = view.getUint32(offset, true);
+    if (sig !== 0x04034b50) break;
+    const method = view.getUint16(offset + 8, true);
+    assert.equal(method, 0);
+    const expectedCrc = view.getUint32(offset + 14, true);
+    const compSize = view.getUint32(offset + 18, true);
+    const uncompSize = view.getUint32(offset + 22, true);
+    const nameLen = view.getUint16(offset + 26, true);
+    const extraLen = view.getUint16(offset + 28, true);
+    assert.equal(compSize, uncompSize);
+
+    const nameStart = offset + 30;
+    const name = decoder.decode(zipBytes.subarray(nameStart, nameStart + nameLen));
+    const dataStart = nameStart + nameLen + extraLen;
+    const payload = zipBytes.subarray(dataStart, dataStart + compSize);
+    assert.equal(crc32(payload), expectedCrc, `CRC-32 mismatch for ${name}`);
+
+    entries.set(name, decoder.decode(payload));
+    offset = dataStart + compSize;
+  }
+
+  // Verify central directory + EOCD exist
+  assert.equal(view.getUint32(offset, true), 0x02014b50);
+  return entries;
+}
 
 describe('export domain logic', () => {
   const rows = [
@@ -338,5 +381,189 @@ describe('export domain logic', () => {
       buildCierresExportFilename('csv', { month: '2026-11', date: '2026-12-11' }),
       'cierres_jornada_2026-12-11.csv'
     );
+  });
+
+  it('builds valid multi-sheet OOXML Reportes .xlsx with KPI formulas, semantic styles, escaping, and Resumen sheet', () => {
+    assert.equal(
+      XLSX_MIME_TYPE,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+
+    const bytes = buildReportesXlsx(
+      [
+        {
+          id: 'EV-I-0000001',
+          estado: 'INICIO',
+          analista: 'David Moro',
+          fecha: '2026-12-07',
+          hora: '09:00',
+          horaAccion: '09:05',
+          tipoFalla: 'Avería & Fibra <script>alert(1)</script>',
+          olt: 'HUB-CARUPANO',
+          tarjeta: '2',
+          pon: '4',
+          cajaNap: 'NAP-01',
+          coordenadasNap: '10.66,-63.25',
+          usuarios: 15,
+          ticket: 'TCK-101',
+          tiempoAfectacion: '01:30',
+          observacion: 'Corte "principal"\u0000\u0007\nen poste largo para probar ajuste de fila',
+          fechaActualizacion: '2026-12-07 10:15:00',
+          observacionActualizacion: 'Actualización 1',
+          acciones: 'Despacho de cuadrilla',
+          timestamp: '2026-12-07T09:00:00.000Z',
+        },
+        {
+          id: 'EV-A-0000002',
+          estado: 'ACTUALIZACION',
+          analista: 'Ana Pérez',
+          fecha: '2026-12-07',
+          hora: '10:00',
+          tipoFalla: 'Afectación OLT',
+          olt: 'OLT6-ZONA1',
+          usuarios: '25',
+          observacion: 'Empalme en progreso',
+          timestamp: '2026-12-07T10:00:00.000Z',
+        },
+        {
+          id: 'EV-F-0000003',
+          estado: 'FINALIZACION',
+          analista: 'David Moro',
+          fecha: '2026-12-07',
+          hora: '11:00',
+          tipoFalla: 'Problemas en NAP',
+          olt: 'OLT1-R3-ZONA1',
+          usuarios: 10,
+          observacion: 'Restablecido',
+          timestamp: '2026-12-07T11:00:00.000Z',
+        },
+      ],
+      { scope: 'consolidated', status: '', month: '2026-12', generatedAt: new Date('2026-12-13T12:00:00Z') }
+    );
+
+    const entries = readZipEntries(bytes);
+    const expectedParts = [
+      '[Content_Types].xml',
+      '_rels/.rels',
+      'docProps/core.xml',
+      'docProps/app.xml',
+      'xl/workbook.xml',
+      'xl/_rels/workbook.xml.rels',
+      'xl/styles.xml',
+      'xl/sharedStrings.xml',
+      'xl/worksheets/sheet1.xml',
+      'xl/worksheets/sheet2.xml',
+    ];
+    for (const part of expectedParts) {
+      assert.ok(entries.has(part), `Missing OOXML part ${part}`);
+    }
+
+    const stylesXml = entries.get('xl/styles.xml');
+    assert.match(stylesXml, /<fills count="\d+"><fill><patternFill patternType="none"\/><\/fill><fill><patternFill patternType="gray125"\/><\/fill>/);
+    assert.match(stylesXml, /<borders count="\d+"><border><left\/><right\/><top\/><bottom\/><diagonal\/><\/border>/);
+    assert.ok(stylesXml.indexOf('<cellStyleXfs') < stylesXml.indexOf('<cellXfs'));
+    assert.match(stylesXml, /<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"\/><\/cellStyles>/);
+    assert.match(stylesXml, /FFFEF3C7/);
+    assert.match(stylesXml, /FFDBEAFE/);
+    assert.match(stylesXml, /FFD1FAE5/);
+
+    const sheet1 = entries.get('xl/worksheets/sheet1.xml');
+    assert.match(sheet1, /tabSelected="1"/);
+    assert.match(sheet1, /ySplit="7"/);
+    assert.match(sheet1, /<autoFilter ref="A7:T10"\/>/);
+    assert.ok(sheet1.indexOf('<autoFilter') < sheet1.indexOf('<mergeCells'));
+    assert.ok(sheet1.indexOf('<mergeCells') < sheet1.indexOf('<pageMargins'));
+    assert.ok(sheet1.indexOf('<pageMargins') < sheet1.indexOf('<pageSetup'));
+    assert.match(sheet1, /<f>COUNTA\(A8:A10\)<\/f><v>3<\/v>/);
+    assert.match(sheet1, /<f>COUNTIF\(B8:B10,&quot;&lt;&gt;FINALIZACION&quot;\)<\/f><v>2<\/v>/);
+    assert.match(sheet1, /<f>SUM\(M8:M10\)<\/f><v>50<\/v>/);
+    assert.match(sheet1, /<c r="M8" s="\d+"><v>15<\/v><\/c>/);
+    assert.match(sheet1, /<c r="M9" s="\d+"><v>25<\/v><\/c>/);
+
+    const sharedStrings = entries.get('xl/sharedStrings.xml');
+    assert.match(sharedStrings, /NOC WAVE/);
+    assert.match(sharedStrings, /Diciembre 2026/);
+    assert.match(sharedStrings, /Avería &amp; Fibra &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+    assert.doesNotMatch(sharedStrings, /\u0000|\u0007/);
+
+    const sheet2 = entries.get('xl/worksheets/sheet2.xml');
+    assert.doesNotMatch(sheet2, /tabSelected="1"/);
+    assert.match(sheet2, /showGridLines="0"/);
+    assert.match(sharedStrings, /DISTRIBUCIÓN POR ESTADO/);
+    assert.match(sharedStrings, /DISTRIBUCIÓN POR TIPO DE FALLA/);
+    assert.match(sharedStrings, /TOP EQUIPOS \/ HUB \/ OLT AFECTADOS/);
+    assert.match(sharedStrings, /ACTIVIDAD POR ANALISTA/);
+
+    const workbookXml = entries.get('xl/workbook.xml');
+    assert.match(workbookXml, /name="Reportes"/);
+    assert.match(workbookXml, /name="Resumen"/);
+    assert.match(workbookXml, /name="_xlnm\.Print_Titles"/);
+  });
+
+  it('builds valid Reportes .xlsx cleanly with 0 records without broken formula ranges', () => {
+    const bytes = buildReportesXlsx([]);
+    const entries = readZipEntries(bytes);
+    const sheet1 = entries.get('xl/worksheets/sheet1.xml');
+    assert.match(sheet1, /<autoFilter ref="A7:T7"\/>/);
+    assert.doesNotMatch(sheet1, /<f>/);
+  });
+
+  it('builds valid multi-sheet Cierres .xlsx with turno pills, wrapped messages, and Resumen breakdown', () => {
+    const bytes = buildCierresXlsx(
+      [
+        {
+          id: 'cierre-1',
+          turno: 'Diurno',
+          fecha: '11/12/2026',
+          fechaIso: '2026-12-11',
+          hora: '18:00:00',
+          analistaNombre: 'David Moro',
+          proveedor: 'Inter',
+          antenas: 'Sin novedad',
+          adicional: 'Seguimiento activo',
+          resumen: { totalEventos: 5, activos: 2, finalizados: 3 },
+          mensajeCompleto: 'CIERRE DE JORNADA\nLinea 2\nLinea 3\nLinea 4',
+          createdAt: '2026-12-11T18:00:00.000Z',
+        },
+        {
+          id: 'cierre-2',
+          turno: 'Nocturno',
+          fecha: '11/12/2026',
+          fechaIso: '2026-12-11',
+          hora: '23:30:00',
+          analistaNombre: 'Ana Pérez',
+          proveedor: 'N/D',
+          antenas: 'Sin novedad',
+          adicional: 'Sin novedad',
+          resumen: { totalEventos: 2, activos: 0, finalizados: 2 },
+          mensajeCompleto: 'CIERRE NOCTURNO',
+          createdAt: '2026-12-11T23:30:00.000Z',
+        },
+      ],
+      { month: '2026-12', date: '2026-12-11' }
+    );
+
+    const entries = readZipEntries(bytes);
+    const sheet1 = entries.get('xl/worksheets/sheet1.xml');
+    assert.match(sheet1, /ySplit="7"/);
+    assert.match(sheet1, /<autoFilter ref="A7:N9"\/>/);
+    assert.match(sheet1, /<f>COUNTA\(A8:A9\)<\/f><v>2<\/v>/);
+    assert.match(sheet1, /<f>SUM\(J8:J9\)<\/f><v>7<\/v>/);
+    assert.match(sheet1, /<f>SUM\(K8:K9\)<\/f><v>2<\/v>/);
+    assert.match(sheet1, /<f>SUM\(L8:L9\)<\/f><v>5<\/v>/);
+    assert.match(sheet1, /<row r="8" ht="\d+(\.\d+)?" customHeight="1">/);
+
+    const stylesXml = entries.get('xl/styles.xml');
+    assert.match(stylesXml, /FFE0E7FF/);
+    assert.match(stylesXml, /FFFEF3C7/);
+
+    const sharedStrings = entries.get('xl/sharedStrings.xml');
+    assert.match(sharedStrings, /NOC WAVE  ·  CIERRES DE JORNADA/);
+    assert.match(sharedStrings, /RESUMEN POR TURNO/);
+    assert.match(sharedStrings, /RESUMEN POR ANALISTA/);
+
+    const workbookXml = entries.get('xl/workbook.xml');
+    assert.match(workbookXml, /name="Cierres de Jornada"/);
+    assert.match(workbookXml, /name="Resumen"/);
   });
 });

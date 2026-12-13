@@ -17,22 +17,22 @@ function isValidCalendarDate(year, month, day) {
 export function normalizeFechaIso(fecha, fallbackCreatedAt = '') {
   const clean = String(fecha ?? '').trim();
 
-  const dmy = clean.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const dmy = clean.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
   if (dmy) {
     const day = Number(dmy[1]);
     const month = Number(dmy[2]);
     const year = Number(dmy[3]);
     if (isValidCalendarDate(year, month, day)) {
-      return `${dmy[3]}-${dmy[2]}-${dmy[1]}`;
+      return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     }
   } else {
-    const ymd = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    const ymd = clean.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
     if (ymd) {
       const year = Number(ymd[1]);
       const month = Number(ymd[2]);
       const day = Number(ymd[3]);
       if (isValidCalendarDate(year, month, day)) {
-        return `${ymd[1]}-${ymd[2]}-${ymd[3]}`;
+        return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
       }
     }
   }
@@ -51,8 +51,16 @@ export function normalizeFechaIso(fecha, fallbackCreatedAt = '') {
   return '';
 }
 
-function assertKvBound(kv) {
-  if (!kv || typeof kv.get !== 'function' || typeof kv.put !== 'function') {
+function hasKvBinding(kv) {
+  return Boolean(kv && typeof kv.get === 'function' && typeof kv.put === 'function');
+}
+
+function hasDbBinding(db) {
+  return Boolean(db && typeof db.prepare === 'function');
+}
+
+function assertStorageConfigured(kv, db) {
+  if (!hasDbBinding(db) && !hasKvBinding(kv)) {
     throw new HttpError(500, 'Almacenamiento KV de cierres no configurado', 'KV_NOT_BOUND');
   }
 }
@@ -196,8 +204,106 @@ function generateCierreId(createdAt) {
   return `cierre-${stamp}-${hex}`;
 }
 
-async function readAllCierres(kv) {
-  assertKvBound(kv);
+async function ensureCierresTable(db) {
+  await db
+    .prepare(
+      `CREATE TABLE IF NOT EXISTS cierres_jornada (
+        id TEXT PRIMARY KEY,
+        turno TEXT NOT NULL,
+        fecha TEXT NOT NULL,
+        fecha_iso TEXT NOT NULL DEFAULT '',
+        hora TEXT NOT NULL,
+        analista_id INTEGER DEFAULT NULL,
+        analista_nombre TEXT NOT NULL DEFAULT '',
+        proveedor TEXT NOT NULL DEFAULT '',
+        antenas TEXT NOT NULL DEFAULT '',
+        adicional TEXT NOT NULL DEFAULT '',
+        eventos_json TEXT NOT NULL DEFAULT '[]',
+        total_eventos INTEGER NOT NULL DEFAULT 0,
+        activos INTEGER NOT NULL DEFAULT 0,
+        finalizados INTEGER NOT NULL DEFAULT 0,
+        mensaje_completo TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )`
+    )
+    .run();
+  await db
+    .prepare('CREATE INDEX IF NOT EXISTS idx_cierres_jornada_fecha_iso ON cierres_jornada(fecha_iso)')
+    .run();
+  await db
+    .prepare('CREATE INDEX IF NOT EXISTS idx_cierres_jornada_created_at ON cierres_jornada(created_at)')
+    .run();
+}
+
+function parseEventosJsonSafe(raw) {
+  if (!raw || typeof raw !== 'string') return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+async function readD1Cierres(db, { limit = 200 } = {}) {
+  await ensureCierresTable(db);
+  const safeLimit = Math.max(1, Math.min(500, Number(limit) || 200));
+  let res;
+  try {
+    res = await db
+      .prepare(
+        `SELECT c.id, c.turno, c.fecha, c.fecha_iso, c.hora, c.analista_id,
+                COALESCE(NULLIF(c.analista_nombre, ''), a.nombre, '') AS analista_nombre,
+                c.proveedor, c.antenas, c.adicional, c.eventos_json,
+                c.total_eventos, c.activos, c.finalizados, c.mensaje_completo, c.created_at
+         FROM cierres_jornada c
+         LEFT JOIN analistas a ON a.id = c.analista_id
+         ORDER BY c.created_at DESC, c.id DESC
+         LIMIT ?`
+      )
+      .bind(safeLimit)
+      .all();
+  } catch {
+    res = await db
+      .prepare(
+        `SELECT id, turno, fecha, fecha_iso, hora, analista_id, analista_nombre,
+                proveedor, antenas, adicional, eventos_json,
+                total_eventos, activos, finalizados, mensaje_completo, created_at
+         FROM cierres_jornada
+         ORDER BY created_at DESC, id DESC
+         LIMIT ?`
+      )
+      .bind(safeLimit)
+      .all();
+  }
+
+  const rows = Array.isArray(res?.results) ? res.results : [];
+  return rows.map((row) =>
+    normalizeEntry({
+      id: row.id,
+      dbId: null,
+      turno: row.turno,
+      fecha: row.fecha,
+      fechaIso: row.fecha_iso,
+      hora: row.hora,
+      analistaId: row.analista_id,
+      analistaNombre: row.analista_nombre,
+      proveedor: row.proveedor,
+      antenas: row.antenas,
+      adicional: row.adicional,
+      eventos: parseEventosJsonSafe(row.eventos_json),
+      resumen: {
+        totalEventos: Number(row.total_eventos ?? 0),
+        activos: Number(row.activos ?? 0),
+        finalizados: Number(row.finalizados ?? 0),
+      },
+      mensajeCompleto: row.mensaje_completo,
+      createdAt: row.created_at,
+    })
+  );
+}
+
+async function readAllKvCierres(kv) {
   const raw = await kv.get(CIERRES_KV_KEY, 'text');
   if (raw === null || raw === undefined || String(raw).trim() === '') {
     return [];
@@ -221,6 +327,51 @@ async function readAllCierres(kv) {
   return sortEntriesNewestFirst(normalized);
 }
 
+function mergeCierres(d1Entries = [], kvEntries = []) {
+  const byId = new Map();
+  for (const item of kvEntries) {
+    const key = String(item?.id ?? '');
+    if (key) byId.set(key, item);
+  }
+  // D1 entries are strongly consistent and always take precedence over KV snapshots
+  for (const item of d1Entries) {
+    const key = String(item?.id ?? '');
+    if (key) byId.set(key, item);
+  }
+  return sortEntriesNewestFirst(Array.from(byId.values()));
+}
+
+async function readMergedCierres(kv, db) {
+  assertStorageConfigured(kv, db);
+  const useDb = hasDbBinding(db);
+  const useKv = hasKvBinding(kv);
+
+  const d1Entries = useDb ? await readD1Cierres(db, { limit: 500 }) : [];
+  let kvEntries = [];
+  if (useKv) {
+    try {
+      kvEntries = await readAllKvCierres(kv);
+    } catch (err) {
+      if (!useDb) {
+        throw err;
+      }
+      console.error(
+        JSON.stringify({
+          level: 'warn',
+          scope: 'cierres',
+          action: 'readAllKvCierres',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
+  return {
+    entries: mergeCierres(d1Entries, kvEntries),
+    storage: useDb && useKv ? 'd1+kv' : useDb ? 'd1' : 'kv-json',
+  };
+}
+
 function filterEntriesByMonth(entries, cleanMonth) {
   if (cleanMonth === '') return entries;
   return entries.filter((entry) => {
@@ -229,21 +380,22 @@ function filterEntriesByMonth(entries, cleanMonth) {
   });
 }
 
-export async function listCierres(kv, { limit = 30, month = null } = {}) {
+export async function listCierres(kv, { limit = 30, month = null, db = null } = {}) {
+  assertStorageConfigured(kv, db);
   const cleanMonth = validateMonthFilter(month);
   const safeLimit = Math.max(1, Math.min(200, Number(limit) || 30));
-  const allEntries = await readAllCierres(kv);
-  const filtered = filterEntriesByMonth(allEntries, cleanMonth);
+  const { entries, storage } = await readMergedCierres(kv, db);
+  const filtered = filterEntriesByMonth(entries, cleanMonth);
 
   return {
     data: filtered.slice(0, safeLimit),
     migrationRequired: false,
-    storage: 'kv-json',
+    storage,
   };
 }
 
 export async function createCierre(kv, db, input, nowDate = new Date()) {
-  assertKvBound(kv);
+  assertStorageConfigured(kv, db);
 
   const turno = readScalarString(input?.turno, 'turno');
   const fecha = readScalarString(input?.fecha, 'fecha');
@@ -284,14 +436,21 @@ export async function createCierre(kv, db, input, nowDate = new Date()) {
     assertMaxLength(analistaNombre, 100, 'Analista');
   }
 
+  const useDb = hasDbBinding(db);
+  const useKv = hasKvBinding(kv);
+
   let analistaId = null;
-  if (db) {
-    analistaId = await resolveAnalistaId(db, analistaIdInput, analistaNombre);
-    if (analistaId !== null && analistaNombre === '') {
-      const found = await db.prepare('SELECT nombre FROM analistas WHERE id = ? LIMIT 1').bind(analistaId).first();
-      if (found && String(found.nombre ?? '').trim() !== '') {
-        analistaNombre = String(found.nombre).trim();
+  if (useDb) {
+    try {
+      analistaId = await resolveAnalistaId(db, analistaIdInput, analistaNombre);
+      if (analistaId !== null && analistaNombre === '') {
+        const found = await db.prepare('SELECT nombre FROM analistas WHERE id = ? LIMIT 1').bind(analistaId).first();
+        if (found && String(found.nombre ?? '').trim() !== '') {
+          analistaNombre = String(found.nombre).trim();
+        }
       }
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
     }
   }
 
@@ -330,28 +489,92 @@ export async function createCierre(kv, db, input, nowDate = new Date()) {
     createdAt,
   });
 
-  const existing = await readAllCierres(kv);
-  const nextEntries = sortEntriesNewestFirst([entry, ...existing]);
-  const payload = {
-    version: 1,
-    updatedAt: createdAt,
-    cierres: nextEntries,
-  };
+  let persistedToDb = false;
+  if (useDb) {
+    await ensureCierresTable(db);
+    await db
+      .prepare(
+        `INSERT INTO cierres_jornada (
+          id, turno, fecha, fecha_iso, hora, analista_id, analista_nombre,
+          proveedor, antenas, adicional, eventos_json,
+          total_eventos, activos, finalizados, mensaje_completo, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        entry.id,
+        entry.turno,
+        entry.fecha,
+        entry.fechaIso,
+        entry.hora,
+        entry.analistaId,
+        entry.analistaNombre,
+        entry.proveedor,
+        entry.antenas,
+        entry.adicional,
+        JSON.stringify(entry.eventos),
+        entry.resumen.totalEventos,
+        entry.resumen.activos,
+        entry.resumen.finalizados,
+        entry.mensajeCompleto,
+        entry.createdAt
+      )
+      .run();
+    persistedToDb = true;
+  }
 
-  await kv.put(CIERRES_KV_KEY, `${JSON.stringify(payload, null, 2)}\n`);
+  let persistedToKv = false;
+  if (useKv) {
+    try {
+      const existingD1 = useDb ? await readD1Cierres(db, { limit: 500 }) : [];
+      let existingKv = [];
+      try {
+        existingKv = await readAllKvCierres(kv);
+      } catch (err) {
+        if (!persistedToDb) throw err;
+      }
+      const nextEntries = mergeCierres([entry, ...existingD1], existingKv);
+      const payload = {
+        version: 1,
+        updatedAt: createdAt,
+        cierres: nextEntries,
+      };
+      await kv.put(CIERRES_KV_KEY, `${JSON.stringify(payload, null, 2)}\n`);
+      persistedToKv = true;
+    } catch (err) {
+      if (!persistedToDb) {
+        throw err;
+      }
+      console.error(
+        JSON.stringify({
+          level: 'warn',
+          scope: 'cierres',
+          action: 'kvSync',
+          error: err instanceof Error ? err.message : String(err),
+        })
+      );
+    }
+  }
+
+  const storage =
+    persistedToDb && persistedToKv
+      ? 'd1+kv'
+      : persistedToDb
+        ? 'd1'
+        : 'kv-json';
 
   return {
     id: entry.id,
     persisted: true,
-    storage: 'kv-json',
+    storage,
     data: entry,
   };
 }
 
-export async function exportCierresJson(kv, { month = null } = {}, nowDate = new Date()) {
+export async function exportCierresJson(kv, { month = null, db = null } = {}, nowDate = new Date()) {
+  assertStorageConfigured(kv, db);
   const cleanMonth = validateMonthFilter(month);
-  const allEntries = await readAllCierres(kv);
-  const filtered = filterEntriesByMonth(allEntries, cleanMonth);
+  const { entries } = await readMergedCierres(kv, db);
+  const filtered = filterEntriesByMonth(entries, cleanMonth);
 
   const filename = cleanMonth !== '' ? `cierres_jornada_${cleanMonth}.json` : CIERRES_KV_KEY;
   const payload = {

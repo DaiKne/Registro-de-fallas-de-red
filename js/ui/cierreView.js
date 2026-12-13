@@ -109,7 +109,7 @@ function setCierreSelection(predicate) {
   renderCierrePreview();
 }
 
-export function initCierreView() {
+export function initCierreView({ onSaved } = {}) {
   ['cTurno', 'cFecha', 'cHora', 'cAna', 'cProv', 'cAnt', 'cAdd'].forEach((id) => {
     const el = $(id);
     el.addEventListener('input', renderCierrePreview);
@@ -160,8 +160,26 @@ export function initCierreView() {
         mensajeCompleto: $('cPrev').textContent,
       });
 
-      if (res?.persisted) {
-        showToast('Reporte de cierre guardado en MySQL', 'cloud-check');
+      const hasPersistedId =
+        Boolean(res?.persisted) &&
+        ((res?.id !== null && res?.id !== undefined && String(res.id).trim() !== '') ||
+          (res?.data?.id !== null &&
+            res?.data?.id !== undefined &&
+            String(res.data.id).trim() !== ''));
+
+      if (hasPersistedId) {
+        const storage = String(res?.storage || '').toLowerCase();
+        const isStructuredStore =
+          storage === 'd1' || storage === 'd1+kv' || storage === 'kv-json' || storage === 'json';
+        showToast(
+          isStructuredStore
+            ? 'Reporte de cierre guardado correctamente'
+            : 'Reporte de cierre guardado en MySQL',
+          'cloud-check'
+        );
+        if (typeof onSaved === 'function') {
+          onSaved(res);
+        }
       } else if (res?.code === 'MIGRATION_REQUIRED') {
         showToast(
           'Cierre listo para copiar. Ejecuta 001_enhancements.sql para guardarlo en MySQL.',
@@ -169,7 +187,7 @@ export function initCierreView() {
         );
       } else {
         showToast(
-          res?.message || 'No se pudo guardar el cierre en MySQL',
+          res?.message || 'No se pudo confirmar el guardado del cierre',
           'alert-triangle'
         );
       }

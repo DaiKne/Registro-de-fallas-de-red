@@ -1,0 +1,986 @@
+import { after, beforeEach, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  ADMINOLT_POLL_INTERVAL_MS,
+  AUTH_ROLES,
+  AUTH_SESSION_TTL_MS,
+  AUTH_STORAGE_KEY,
+  DB_SCHEMA_ID,
+  DEFAULT_API_BASE,
+  NOC_POLL_INTERVAL_MS,
+  ROLE_ALLOWED_PAGES,
+  STORAGE_KEY,
+} from '../js/config.js';
+import {
+  authenticatePin,
+  clearSession,
+  createSession,
+  getAllowedPages,
+  getRoleLabel,
+  getSessionRemainingMs,
+  isPageAllowed,
+  loadSession,
+  loginWithPin,
+} from '../js/services/auth.js';
+
+function createMemoryStorage(initial = {}) {
+  const data = new Map(Object.entries(initial));
+  return {
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, val) => data.set(key, String(val)),
+    removeItem: (key) => data.delete(key),
+  };
+}
+
+function createClassList() {
+  const set = new Set();
+  return {
+    add: (...names) => names.forEach((n) => set.add(n)),
+    remove: (...names) => names.forEach((n) => set.delete(n)),
+    toggle: (name, force) => {
+      if (force === undefined) {
+        if (set.has(name)) {
+          set.delete(name);
+          return false;
+        }
+        set.add(name);
+        return true;
+      }
+      if (force) set.add(name);
+      else set.delete(name);
+      return Boolean(force);
+    },
+    contains: (name) => set.has(name),
+  };
+}
+
+function createMockElement(tagName = 'div', id = '') {
+  const attrs = new Map();
+  const listeners = new Map();
+  let _innerHTML = '';
+  let _value = '';
+  let _textContent = '';
+
+  const el = {
+    tagName: tagName.toUpperCase(),
+    id,
+    type: tagName === 'input' ? 'text' : '',
+    checked: false,
+    disabled: false,
+    parentNode: null,
+    children: [],
+    dataset: {},
+    style: {},
+    focused: false,
+    classList: createClassList(),
+    get options() {
+      return el.children.filter((c) => c.tagName === 'OPTION');
+    },
+    get value() {
+      if (el.tagName === 'SELECT') {
+        const selected = el.options.find((o) => o.selected);
+        return selected ? selected.value : el.options[0]?.value ?? _value;
+      }
+      return _value;
+    },
+    set value(v) {
+      _value = String(v ?? '');
+    },
+    get textContent() {
+      return _textContent;
+    },
+    set textContent(v) {
+      _textContent = String(v ?? '');
+    },
+    get innerHTML() {
+      return _innerHTML;
+    },
+    set innerHTML(html) {
+      _innerHTML = String(html ?? '');
+    },
+    appendChild(child) {
+      child.parentNode = el;
+      el.children.push(child);
+      return child;
+    },
+    setAttribute(name, val) {
+      attrs.set(name, String(val));
+    },
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, []);
+      listeners.get(type).push(fn);
+    },
+    async dispatchEvent(eventObj) {
+      const evt = typeof eventObj === 'string' ? { type: eventObj } : eventObj;
+      evt.target = evt.target || el;
+      evt.preventDefault = evt.preventDefault || (() => {});
+      evt.stopPropagation = evt.stopPropagation || (() => {});
+      for (const fn of listeners.get(evt.type) || []) {
+        await fn(evt);
+      }
+    },
+    click() {
+      return el.dispatchEvent({ type: 'click', target: el });
+    },
+    focus() {
+      el.focused = true;
+    },
+    contains(other) {
+      if (other === el) return true;
+      return el.children.some((c) => c.contains?.(other));
+    },
+    matches(sel) {
+      return matchesSimpleSelector(el, sel);
+    },
+    closest(sel) {
+      let cur = el;
+      while (cur) {
+        if (matchesSimpleSelector(cur, sel)) return cur;
+        cur = cur.parentNode;
+      }
+      return null;
+    },
+    querySelectorAll(sel) {
+      return queryAllInSubtree(el, sel);
+    },
+    querySelector(sel) {
+      return queryAllInSubtree(el, sel)[0] || null;
+    },
+  };
+
+  return el;
+}
+
+function matchesSimpleSelector(el, sel) {
+  if (!el || !sel) return false;
+  if (sel === 'option[data-dynamic="true"]') {
+    return el.tagName === 'OPTION' && el.dataset?.dynamic === 'true';
+  }
+  if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
+  if (sel.startsWith('#')) return el.id === sel.slice(1);
+  if (sel === '[data-go]') return el.dataset?.go !== undefined;
+  if (sel === '[data-count-for]') return el.dataset?.countFor !== undefined;
+  if (sel === '[data-tcount]') return el.dataset?.tcount !== undefined;
+  if (sel === '[data-gcount]') return el.dataset?.gcount !== undefined;
+  if (sel === '[data-g-tab]') return el.dataset?.gTab !== undefined;
+  if (sel === '[data-noc-count]') return el.dataset?.nocCount !== undefined;
+  if (sel === '[data-noc-sla]') return el.dataset?.nocSla !== undefined;
+  return el.tagName === sel.toUpperCase();
+}
+
+function queryAllInSubtree(root, selector) {
+  const parts = selector.trim().split(/\s+/);
+  let frontier = [root];
+  for (const part of parts) {
+    const next = [];
+    const collect = (node, allowSelf) => {
+      if (allowSelf && matchesSimpleSelector(node, part)) {
+        next.push(node);
+      }
+      for (const child of node.children || []) {
+        collect(child, true);
+      }
+    };
+    for (const node of frontier) {
+      collect(node, false);
+    }
+    frontier = next;
+  }
+  return frontier;
+}
+
+function createAuthMockDocument() {
+  const elements = new Map();
+  const root = createMockElement('div', '__root__');
+  const body = createMockElement('body');
+  body.classList.add('auth-locked');
+  const documentElement = createMockElement('html');
+  const docListeners = new Map();
+  const metaTheme = createMockElement('meta');
+  metaTheme.setAttribute('name', 'theme-color');
+
+  function register(id, tag = 'div') {
+    const el = createMockElement(tag, id);
+    elements.set(id, el);
+    root.appendChild(el);
+    return el;
+  }
+
+  const ids = [
+    ['authGate', 'div'],
+    ['authForm', 'form'],
+    ['authPinInput', 'input'],
+    ['btnAuthTogglePin', 'button'],
+    ['authError', 'div'],
+    ['btnAuthSubmit', 'button'],
+    ['authRoleBadge', 'div'],
+    ['authRoleLabel', 'span'],
+    ['btnLogout', 'button'],
+    ['sidebar', 'aside'],
+    ['sidebarBackdrop', 'div'],
+    ['btnMenuToggle', 'button'],
+    ['btnSidebarClose', 'button'],
+    ['btnThemeToggle', 'button'],
+    ['topbarDate', 'div'],
+    ['topbarTitle', 'div'],
+    ['btnTopNew', 'button'],
+    ['btnQuickExport', 'button'],
+    ['pLive', 'section'],
+    ['pNoc', 'section'],
+    ['pAdminolt', 'section'],
+    ['pTicket', 'section'],
+    ['pCierre', 'section'],
+    ['pExport', 'section'],
+    ['pGestion', 'section'],
+    ['banner', 'div'],
+    ['live', 'span'],
+    ['liveTxt', 'span'],
+    ['sub', 'div'],
+    ['liveMonth', 'select'],
+    ['kpiGrid', 'div'],
+    ['chips', 'div'],
+    ['q', 'input'],
+    ['listSubtitle', 'p'],
+    ['list', 'div'],
+    ['idEvento', 'input'],
+    ['estado', 'select'],
+    ['nAna', 'select'],
+    ['fecha', 'input'],
+    ['hora', 'input'],
+    ['dAcc', 'div'],
+    ['fechaAcc', 'input'],
+    ['horaAcc', 'input'],
+    ['tiempoAfectacion', 'input'],
+    ['cat', 'select'],
+    ['msOlt', 'div'],
+    ['msTrigger', 'div'],
+    ['msChips', 'div'],
+    ['msSearch', 'input'],
+    ['msOpts', 'div'],
+    ['msEmpty', 'div'],
+    ['tarjeta', 'input'],
+    ['pon', 'input'],
+    ['cajaNap', 'input'],
+    ['coord', 'input'],
+    ['usu', 'input'],
+    ['ticket', 'input'],
+    ['obs', 'textarea'],
+    ['dAcciones', 'div'],
+    ['acciones', 'textarea'],
+    ['btnRegistrar', 'button'],
+    ['cfgApiBase', 'input'],
+    ['btnGuardarCfg', 'button'],
+    ['tChips', 'div'],
+    ['mSearch', 'input'],
+    ['tPeriod', 'select'],
+    ['tTable', 'div'],
+    ['cTurno', 'select'],
+    ['cFecha', 'input'],
+    ['cHora', 'input'],
+    ['cAna', 'input'],
+    ['cProv', 'textarea'],
+    ['cAnt', 'textarea'],
+    ['cList', 'div'],
+    ['cAdd', 'textarea'],
+    ['cPrev', 'div'],
+    ['btnCierreAll', 'button'],
+    ['btnCierreActive', 'button'],
+    ['btnCierreNone', 'button'],
+    ['btnGuardarCierre', 'button'],
+    ['btnCopiarCierre', 'button'],
+    ['eScope', 'select'],
+    ['eStatus', 'select'],
+    ['eMonth', 'select'],
+    ['eSummary', 'div'],
+    ['btnExportExcel', 'button'],
+    ['btnExportCsv', 'button'],
+    ['btnExportJson', 'button'],
+    ['eCierreMonth', 'select'],
+    ['eCierreDate', 'input'],
+    ['eCierreSummary', 'div'],
+    ['btnExportCierresExcel', 'button'],
+    ['btnExportCierresCsv', 'button'],
+    ['btnExportCierresJson', 'button'],
+    ['sheet', 'div'],
+    ['sTitle', 'h3'],
+    ['sBase', 'div'],
+    ['sEstado', 'select'],
+    ['sAna', 'select'],
+    ['sFecha', 'input'],
+    ['sHora', 'input'],
+    ['sTiempo', 'input'],
+    ['sObs', 'textarea'],
+    ['sAcc', 'textarea'],
+    ['sHistoryBox', 'div'],
+    ['sPrevObs', 'div'],
+    ['sPrevUpdatesWrap', 'div'],
+    ['sPrevUpdates', 'div'],
+    ['btnGuardarCambio', 'button'],
+    ['btnCancelarSheet', 'button'],
+    ['ticketModal', 'div'],
+    ['tmTitle', 'h3'],
+    ['tmBase', 'div'],
+    ['tmHistory', 'div'],
+    ['tmInitObs', 'div'],
+    ['tmUpdateDate', 'div'],
+    ['tmUpdateObsWrap', 'div'],
+    ['tmUpdateObs', 'div'],
+    ['mPrev', 'div'],
+    ['btnCloseTicketModal', 'button'],
+    ['btnCloseTicketFooter', 'button'],
+    ['btnCopyTicket', 'button'],
+    ['registerModal', 'div'],
+    ['rmTitle', 'h3'],
+    ['rmSubtitle', 'div'],
+    ['btnCloseRegisterModal', 'button'],
+    ['btnCancelRegisterModal', 'button'],
+    ['gTabs', 'div'],
+    ['gSectionTitle', 'h2'],
+    ['gSectionSubtitle', 'p'],
+    ['gSearch', 'input'],
+    ['btnGestionAdd', 'button'],
+    ['gList', 'div'],
+    ['gestionAddModal', 'div'],
+    ['gNewTitle', 'h3'],
+    ['gNewSubtitle', 'div'],
+    ['btnCloseGestionAddModal', 'button'],
+    ['gNewType', 'select'],
+    ['gNewLabel', 'label'],
+    ['gNewValue', 'input'],
+    ['btnGestionSaveNew', 'button'],
+    ['gNewSubmitLabel', 'span'],
+    ['btnGestionCancelNew', 'button'],
+    ['gestionModal', 'div'],
+    ['gmTitle', 'h3'],
+    ['gmBase', 'div'],
+    ['btnCloseGestionModal', 'button'],
+    ['gmLabel', 'label'],
+    ['gmValue', 'input'],
+    ['btnGuardarGestion', 'button'],
+    ['btnCancelarGestion', 'button'],
+    ['nocBanner', 'div'],
+    ['nocFranq', 'select'],
+    ['nocTipo', 'select'],
+    ['nocSyncInfo', 'div'],
+    ['btnNocRefresh', 'button'],
+    ['nocKpiGrid', 'div'],
+    ['nocChips', 'div'],
+    ['nocSubtitle', 'p'],
+    ['nocSearch', 'input'],
+    ['nocList', 'div'],
+    ['nocDetailModal', 'div'],
+    ['nocModalTitle', 'h3'],
+    ['nocModalSubtitle', 'div'],
+    ['nocModalMeta', 'div'],
+    ['nocModalObs', 'div'],
+    ['btnCopyNocOrder', 'button'],
+    ['btnCloseNocModal', 'button'],
+    ['btnCloseNocModalFooter', 'button'],
+    ['nocNotifWrap', 'div'],
+    ['btnNocNotif', 'button'],
+    ['nocNotifBadge', 'span'],
+    ['nocNotifPanel', 'div'],
+    ['pushNotifBar', 'div'],
+    ['pushStatusText', 'span'],
+    ['btnPushToggle', 'button'],
+    ['btnNocNotifClear', 'button'],
+    ['nocNotifList', 'div'],
+    ['btnNocNotifGoNoc', 'button'],
+    ['toast', 'div'],
+  ];
+
+  for (const [id, tag] of ids) {
+    register(id, tag);
+  }
+
+  const authCard = createMockElement('div');
+  authCard.classList.add('auth-card');
+  elements.get('authGate').appendChild(authCard);
+
+  elements.get('authPinInput').type = 'password';
+  elements.get('authError').classList.add('is-hidden');
+
+  for (const sheetId of ['sheet', 'registerModal', 'ticketModal', 'nocDetailModal']) {
+    elements.get(sheetId).classList.add('sheet');
+  }
+
+  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+    elements.get(id).classList.add('page');
+  }
+  elements.get('pLive').classList.add('on');
+
+  const sidebarEl = elements.get('sidebar');
+  for (const go of ['live', 'noc', 'adminolt', 'ticket', 'cierre', 'export', 'gestion']) {
+    const navBtn = createMockElement('button');
+    navBtn.classList.add('nav-item');
+    if (go === 'live') navBtn.classList.add('active');
+    navBtn.dataset.go = go;
+    sidebarEl.appendChild(navBtn);
+  }
+
+  return {
+    body,
+    documentElement,
+    visibilityState: 'visible',
+    getElementById: (id) => elements.get(id) || null,
+    createElement: (tag) => createMockElement(tag),
+    querySelector: (sel) => {
+      if (sel === 'meta[name="theme-color"]') return metaTheme;
+      return queryAllInSubtree(root, sel)[0] || null;
+    },
+    querySelectorAll: (sel) => queryAllInSubtree(root, sel),
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    async dispatchDocEvent(type, evt = {}) {
+      for (const fn of docListeners.get(type) || []) {
+        await fn({ type, ...evt });
+      }
+    },
+    elements,
+  };
+}
+
+const originalDescriptors = {
+  localStorage: Object.getOwnPropertyDescriptor(globalThis, 'localStorage'),
+  sessionStorage: Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage'),
+  document: Object.getOwnPropertyDescriptor(globalThis, 'document'),
+  window: Object.getOwnPropertyDescriptor(globalThis, 'window'),
+  fetch: Object.getOwnPropertyDescriptor(globalThis, 'fetch'),
+  setInterval: Object.getOwnPropertyDescriptor(globalThis, 'setInterval'),
+  clearInterval: Object.getOwnPropertyDescriptor(globalThis, 'clearInterval'),
+  setTimeout: Object.getOwnPropertyDescriptor(globalThis, 'setTimeout'),
+  clearTimeout: Object.getOwnPropertyDescriptor(globalThis, 'clearTimeout'),
+};
+
+const realSetTimeout = globalThis.setTimeout;
+const realClearTimeout = globalThis.clearTimeout;
+
+const memoryLocalStorage = createMemoryStorage({
+  [`${STORAGE_KEY}_db_id`]: DB_SCHEMA_ID,
+  [`${STORAGE_KEY}_rows`]: '[]',
+});
+const memorySessionStorage = createMemoryStorage();
+let mockDoc = createAuthMockDocument();
+const windowListeners = new Map();
+const intervalCalls = [];
+const clearedIntervals = [];
+const longTimers = [];
+let nextLongTimerId = 10000;
+
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: memoryLocalStorage,
+});
+Object.defineProperty(globalThis, 'sessionStorage', {
+  configurable: true,
+  value: memorySessionStorage,
+});
+Object.defineProperty(globalThis, 'document', {
+  configurable: true,
+  value: mockDoc,
+});
+Object.defineProperty(globalThis, 'window', {
+  configurable: true,
+  value: {
+    scrollTo: () => {},
+    matchMedia: () => ({ addEventListener: () => {} }),
+    addEventListener: (type, fn) => {
+      if (!windowListeners.has(type)) windowListeners.set(type, []);
+      windowListeners.get(type).push(fn);
+    },
+    async dispatchWinEvent(type, evt = {}) {
+      for (const fn of windowListeners.get(type) || []) {
+        await fn({ type, ...evt });
+      }
+    },
+  },
+});
+Object.defineProperty(globalThis, 'setInterval', {
+  configurable: true,
+  writable: true,
+  value: (fn, ms) => {
+    const id = intervalCalls.length + 1;
+    intervalCalls.push({ id, fn, ms });
+    return id;
+  },
+});
+Object.defineProperty(globalThis, 'clearInterval', {
+  configurable: true,
+  writable: true,
+  value: (id) => {
+    clearedIntervals.push(id);
+  },
+});
+Object.defineProperty(globalThis, 'setTimeout', {
+  configurable: true,
+  writable: true,
+  value: (fn, ms, ...args) => {
+    if (ms >= 60_000) {
+      const id = nextLongTimerId++;
+      longTimers.push({ id, fn, ms, cleared: false });
+      return id;
+    }
+    return realSetTimeout(fn, ms, ...args);
+  },
+});
+Object.defineProperty(globalThis, 'clearTimeout', {
+  configurable: true,
+  writable: true,
+  value: (id) => {
+    const entry = longTimers.find((t) => t.id === id);
+    if (entry) {
+      entry.cleared = true;
+      return;
+    }
+    realClearTimeout(id);
+  },
+});
+
+const { setApiBaseUrl } = await import('../js/state/store.js');
+const { resetNocViewState, stopNocPolling } = await import('../js/ui/nocView.js');
+const { resetAdminOltViewState, stopAdminOltPolling } = await import('../js/ui/adminOltView.js');
+const { resetPushNotificationsState } = await import('../js/ui/pushNotifications.js');
+const { bootstrap, getActiveSession, logout } = await import('../js/main.js');
+
+function stubApiSuccess() {
+  const calls = [];
+  globalThis.fetch = async (url) => {
+    calls.push(String(url));
+    if (String(url).startsWith('api/catalogs')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, data: { analistas: [], tiposFalla: [], equipos: [] } }),
+      };
+    }
+    if (String(url).startsWith('api/registros')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, data: [], maxId: 0, totalCount: 0 }),
+      };
+    }
+    if (String(url).startsWith('api/noc/ordenes')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: [],
+          totalCount: 0,
+          returnedCount: 0,
+          truncated: false,
+          fetchedAt: '2026-12-13T09:00:00.000Z',
+          fromCache: false,
+        }),
+      };
+    }
+    if (String(url).startsWith('api/adminolt/status')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: { olts: [], hubOnus: [] },
+          excludedCount: 0,
+          fetchedAt: '2026-12-13T09:00:00.000Z',
+          fromCache: false,
+        }),
+      };
+    }
+    if (String(url).startsWith('api/push/public-key')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, configured: false, publicKey: '' }),
+      };
+    }
+    if (String(url).startsWith('api/cierres')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, data: [], migrationRequired: false }),
+      };
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+  return calls;
+}
+
+function resetAuthTestEnv() {
+  logout();
+  mockDoc = createAuthMockDocument();
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: mockDoc,
+  });
+  windowListeners.clear();
+  clearSession({ storage: memorySessionStorage });
+  memoryLocalStorage.removeItem(AUTH_STORAGE_KEY);
+  setApiBaseUrl(DEFAULT_API_BASE);
+  intervalCalls.length = 0;
+  clearedIntervals.length = 0;
+  longTimers.length = 0;
+  stopNocPolling();
+  resetNocViewState();
+  stopAdminOltPolling();
+  resetAdminOltViewState();
+  resetPushNotificationsState();
+}
+
+after(() => {
+  logout();
+  for (const [key, desc] of Object.entries(originalDescriptors)) {
+    if (desc) {
+      Object.defineProperty(globalThis, key, desc);
+    } else {
+      delete globalThis[key];
+    }
+  }
+});
+
+describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions)', () => {
+  it('validates the two configured PINs with trim and exact case sensitivity', () => {
+    assert.equal(authenticatePin('wave123'), AUTH_ROLES.ANALISTA);
+    assert.equal(authenticatePin('  wave123  '), AUTH_ROLES.ANALISTA);
+    assert.equal(authenticatePin('wave2026'), AUTH_ROLES.ADMIN);
+    assert.equal(authenticatePin(' wave2026 '), AUTH_ROLES.ADMIN);
+
+    assert.equal(authenticatePin('WAVE123'), null);
+    assert.equal(authenticatePin('Wave2026'), null);
+    assert.equal(authenticatePin('wrong'), null);
+    assert.equal(authenticatePin(''), null);
+    assert.equal(authenticatePin(null), null);
+    assert.equal(authenticatePin(undefined), null);
+  });
+
+  it('persists sessions strictly in sessionStorage with a 6-hour (21600000 ms) TTL', () => {
+    assert.equal(AUTH_SESSION_TTL_MS, 21_600_000);
+    const sStorage = createMemoryStorage();
+    const lStorage = createMemoryStorage();
+    const t0 = 1_700_000_000_000;
+
+    const fail = loginWithPin('badpin', { storage: sStorage, now: t0 });
+    assert.equal(fail.ok, false);
+    assert.equal(fail.session, null);
+    assert.equal(sStorage.getItem(AUTH_STORAGE_KEY), null);
+
+    const res = loginWithPin('wave123', { storage: sStorage, now: t0 });
+    assert.equal(res.ok, true);
+    assert.equal(res.session.role, AUTH_ROLES.ANALISTA);
+    assert.equal(res.session.createdAt, t0);
+    assert.equal(res.session.expiresAt, t0 + AUTH_SESSION_TTL_MS);
+    assert.notEqual(sStorage.getItem(AUTH_STORAGE_KEY), null);
+    assert.equal(lStorage.getItem(AUTH_STORAGE_KEY), null);
+
+    const justBeforeExpiry = loadSession({
+      storage: sStorage,
+      now: t0 + AUTH_SESSION_TTL_MS - 1,
+    });
+    assert.equal(justBeforeExpiry.role, AUTH_ROLES.ANALISTA);
+    assert.equal(getSessionRemainingMs(justBeforeExpiry, t0 + AUTH_SESSION_TTL_MS - 1), 1);
+
+    const atExpiry = loadSession({
+      storage: sStorage,
+      now: t0 + AUTH_SESSION_TTL_MS,
+    });
+    assert.equal(atExpiry, null);
+    assert.equal(sStorage.getItem(AUTH_STORAGE_KEY), null);
+  });
+
+  it('rejects and clears tampered, corrupt, or invalid sessions', () => {
+    const sStorage = createMemoryStorage();
+    const t0 = 1_700_000_000_000;
+
+    sStorage.setItem(AUTH_STORAGE_KEY, '{invalid-json');
+    assert.equal(loadSession({ storage: sStorage, now: t0 }), null);
+    assert.equal(sStorage.getItem(AUTH_STORAGE_KEY), null);
+
+    sStorage.setItem(AUTH_STORAGE_KEY, '[]');
+    assert.equal(loadSession({ storage: sStorage, now: t0 }), null);
+
+    sStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({ role: 'superadmin', createdAt: t0, expiresAt: t0 + 1000 })
+    );
+    assert.equal(loadSession({ storage: sStorage, now: t0 }), null);
+
+    sStorage.setItem(
+      AUTH_STORAGE_KEY,
+      JSON.stringify({
+        role: AUTH_ROLES.ANALISTA,
+        createdAt: t0,
+        expiresAt: t0 + AUTH_SESSION_TTL_MS + 10_000,
+      })
+    );
+    assert.equal(loadSession({ storage: sStorage, now: t0 }), null);
+    assert.equal(sStorage.getItem(AUTH_STORAGE_KEY), null);
+
+    assert.equal(createSession('invalid-role', { storage: sStorage, now: t0 }), null);
+    assert.equal(getSessionRemainingMs(null, t0), 0);
+  });
+
+  it('enforces exact allowed pages and labels per role', () => {
+    assert.deepEqual(getAllowedPages(AUTH_ROLES.ANALISTA), [
+      'live',
+      'noc',
+      'adminolt',
+      'ticket',
+      'cierre',
+    ]);
+    assert.deepEqual(getAllowedPages(AUTH_ROLES.ADMIN), [
+      'live',
+      'noc',
+      'adminolt',
+      'ticket',
+      'cierre',
+      'export',
+      'gestion',
+    ]);
+    assert.deepEqual(getAllowedPages('unknown'), []);
+    assert.equal(ROLE_ALLOWED_PAGES.analista.includes('export'), false);
+    assert.equal(ROLE_ALLOWED_PAGES.analista.includes('gestion'), false);
+
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'live'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'noc'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'adminolt'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'ticket'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'cierre'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'export'), false);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'gestion'), false);
+
+    assert.equal(isPageAllowed(AUTH_ROLES.ADMIN, 'export'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ADMIN, 'gestion'), true);
+    assert.equal(getRoleLabel(AUTH_ROLES.ANALISTA), 'Analista');
+    assert.equal(getRoleLabel(AUTH_ROLES.ADMIN), 'Administrador');
+    assert.equal(getRoleLabel('unknown'), '');
+  });
+});
+
+describe('auth UI & bootstrap session lifecycle', () => {
+  beforeEach(resetAuthTestEnv);
+
+  it('starts locked without session, blocks polling/fetches, and validates PIN form errors + toggle', async () => {
+    const fetchCalls = stubApiSuccess();
+    bootstrap();
+
+    assert.equal(getActiveSession(), null);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+    assert.equal(mockDoc.getElementById('authGate').classList.contains('is-hidden'), false);
+    assert.equal(intervalCalls.length, 0);
+    assert.equal(fetchCalls.length, 0);
+
+    // Toggle PIN visibility
+    const toggleBtn = mockDoc.getElementById('btnAuthTogglePin');
+    const pinInput = mockDoc.getElementById('authPinInput');
+    assert.equal(pinInput.type, 'password');
+    await toggleBtn.click();
+    assert.equal(pinInput.type, 'text');
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'true');
+    await toggleBtn.click();
+    assert.equal(pinInput.type, 'password');
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'false');
+
+    // Empty submit
+    const form = mockDoc.getElementById('authForm');
+    pinInput.value = '   ';
+    await form.dispatchEvent({ type: 'submit' });
+    assert.match(mockDoc.getElementById('authError').textContent, /Ingresa tu PIN/);
+    assert.equal(mockDoc.getElementById('authError').classList.contains('is-hidden'), false);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+
+    // Wrong PIN
+    pinInput.value = 'wrong-pin';
+    await form.dispatchEvent({ type: 'submit' });
+    assert.match(mockDoc.getElementById('authError').textContent, /PIN incorrecto/);
+    assert.equal(pinInput.value, '');
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+    assert.equal(intervalCalls.length, 0);
+    assert.equal(fetchCalls.length, 0);
+  });
+
+  it('unlocks as Analista (wave123) with only the 5 allowed tabs and blocks export/gestion', async () => {
+    const fetchCalls = stubApiSuccess();
+    bootstrap();
+
+    mockDoc.getElementById('authPinInput').value = 'wave123';
+    await mockDoc.getElementById('authForm').dispatchEvent({ type: 'submit' });
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+
+    assert.equal(getActiveSession()?.role, AUTH_ROLES.ANALISTA);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), false);
+    assert.equal(mockDoc.getElementById('authGate').classList.contains('is-hidden'), true);
+    assert.equal(mockDoc.getElementById('authRoleLabel').textContent, 'Analista');
+    assert.equal(mockDoc.getElementById('authRoleBadge').getAttribute('data-role'), 'analista');
+    assert.equal(memoryLocalStorage.getItem(AUTH_STORAGE_KEY), null);
+    assert.notEqual(memorySessionStorage.getItem(AUTH_STORAGE_KEY), null);
+
+    // 5 allowed tabs visible, 2 restricted hidden
+    const navButtons = mockDoc.querySelectorAll('[data-go]');
+    const visibleTabs = navButtons
+      .filter((btn) => !btn.classList.contains('is-hidden'))
+      .map((btn) => btn.dataset.go);
+    const hiddenTabs = navButtons
+      .filter((btn) => btn.classList.contains('is-hidden'))
+      .map((btn) => btn.dataset.go);
+
+    assert.deepEqual(visibleTabs, ['live', 'noc', 'adminolt', 'ticket', 'cierre']);
+    assert.deepEqual(hiddenTabs, ['export', 'gestion']);
+    assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), true);
+    assert.equal(mockDoc.getElementById('pExport').classList.contains('is-hidden'), true);
+    assert.equal(mockDoc.getElementById('pGestion').classList.contains('is-hidden'), true);
+
+    // Attempting to navigate to restricted tabs keeps Vista general active
+    const exportNavBtn = navButtons.find((btn) => btn.dataset.go === 'export');
+    await exportNavBtn.click();
+    assert.equal(mockDoc.getElementById('pLive').classList.contains('on'), true);
+    assert.equal(mockDoc.getElementById('pExport').classList.contains('on'), false);
+
+    // Allowed tab navigation works
+    const cierreNavBtn = navButtons.find((btn) => btn.dataset.go === 'cierre');
+    await cierreNavBtn.click();
+    assert.equal(mockDoc.getElementById('pCierre').classList.contains('on'), true);
+
+    // Polling started after authentication
+    assert.deepEqual(
+      intervalCalls.map((c) => c.ms),
+      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS]
+    );
+    assert.ok(fetchCalls.length > 0);
+  });
+
+  it('unlocks as Admin (wave2026) with full access to all 7 tabs, logout, and role switch without duplicate listeners', async () => {
+    stubApiSuccess();
+    bootstrap();
+
+    mockDoc.getElementById('authPinInput').value = 'wave2026';
+    await mockDoc.getElementById('authForm').dispatchEvent({ type: 'submit' });
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+
+    assert.equal(getActiveSession()?.role, AUTH_ROLES.ADMIN);
+    assert.equal(mockDoc.getElementById('authRoleLabel').textContent, 'Administrador');
+    assert.equal(mockDoc.getElementById('authRoleBadge').getAttribute('data-role'), 'admin');
+
+    const navButtons = mockDoc.querySelectorAll('[data-go]');
+    assert.equal(navButtons.every((btn) => !btn.classList.contains('is-hidden')), true);
+    assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), false);
+    assert.equal(mockDoc.getElementById('pExport').classList.contains('is-hidden'), false);
+    assert.equal(mockDoc.getElementById('pGestion').classList.contains('is-hidden'), false);
+
+    const gestionBtn = navButtons.find((btn) => btn.dataset.go === 'gestion');
+    await gestionBtn.click();
+    assert.equal(mockDoc.getElementById('pGestion').classList.contains('on'), true);
+
+    // Open a modal, then click Cerrar sesión
+    mockDoc.getElementById('registerModal').classList.add('show');
+    await mockDoc.getElementById('btnLogout').click();
+
+    assert.equal(getActiveSession(), null);
+    assert.equal(memorySessionStorage.getItem(AUTH_STORAGE_KEY), null);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+    assert.equal(mockDoc.getElementById('authGate').classList.contains('is-hidden'), false);
+    assert.equal(mockDoc.getElementById('registerModal').classList.contains('show'), false);
+    assert.equal(clearedIntervals.length, 3);
+
+    // Re-login as Analista in the same document without duplicating polling intervals
+    intervalCalls.length = 0;
+    mockDoc.getElementById('authPinInput').value = 'wave123';
+    await mockDoc.getElementById('authForm').dispatchEvent({ type: 'submit' });
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+
+    assert.equal(getActiveSession()?.role, AUTH_ROLES.ANALISTA);
+    assert.equal(mockDoc.getElementById('pLive').classList.contains('on'), true);
+    assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), true);
+    assert.deepEqual(
+      intervalCalls.map((c) => c.ms),
+      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS]
+    );
+  });
+
+  it('automatically expires and locks the session after 6 hours (timer and visibilitychange)', async () => {
+    stubApiSuccess();
+    bootstrap();
+
+    mockDoc.getElementById('authPinInput').value = 'wave2026';
+    await mockDoc.getElementById('authForm').dispatchEvent({ type: 'submit' });
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+
+    assert.equal(longTimers.length, 1);
+    assert.ok(longTimers[0].ms <= AUTH_SESSION_TTL_MS && longTimers[0].ms > AUTH_SESSION_TTL_MS - 5000);
+
+    // Simulate 6-hour timer firing
+    longTimers[0].fn();
+
+    assert.equal(getActiveSession(), null);
+    assert.equal(memorySessionStorage.getItem(AUTH_STORAGE_KEY), null);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+    assert.match(mockDoc.getElementById('authError').textContent, /6 horas/);
+    assert.equal(clearedIntervals.length, 3);
+
+    // Re-authenticate, then simulate session expiry detected on visibilitychange
+    mockDoc.getElementById('authPinInput').value = 'wave123';
+    await mockDoc.getElementById('authForm').dispatchEvent({ type: 'submit' });
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+    assert.equal(getActiveSession()?.role, AUTH_ROLES.ANALISTA);
+
+    const expiredPayload = {
+      role: AUTH_ROLES.ANALISTA,
+      createdAt: Date.now() - AUTH_SESSION_TTL_MS - 1000,
+      expiresAt: Date.now() - 1000,
+    };
+    memorySessionStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(expiredPayload));
+    mockDoc.visibilityState = 'visible';
+    await mockDoc.dispatchDocEvent('visibilitychange');
+
+    assert.equal(getActiveSession(), null);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+    assert.match(mockDoc.getElementById('authError').textContent, /6 horas/);
+  });
+
+  it('verifies index.html, css/layout.css, and css/components.css auth integration without exposing PINs in HTML', () => {
+    const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+    const layoutCss = fs.readFileSync(path.join(process.cwd(), 'css/layout.css'), 'utf8');
+    const componentsCss = fs.readFileSync(path.join(process.cwd(), 'css/components.css'), 'utf8');
+
+    assert.match(html, /<body class="auth-locked">/);
+    assert.match(html, /id="authGate"/);
+    assert.match(html, /id="authForm"/);
+    assert.match(html, /id="authPinInput"/);
+    assert.match(html, /id="btnAuthTogglePin"/);
+    assert.match(html, /id="authError"/);
+    assert.match(html, /id="btnAuthSubmit"/);
+    assert.match(html, /id="authRoleBadge"/);
+    assert.match(html, /id="authRoleLabel"/);
+    assert.match(html, /id="btnLogout"/);
+    assert.match(html, /id="icon-lock"/);
+    assert.match(html, /id="icon-eye"/);
+    assert.match(html, /id="icon-eye-off"/);
+    assert.match(html, /id="icon-log-out"/);
+    assert.match(html, /id="icon-shield"/);
+
+    // PIN values must never be exposed in HTML
+    assert.doesNotMatch(html, /wave123/);
+    assert.doesNotMatch(html, /wave2026/);
+
+    assert.match(layoutCss, /body\.auth-locked\s+\.sidebar/);
+    assert.match(layoutCss, /\.sidebar-session\b/);
+    assert.match(layoutCss, /\.sidebar-role-badge\b/);
+    assert.match(layoutCss, /\.sidebar-logout-btn\b/);
+
+    assert.match(componentsCss, /\.auth-gate\b/);
+    assert.match(componentsCss, /\.auth-card\b/);
+    assert.match(componentsCss, /\.auth-input\b/);
+    assert.match(componentsCss, /\.auth-error\b/);
+    assert.match(componentsCss, /\.is-hidden\s*\{\s*display:\s*none\s*!important;/);
+  });
+});

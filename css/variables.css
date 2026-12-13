@@ -50,6 +50,8 @@
   --btn-primary-text: #ffffff;
   --btn-secondary-bg: #436280;
   --btn-secondary-hover: #344e68;
+  --btn-excel-bg: #047857;
+  --btn-excel-hover: #065f46;
   --btn-ghost-text: #112236;
   --btn-ghost-hover-bg: #c5d4e4;
   --btn-ghost-hover-border: #112236;
@@ -149,6 +151,8 @@
   --btn-primary-text: #ffffff;
   --btn-secondary-bg: #243854;
   --btn-secondary-hover: #2f486b;
+  --btn-excel-bg: #059669;
+  --btn-excel-hover: #10b981;
   --btn-ghost-text: #cfe0f5;
   --btn-ghost-hover-bg: rgba(148, 163, 184, 0.16);
   --btn-ghost-hover-border: #60a5fa;

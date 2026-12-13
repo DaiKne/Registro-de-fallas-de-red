@@ -2,6 +2,12 @@ import { POLL_INTERVAL_MS } from './config.js';
 import { formatTicketText } from './domain/formatters.js';
 import { fetchCatalogs, fetchRegistros } from './services/api.js';
 import {
+  clearSession,
+  getSessionRemainingMs,
+  isPageAllowed,
+  loadSession,
+} from './services/auth.js';
+import {
   acquireBackgroundKeepAliveLock,
   createBackgroundInterval,
 } from './services/backgroundKeepAlive.js';
@@ -15,10 +21,17 @@ import {
   initAdminOltView,
   loadAdminOltStatus,
   startAdminOltPolling,
+  stopAdminOltPolling,
 } from './ui/adminOltView.js';
+import {
+  applyRolePermissions,
+  hideAuthGate,
+  initAuthView,
+  showAuthGate,
+} from './ui/authView.js';
 import { initCierreView, prepareCierre, refreshCierreEvents } from './ui/cierreView.js';
 import { $, showToast } from './ui/dom.js';
-import { initExportView, updateExportSummary } from './ui/exportView.js';
+import { initExportView, refreshCierresAvailability, updateExportSummary } from './ui/exportView.js';
 import {
   initGestionView,
   renderGestionView,
@@ -34,6 +47,7 @@ import {
   loadNocOrders,
   openNocOrderDetail,
   startNocPolling,
+  stopNocPolling,
 } from './ui/nocView.js';
 import { initPushNotifications } from './ui/pushNotifications.js';
 import {
@@ -62,6 +76,13 @@ const PAGE_TITLES = {
   gestion: 'Gestión de catálogos',
 };
 
+let activeSession = null;
+let sessionExpiryTimer = null;
+let initializedDoc = null;
+let lifecycleDoc = null;
+let themeDoc = null;
+let pendingDeepLink = null;
+
 function updateTopbarDate() {
   const dateEl = $('topbarDate');
   if (!dateEl) return;
@@ -89,7 +110,88 @@ function closeMobileMenu() {
   setMobileMenuOpen(false);
 }
 
+function clearSessionExpiryTimer() {
+  if (sessionExpiryTimer !== null) {
+    clearTimeout(sessionExpiryTimer);
+    sessionExpiryTimer = null;
+  }
+}
+
+function closeAllModals() {
+  document.querySelectorAll('.sheet').forEach((sheet) => {
+    sheet.classList.remove('show');
+  });
+  $('nocNotifPanel')?.classList.remove('show');
+  $('btnNocNotif')?.setAttribute('aria-expanded', 'false');
+  closeMobileMenu();
+}
+
+function stopAllBackgroundActivity() {
+  if (pollHandle !== null) {
+    pollHandle.stop();
+    pollHandle = null;
+  }
+  if (keepAliveLock) {
+    keepAliveLock.release();
+    keepAliveLock = null;
+  }
+  stopNocPolling();
+  stopAdminOltPolling();
+}
+
+function lockApp({ message = '' } = {}) {
+  clearSessionExpiryTimer();
+  clearSession();
+  activeSession = null;
+  stopAllBackgroundActivity();
+  closeAllModals();
+  showAuthGate({ message });
+}
+
+function handleSessionExpired() {
+  lockApp({
+    message: 'Tu sesión expiró tras 6 horas. Ingresa tu PIN para continuar.',
+  });
+}
+
+function ensureActiveSession() {
+  if (!activeSession) {
+    return false;
+  }
+  const current = loadSession();
+  if (!current) {
+    handleSessionExpired();
+    return false;
+  }
+  activeSession = current;
+  return true;
+}
+
+function scheduleSessionExpiry(session) {
+  clearSessionExpiryTimer();
+  const remainingMs = getSessionRemainingMs(session);
+  if (remainingMs <= 0) {
+    handleSessionExpired();
+    return;
+  }
+  sessionExpiryTimer = setTimeout(() => {
+    sessionExpiryTimer = null;
+    handleSessionExpired();
+  }, remainingMs);
+  if (typeof sessionExpiryTimer?.unref === 'function') {
+    sessionExpiryTimer.unref();
+  }
+}
+
 function navigateTo(pageName) {
+  if (activeSession && !ensureActiveSession()) {
+    return;
+  }
+
+  if (activeSession && !isPageAllowed(activeSession.role, pageName)) {
+    pageName = 'live';
+  }
+
   document.querySelectorAll('.page').forEach((page) => page.classList.remove('on'));
   const target = $(`p${pageName.charAt(0).toUpperCase()}${pageName.slice(1)}`);
   if (target) {
@@ -115,6 +217,7 @@ function navigateTo(pageName) {
     prepareCierre();
   } else if (pageName === 'export') {
     updateExportSummary();
+    void refreshCierresAvailability();
   } else if (pageName === 'gestion') {
     renderGestionView();
     loadCatalogsFromApi();
@@ -127,7 +230,6 @@ let isSyncing = false;
 let pendingFullSync = false;
 let pollHandle = null;
 let keepAliveLock = null;
-let lifecycleListenersBound = false;
 
 function hasCatalogData(catalogs) {
   return Boolean(
@@ -295,9 +397,12 @@ function parseInitialPushHash() {
   return null;
 }
 
-export function bootstrap() {
-  initTheme();
-  updateTopbarDate();
+function initAppViewsOnce() {
+  if (initializedDoc === document) {
+    return;
+  }
+  initializedDoc = document;
+
   initNavigation();
   initMultiselect();
 
@@ -330,8 +435,12 @@ export function bootstrap() {
     onNavigateToAdminOlt: () => navigateTo('adminolt'),
   });
   initPushNotifications({
-    onNotificationClick: handlePushDeepLinkData,
+    onNotificationClick: (data) => {
+      if (!ensureActiveSession()) return;
+      handlePushDeepLinkData(data);
+    },
     onPushReceived: (data) => {
+      if (!ensureActiveSession()) return;
       if (data?.type === 'noc-order') {
         void loadNocOrders({ manual: false, forceRefresh: false });
       } else if (data?.type === 'adminolt') {
@@ -341,7 +450,13 @@ export function bootstrap() {
       }
     },
   });
-  initCierreView();
+  initCierreView({
+    onSaved: () => {
+      if (!activeSession || isPageAllowed(activeSession.role, 'export')) {
+        void refreshCierresAvailability();
+      }
+    },
+  });
   initExportView();
   initGestionView({
     onCatalogMutated: async ({ shouldResyncRows = false } = {}) => {
@@ -364,6 +479,15 @@ export function bootstrap() {
       sync(true);
     },
   });
+}
+
+function startAuthenticatedSession(session) {
+  activeSession = session;
+  applyRolePermissions(session.role);
+  hideAuthGate();
+  scheduleSessionExpiry(session);
+  initAppViewsOnce();
+  navigateTo('live');
 
   populateCatalogSelects(store.catalogs);
   refreshAllViews();
@@ -372,35 +496,90 @@ export function bootstrap() {
 
   loadCatalogsFromApi();
   void sync(true).then(() => {
-    const initialDeepLink = parseInitialPushHash();
-    if (initialDeepLink) {
-      handlePushDeepLinkData(initialDeepLink);
+    if (!ensureActiveSession()) return;
+    if (pendingDeepLink) {
+      const deepLink = pendingDeepLink;
+      pendingDeepLink = null;
+      handlePushDeepLinkData(deepLink);
     }
   });
+
   if (pollHandle !== null) {
     pollHandle.stop();
   }
-  pollHandle = createBackgroundInterval(() => sync(false), POLL_INTERVAL_MS);
+  pollHandle = createBackgroundInterval(() => {
+    if (!ensureActiveSession()) return;
+    void sync(false);
+  }, POLL_INTERVAL_MS);
 
   keepAliveLock?.release();
   keepAliveLock = acquireBackgroundKeepAliveLock();
 
-  if (!lifecycleListenersBound && typeof document !== 'undefined') {
-    lifecycleListenersBound = true;
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState !== 'hidden') {
+  startNocPolling();
+  startAdminOltPolling();
+}
+
+function bindLifecycleListenersOnce() {
+  if (lifecycleDoc === document || typeof document === 'undefined') {
+    return;
+  }
+  lifecycleDoc = document;
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'hidden' && ensureActiveSession()) {
+      void sync(false);
+    }
+  });
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', () => {
+      ensureActiveSession();
+    });
+    window.addEventListener('online', () => {
+      if (ensureActiveSession()) {
         void sync(false);
       }
     });
-    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('online', () => {
-        void sync(false);
-      });
-    }
+  }
+}
+
+export function getActiveSession() {
+  return activeSession;
+}
+
+export function logout() {
+  lockApp({ message: '' });
+}
+
+export function bootstrap() {
+  if (themeDoc !== document) {
+    themeDoc = document;
+    initTheme();
+  }
+  updateTopbarDate();
+  pendingDeepLink = parseInitialPushHash();
+
+  initAuthView({
+    onAuthenticated: (session) => {
+      startAuthenticatedSession(session);
+    },
+    onLogout: () => {
+      logout();
+    },
+  });
+
+  bindLifecycleListenersOnce();
+
+  const existingSession = loadSession();
+  if (existingSession) {
+    startAuthenticatedSession(existingSession);
+    return;
   }
 
-  startNocPolling();
-  startAdminOltPolling();
+  clearSessionExpiryTimer();
+  activeSession = null;
+  stopAllBackgroundActivity();
+  showAuthGate({ message: '' });
 }
 
 if (typeof document !== 'undefined') {

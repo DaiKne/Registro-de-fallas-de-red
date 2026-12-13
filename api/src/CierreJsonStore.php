@@ -13,14 +13,14 @@ final class CierreJsonStore
     {
         $clean = trim($fecha);
 
-        if (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})$/', $clean, $m) === 1) {
+        if (preg_match('/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/', $clean, $m) === 1) {
             $day = (int) $m[1];
             $month = (int) $m[2];
             $year = (int) $m[3];
             if (checkdate($month, $day, $year)) {
                 return sprintf('%04d-%02d-%02d', $year, $month, $day);
             }
-        } elseif (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $clean, $m) === 1) {
+        } elseif (preg_match('/^(\d{4})-(\d{1,2})-(\d{1,2})$/', $clean, $m) === 1) {
             $year = (int) $m[1];
             $month = (int) $m[2];
             $day = (int) $m[3];

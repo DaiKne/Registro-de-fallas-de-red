@@ -54,7 +54,7 @@ describe('worker/router and worker/index integration', () => {
         hasClientUid: true,
         hasFechaActualizacion: true,
         hasObservacionActualizacion: true,
-        hasCierresTable: false,
+        hasCierresTable: true,
         hasCorrelativoSeq: true,
         equipoDescMaxLength: 150,
         coordenadasMaxLength: null,
@@ -202,12 +202,12 @@ describe('worker/router and worker/index integration', () => {
       );
       assert.equal(postCierre.status, 201);
       const postCierreBody = await postCierre.json();
-      assert.equal(postCierreBody.storage, 'kv-json');
+      assert.equal(postCierreBody.storage, 'd1+kv');
 
       const getCierres = await worker.fetch(makeRequest('/api/cierres?month=2026-12'), env);
       assert.equal(getCierres.status, 200);
       const getCierresBody = await getCierres.json();
-      assert.equal(getCierresBody.storage, 'kv-json');
+      assert.equal(getCierresBody.storage, 'd1+kv');
       assert.equal(getCierresBody.data.length, 1);
 
       const exportCierresRes = await worker.fetch(makeRequest('/api/cierres/export?month=2026-12'), env);

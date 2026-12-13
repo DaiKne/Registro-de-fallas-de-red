@@ -63,7 +63,7 @@ const D1_CAPABILITIES = {
   hasClientUid: true,
   hasFechaActualizacion: true,
   hasObservacionActualizacion: true,
-  hasCierresTable: false,
+  hasCierresTable: true,
   hasCorrelativoSeq: true,
   equipoDescMaxLength: 150,
   coordenadasMaxLength: null,
@@ -374,6 +374,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
     const month = readScalarString(query.month ?? null, 'month');
     const exported = await exportCierresJson(env?.CIERRES_KV, {
       month: month !== '' ? month : null,
+      db,
     });
     return {
       status: 200,
@@ -392,6 +393,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
       const result = await listCierres(env?.CIERRES_KV, {
         limit,
         month: month !== '' ? month : null,
+        db,
       });
       return {
         status: 200,
