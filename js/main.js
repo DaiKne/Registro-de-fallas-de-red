@@ -58,6 +58,12 @@ import {
   populateCatalogSelects,
 } from './ui/registerView.js';
 import { initSheetModal, openSheet } from './ui/sheetModal.js';
+import {
+  initSmartOltView,
+  refreshSmartOltView,
+  startSmartOltPolling,
+  stopSmartOltPolling,
+} from './ui/smartOltView.js';
 import { initTheme } from './ui/theme.js';
 import {
   initTicketView,
@@ -70,6 +76,7 @@ const PAGE_TITLES = {
   live: 'Centro de reportes',
   noc: 'NOC · Órdenes técnicas',
   adminolt: 'AdminOLT',
+  smartolt: 'SmartOLT',
   ticket: 'Reportes',
   cierre: 'Cierre de jornada',
   export: 'Exportación de datos',
@@ -137,6 +144,7 @@ function stopAllBackgroundActivity() {
   }
   stopNocPolling();
   stopAdminOltPolling();
+  stopSmartOltPolling();
 }
 
 function lockApp({ message = '' } = {}) {
@@ -211,6 +219,8 @@ function navigateTo(pageName) {
     startNocPolling();
   } else if (pageName === 'adminolt') {
     startAdminOltPolling();
+  } else if (pageName === 'smartolt') {
+    startSmartOltPolling();
   }
 
   if (pageName === 'cierre') {
@@ -377,6 +387,10 @@ function handlePushDeepLinkData(data) {
   }
   if (data.type === 'adminolt') {
     navigateTo('adminolt');
+    return;
+  }
+  if (data.type === 'smartolt') {
+    navigateTo('smartolt');
   }
 }
 
@@ -393,6 +407,9 @@ function parseInitialPushHash() {
   }
   if (target === 'adminolt') {
     return { type: 'adminolt' };
+  }
+  if (target === 'smartolt') {
+    return { type: 'smartolt' };
   }
   return null;
 }
@@ -434,6 +451,7 @@ function initAppViewsOnce() {
   initAdminOltView({
     onNavigateToAdminOlt: () => navigateTo('adminolt'),
   });
+  initSmartOltView();
   initPushNotifications({
     onNotificationClick: (data) => {
       if (!ensureActiveSession()) return;
@@ -445,6 +463,8 @@ function initAppViewsOnce() {
         void loadNocOrders({ manual: false, forceRefresh: false });
       } else if (data?.type === 'adminolt') {
         void loadAdminOltStatus({ manual: false, forceRefresh: false });
+      } else if (data?.type === 'smartolt') {
+        void refreshSmartOltView({ manual: false });
       } else {
         void sync(false);
       }
@@ -517,6 +537,7 @@ function startAuthenticatedSession(session) {
 
   startNocPolling();
   startAdminOltPolling();
+  startSmartOltPolling();
 }
 
 function bindLifecycleListenersOnce() {

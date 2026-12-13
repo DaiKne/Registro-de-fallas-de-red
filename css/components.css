@@ -1925,6 +1925,164 @@ summary {
   padding: 28px 20px;
 }
 
+/* Sección SmartOLT */
+.smartolt-status-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.smartolt-agent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.smartolt-agent-badge.is-live {
+  background: var(--status-finalizacion-bg);
+  border-color: var(--status-finalizacion);
+  color: var(--status-finalizacion);
+}
+
+.smartolt-agent-badge.is-warn {
+  background: var(--status-inicio-bg);
+  border-color: var(--status-inicio);
+  color: var(--status-inicio);
+}
+
+.smartolt-agent-badge.is-danger {
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
+  color: var(--status-danger);
+}
+
+.smartolt-agent-badge.is-neutral {
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.smartolt-kpi-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.smartolt-kpi-card {
+  cursor: default;
+}
+
+.smartolt-kpi-sub {
+  margin-top: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.smartolt-infra-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  padding: 18px 22px;
+}
+
+.smartolt-infra-card.is-warn {
+  background: var(--status-inicio-bg);
+  border-color: var(--status-inicio);
+}
+
+.smartolt-infra-card.is-muted {
+  opacity: 0.85;
+}
+
+.smartolt-signal-line {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.smartolt-signal-line b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.smartolt-incidents-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.smartolt-incident-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 22px;
+}
+
+.smartolt-incident-item {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.smartolt-incident-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.smartolt-incident-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.smartolt-incident-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.smartolt-incident-vips {
+  font-size: 11.5px;
+  color: var(--status-inicio);
+  font-weight: 600;
+}
+
+.smartolt-metric-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--chip-bg);
+  border: 1px solid var(--chip-border);
+  color: var(--chip-text);
+}
+
+.smartolt-hint {
+  padding: 10px 22px 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
 /* Auth PIN Gate */
 .auth-gate {
   position: fixed;
@@ -2095,6 +2253,14 @@ summary {
 }
 
 @media (max-width: 1240px) {
+  .smartolt-kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .smartolt-infra-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .adminolt-hub-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -2161,6 +2327,10 @@ summary {
     flex-wrap: wrap;
   }
 
+  .smartolt-incidents-grid {
+    grid-template-columns: 1fr;
+  }
+
   .adminolt-table thead {
     display: none;
   }
@@ -2203,6 +2373,11 @@ summary {
 
   .noc-meta-grid {
     grid-template-columns: 1fr;
+  }
+
+  .smartolt-infra-grid {
+    grid-template-columns: 1fr;
+    padding: 14px 18px;
   }
 
   .adminolt-hub-grid {

@@ -38,6 +38,8 @@ export default defineConfig(({ mode }) => {
         VAPID_PUBLIC_KEY: bindings.secret(),
         VAPID_PRIVATE_KEY: bindings.secret(),
         VAPID_SUBJECT: bindings.text('mailto:noc@registro-noc.local'),
+        SMARTOLT_INGEST_TOKEN: bindings.secret(),
+        SMARTOLT_STALE_AFTER_SECONDS: bindings.text('180'),
       },
       observability: {
         enabled: true,

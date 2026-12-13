@@ -374,6 +374,43 @@ export async function fetchAdminOltStatus(
 }
 
 /**
+ * Fetches persisted SmartOLT snapshot, freshness, and agent health from GET /smartolt/status.
+ */
+export async function fetchSmartOltStatus(
+  apiBase,
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/smartolt/status', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  const data =
+    body?.data && typeof body.data === 'object' && !Array.isArray(body.data)
+      ? body.data
+      : null;
+  const agentHealth =
+    body?.agentHealth &&
+    typeof body.agentHealth === 'object' &&
+    !Array.isArray(body.agentHealth)
+      ? body.agentHealth
+      : { status: 'unknown' };
+  const rawAge = body?.ageSeconds;
+  const ageSeconds =
+    rawAge !== null && rawAge !== undefined && Number.isFinite(Number(rawAge))
+      ? Number(rawAge)
+      : null;
+
+  return {
+    ok: body?.ok !== false,
+    hasData: Boolean(body?.hasData && data),
+    stale: body?.stale !== undefined ? Boolean(body.stale) : true,
+    ageSeconds,
+    agentHealth,
+    data,
+    collectedAt: body?.collectedAt ?? null,
+    receivedAt: body?.receivedAt ?? null,
+  };
+}
+
+/**
  * Fetches the server VAPID public key configuration via GET /push/public-key.
  * Returns { configured: false, publicKey: '' } when the backend does not expose Push (e.g. PHP/XAMPP).
  */

@@ -2,7 +2,7 @@ import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ADMINOLT_POLL_INTERVAL_MS, DB_SCHEMA_ID, DEFAULT_API_BASE, NOC_NOTIFICATION_SOUND_URL, NOC_POLL_INTERVAL_MS, OLT_GROUPS, STORAGE_KEY } from '../js/config.js';
+import { ADMINOLT_POLL_INTERVAL_MS, DB_SCHEMA_ID, DEFAULT_API_BASE, NOC_NOTIFICATION_SOUND_URL, NOC_POLL_INTERVAL_MS, OLT_GROUPS, SMARTOLT_POLL_INTERVAL_MS, STORAGE_KEY } from '../js/config.js';
 import { createD1Mock, createKvMock } from './helpers/d1Mock.js';
 import worker from '../worker/index.js';
 
@@ -452,6 +452,7 @@ function createMockDocument() {
     ['pLive', 'section'],
     ['pNoc', 'section'],
     ['pAdminolt', 'section'],
+    ['pSmartolt', 'section'],
     ['pTicket', 'section'],
     ['pCierre', 'section'],
     ['pExport', 'section'],
@@ -627,13 +628,13 @@ function createMockDocument() {
     register(id, tag);
   }
 
-  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pSmartolt', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
 
   const sidebarEl = elements.get('sidebar');
-  for (const go of ['live', 'noc', 'adminolt', 'ticket', 'cierre', 'export', 'gestion']) {
+  for (const go of ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre', 'export', 'gestion']) {
     const navBtn = createMockElement('button');
     navBtn.classList.add('nav-item');
     if (go === 'live') navBtn.classList.add('active');
@@ -876,6 +877,10 @@ const {
   resetAdminOltViewState,
   stopAdminOltPolling,
 } = await import('../js/ui/adminOltView.js');
+const {
+  resetSmartOltViewState,
+  stopSmartOltPolling,
+} = await import('../js/ui/smartOltView.js');
 const { playNotificationSound, resetNotificationAudio } = await import('../js/ui/sound.js');
 const {
   disablePushNotifications,
@@ -920,6 +925,8 @@ function resetTestEnv() {
   resetNocViewState();
   stopAdminOltPolling();
   resetAdminOltViewState();
+  stopSmartOltPolling();
+  resetSmartOltViewState();
   resetPushNotificationsState();
   resetExportCierresCache();
   mockDoc.visibilityState = 'visible';
@@ -935,11 +942,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=61/);
-    assert.match(html, /css\/layout\.css\?v=61/);
-    assert.match(html, /css\/components\.css\?v=61/);
-    assert.match(html, /js\/main\.js\?v=61/);
-    assert.doesNotMatch(html, /\?v=60/);
+    assert.match(html, /css\/variables\.css\?v=62/);
+    assert.match(html, /css\/layout\.css\?v=62/);
+    assert.match(html, /css\/components\.css\?v=62/);
+    assert.match(html, /js\/main\.js\?v=62/);
+    assert.doesNotMatch(html, /\?v=61/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
     assert.match(html, /id="nocKpiGrid"/);
@@ -947,6 +954,8 @@ describe('index.html MySQL UI integration', () => {
     assert.doesNotMatch(html, /Por vencer/);
     assert.match(html, /data-go="adminolt"/);
     assert.match(html, /id="pAdminolt"/);
+    assert.match(html, /data-go="smartolt"/);
+    assert.match(html, /id="pSmartolt"/);
     assert.match(html, /id="adminOltTable"/);
     assert.match(html, /id="adminOltHubList"/);
     assert.match(html, /<link rel="manifest" href="manifest\.webmanifest">/);
@@ -1469,6 +1478,22 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
           }),
         };
       }
+      if (url.startsWith('api/smartolt/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            hasData: false,
+            stale: true,
+            ageSeconds: null,
+            agentHealth: { status: 'unknown' },
+            data: null,
+            collectedAt: null,
+            receivedAt: null,
+          }),
+        };
+      }
       if (url.startsWith('api/push/public-key')) {
         return {
           ok: true,
@@ -1972,6 +1997,22 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
           }),
         };
       }
+      if (url.startsWith('api/smartolt/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            hasData: false,
+            stale: true,
+            ageSeconds: null,
+            agentHealth: { status: 'unknown' },
+            data: null,
+            collectedAt: null,
+            receivedAt: null,
+          }),
+        };
+      }
       if (url.startsWith('api/push/public-key')) {
         return {
           ok: true,
@@ -2007,7 +2048,7 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
     bootstrap();
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS]
+      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
 

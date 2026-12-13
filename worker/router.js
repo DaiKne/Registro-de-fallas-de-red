@@ -32,8 +32,14 @@ import {
   deletePushSubscription,
   processAdminOltStatusChangesForPush,
   processNewNocOrdersForPush,
+  processSmartOltStatusChangesForPush,
   upsertPushSubscription,
 } from './pushRepository.js';
+import {
+  getSmartOltSnapshot,
+  saveSmartOltSnapshot,
+  verifySmartOltIngestToken,
+} from './smartOltRepository.js';
 import { getAdminOltClient } from './adminOltClient.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
@@ -51,10 +57,15 @@ const STATIC_ROUTES = {
   '/cierres/export': ['GET'],
   '/noc/ordenes': ['GET'],
   '/adminolt/status': ['GET'],
+  '/smartolt/ingest': ['POST'],
+  '/smartolt/status': ['GET'],
   '/push/public-key': ['GET'],
   '/push/subscribe': ['POST'],
   '/push/unsubscribe': ['POST'],
 };
+
+const SMARTOLT_MAX_INGEST_BYTES = 131_072;
+const SMARTOLT_DEFAULT_STALE_SECONDS = 180;
 
 const D1_CAPABILITIES = {
   hasAcciones: true,
@@ -416,6 +427,52 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         persisted: created.persisted,
         storage: created.storage,
         data: created.data,
+      },
+    };
+  }
+
+  if (routePath === '/smartolt/ingest') {
+    verifySmartOltIngestToken(request, env);
+
+    const contentLength = Number(request.headers.get('content-length'));
+    if (contentLength > SMARTOLT_MAX_INGEST_BYTES) {
+      throw new HttpError(413, 'Payload excede el límite de 128 KB', 'PAYLOAD_TOO_LARGE');
+    }
+
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).length > SMARTOLT_MAX_INGEST_BYTES) {
+      throw new HttpError(413, 'Payload excede el límite de 128 KB', 'PAYLOAD_TOO_LARGE');
+    }
+
+    const body = parseJsonObject(raw);
+    const saved = await saveSmartOltSnapshot(db, body);
+
+    if (body?.agentHealth?.status === 'ok' && body?.snapshot && isPushEnabled(env)) {
+      await runBackgroundTask(ctx, processSmartOltStatusChangesForPush(db, env, body.snapshot));
+    }
+
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        receivedAt: saved.receivedAt,
+        agentStatus: saved.agentStatus,
+      },
+    };
+  }
+
+  if (routePath === '/smartolt/status') {
+    const rawStaleSec = Number(env?.SMARTOLT_STALE_AFTER_SECONDS ?? SMARTOLT_DEFAULT_STALE_SECONDS);
+    const staleAfterSec =
+      Number.isFinite(rawStaleSec) && rawStaleSec > 0
+        ? rawStaleSec
+        : SMARTOLT_DEFAULT_STALE_SECONDS;
+    const status = await getSmartOltSnapshot(db, { staleAfterMs: staleAfterSec * 1000 });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...status,
       },
     };
   }

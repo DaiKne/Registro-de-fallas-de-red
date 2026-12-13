@@ -1,4 +1,4 @@
-export const APP_VERSION = '61';
+export const APP_VERSION = '62';
 export const STORAGE_KEY = 'nocMovil';
 export const DB_SCHEMA_ID = 'mysql_registros_noc_v1';
 export const DEFAULT_API_BASE = 'api';
@@ -10,11 +10,19 @@ export const AUTH_ROLES = Object.freeze({
   ADMIN: 'admin',
 });
 export const ROLE_ALLOWED_PAGES = Object.freeze({
-  [AUTH_ROLES.ANALISTA]: Object.freeze(['live', 'noc', 'adminolt', 'ticket', 'cierre']),
+  [AUTH_ROLES.ANALISTA]: Object.freeze([
+    'live',
+    'noc',
+    'adminolt',
+    'smartolt',
+    'ticket',
+    'cierre',
+  ]),
   [AUTH_ROLES.ADMIN]: Object.freeze([
     'live',
     'noc',
     'adminolt',
+    'smartolt',
     'ticket',
     'cierre',
     'export',
@@ -25,6 +33,7 @@ export const ROLE_ALLOWED_PAGES = Object.freeze({
 export const POLL_INTERVAL_MS = 8000;
 export const NOC_POLL_INTERVAL_MS = 60000;
 export const ADMINOLT_POLL_INTERVAL_MS = 60000;
+export const SMARTOLT_POLL_INTERVAL_MS = 60000;
 export const NOC_NOTIFICATION_SOUND_URL = 'audio/noc-notification.mp3';
 export const INITIAL_CLOSED_GROUPS = 4;
 export const CLOSED_GROUPS_STEP = 6;

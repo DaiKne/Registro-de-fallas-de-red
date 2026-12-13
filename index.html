@@ -11,9 +11,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=61">
-  <link rel="stylesheet" href="css/layout.css?v=61">
-  <link rel="stylesheet" href="css/components.css?v=61">
+  <link rel="stylesheet" href="css/variables.css?v=62">
+  <link rel="stylesheet" href="css/layout.css?v=62">
+  <link rel="stylesheet" href="css/components.css?v=62">
 </head>
 <body class="auth-locked">
   <svg class="svg-sprite" aria-hidden="true">
@@ -277,6 +277,10 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-server"></use></svg>
           <span>AdminOLT</span>
         </button>
+        <button type="button" class="nav-item" data-go="smartolt">
+          <svg class="icon" aria-hidden="true"><use href="#icon-activity"></use></svg>
+          <span>SmartOLT</span>
+        </button>
         <button type="button" class="nav-item" data-go="ticket">
           <svg class="icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>
           <span>Reportes</span>
@@ -530,6 +534,143 @@
           </div>
 
           <div id="adminOltTable"></div>
+        </div>
+      </section>
+
+      <section class="page" id="pSmartolt">
+        <div class="banner" id="smartoltBanner"></div>
+
+        <div class="status-strip">
+          <div class="smartolt-status-meta">
+            <span class="smartolt-agent-badge is-neutral" id="smartoltAgentBadge">Esperando agente local</span>
+            <div class="update-info" id="smartoltUpdatedAt">Sin lecturas del agente local</div>
+          </div>
+          <div class="adminolt-sync-wrap">
+            <button type="button" class="btn ghost btn-compact" id="btnSmartoltRefresh" data-action="smartolt-refresh">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+              <span>Actualizar</span>
+            </button>
+            <a class="btn ghost btn-compact" href="https://fibextelecom.smartolt.com" target="_blank" rel="noopener noreferrer">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-chevron-right"></use></svg>
+              <span>Abrir SmartOLT</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="kpi-grid smartolt-kpi-grid" id="smartoltKpis"></div>
+
+        <div class="panel-card">
+          <div class="tab-bar" id="smartoltChips">
+            <button type="button" class="filter-btn active" data-smartolt-status="">
+              <span>Todas</span>
+              <span class="tab-count" data-smartolt-count="">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-smartolt-status="online">
+              <span>Online</span>
+              <span class="tab-count" data-smartolt-count="online">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-smartolt-status="offline">
+              <span>Offline / Fallas</span>
+              <span class="tab-count" data-smartolt-count="offline">0</span>
+            </button>
+          </div>
+
+          <div class="panel-toolbar">
+            <div>
+              <h2 class="panel-title">Estado de las OLTs</h2>
+              <p class="panel-subtitle" id="smartoltOltsSubtitle">0 de 0 OLTs</p>
+            </div>
+            <div class="panel-toolbar-actions">
+              <div class="search-field">
+                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                <input id="smartoltSearch" class="search-bar" placeholder="Buscar OLT, HUB o Sectorial...">
+              </div>
+            </div>
+          </div>
+
+          <div id="smartoltOltsList"></div>
+        </div>
+
+        <div class="panel-card mt-lg">
+          <div class="panel-toolbar">
+            <div>
+              <h2 class="panel-title">HUBs monitoreados</h2>
+              <p class="panel-subtitle" id="smartoltHubsSubtitle">0 de 0 HUBs</p>
+            </div>
+          </div>
+          <div id="smartoltHubsList"></div>
+        </div>
+
+        <div class="panel-card mt-lg">
+          <div class="panel-toolbar">
+            <div>
+              <h2 class="panel-title">Sectoriales monitoreados</h2>
+              <p class="panel-subtitle" id="smartoltSectorialesSubtitle">0 de 0 Sectoriales</p>
+            </div>
+          </div>
+          <div id="smartoltSectorialesList"></div>
+        </div>
+
+        <div class="smartolt-incidents-grid mt-lg">
+          <div class="panel-card">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">VIP afectados</h2>
+                <p class="panel-subtitle" id="smartoltVipSubtitle">0 alerta(s)</p>
+              </div>
+            </div>
+            <div id="smartoltVipList"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">Variaciones de señal</h2>
+                <p class="panel-subtitle" id="smartoltSignalsSubtitle">0 variación(es)</p>
+              </div>
+            </div>
+            <div id="smartoltSignalsList"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">LOS Parcial</h2>
+                <p class="panel-subtitle" id="smartoltPartialLosSubtitle">0 PON(s)</p>
+              </div>
+            </div>
+            <div id="smartoltPartialLosList"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">LOS Total</h2>
+                <p class="panel-subtitle" id="smartoltFullLosSubtitle">0 PON(s)</p>
+              </div>
+            </div>
+            <div id="smartoltFullLosList"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">Fallo de energía</h2>
+                <p class="panel-subtitle" id="smartoltPowerSubtitle">0 PON(s)</p>
+              </div>
+            </div>
+            <div id="smartoltPowerList"></div>
+          </div>
+
+          <div class="panel-card">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">Offline</h2>
+                <p class="panel-subtitle" id="smartoltOfflineSubtitle">0 PON(s)</p>
+              </div>
+            </div>
+            <div id="smartoltOfflineList"></div>
+          </div>
         </div>
       </section>
 
@@ -1104,6 +1245,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=61"></script>
+  <script type="module" src="js/main.js?v=62"></script>
 </body>
 </html>

@@ -13,6 +13,7 @@ import {
   fetchNocOrdenes,
   fetchPushPublicKey,
   fetchRegistros,
+  fetchSmartOltStatus,
   saveCierreJornada,
   subscribePush,
   unsubscribePush,
@@ -698,5 +699,107 @@ describe('fetchAdminOltStatus', () => {
         }
       );
     }
+  });
+});
+
+describe('fetchSmartOltStatus', () => {
+  it('fetches GET /smartolt/status with cache no-store and returns full snapshot envelope', async () => {
+    const calls = [];
+    const sampleData = {
+      kpis: { totalOlts: 9, oltsOnline: 9, oltsOffline: 0, totalAlerts: 0 },
+      onuStats: { online: 7470, totalOffline: 446, powerFail: 251, los: 36, offline: 159, disabled: 2594, waitingAuth: 168, signalCritical: 408, signalWarning: 1339, totalSignalLow: 1747 },
+      olts: [{ id: 202, key: 'olt:202', name: 'OLT-HUAWEI-CARUPANO(Wavered)', statusCode: 'online', statusLabel: 'Online', totalOnus: 3530, uptime: '99.9%' }],
+      hubs: [],
+      sectoriales: [],
+      sections: {
+        vipAffected: [],
+        hiddenVipCount: 0,
+        signalVariations: [],
+        partialLos: [],
+        fullLos: [],
+        powerFail: [],
+        offline: [],
+      },
+    };
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          hasData: true,
+          stale: false,
+          ageSeconds: 25,
+          agentHealth: { status: 'ok', lastSuccessAt: '2026-12-13T15:00:00.000Z' },
+          data: sampleData,
+          collectedAt: '2026-12-13T14:59:55.000Z',
+          receivedAt: '2026-12-13T15:00:00.000Z',
+        }),
+      };
+    };
+
+    const res = await fetchSmartOltStatus('api', mockFetch);
+    assert.match(calls[0].url, /^api\/smartolt\/status\?t=\d+$/);
+    assert.equal(calls[0].opts.method, 'GET');
+    assert.equal(calls[0].opts.cache, 'no-store');
+    assert.equal(calls[0].opts.headers.Accept, 'application/json');
+    assert.deepEqual(res, {
+      ok: true,
+      hasData: true,
+      stale: false,
+      ageSeconds: 25,
+      agentHealth: { status: 'ok', lastSuccessAt: '2026-12-13T15:00:00.000Z' },
+      data: sampleData,
+      collectedAt: '2026-12-13T14:59:55.000Z',
+      receivedAt: '2026-12-13T15:00:00.000Z',
+    });
+  });
+
+  it('handles empty waiting state when hasData is false and data is null', async () => {
+    const mockFetch = async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        hasData: false,
+        stale: true,
+        ageSeconds: null,
+        agentHealth: { status: 'unknown' },
+        data: null,
+        collectedAt: null,
+        receivedAt: null,
+      }),
+    });
+
+    const res = await fetchSmartOltStatus('/api', mockFetch);
+    assert.deepEqual(res, {
+      ok: true,
+      hasData: false,
+      stale: true,
+      ageSeconds: null,
+      agentHealth: { status: 'unknown' },
+      data: null,
+      collectedAt: null,
+      receivedAt: null,
+    });
+  });
+
+  it('propagates ApiError on 500 or invalid JSON response', async () => {
+    await assert.rejects(
+      () =>
+        fetchSmartOltStatus('api', async () => ({
+          ok: false,
+          status: 500,
+          json: async () => ({ ok: false, code: 'INTERNAL_ERROR', error: 'Error D1' }),
+        })),
+      (err) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.status, 500);
+        assert.equal(err.code, 'INTERNAL_ERROR');
+        assert.equal(err.message, 'Error D1');
+        return true;
+      }
+    );
   });
 });

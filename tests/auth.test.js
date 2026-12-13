@@ -11,6 +11,7 @@ import {
   DEFAULT_API_BASE,
   NOC_POLL_INTERVAL_MS,
   ROLE_ALLOWED_PAGES,
+  SMARTOLT_POLL_INTERVAL_MS,
   STORAGE_KEY,
 } from '../js/config.js';
 import {
@@ -236,6 +237,7 @@ function createAuthMockDocument() {
     ['pLive', 'section'],
     ['pNoc', 'section'],
     ['pAdminolt', 'section'],
+    ['pSmartolt', 'section'],
     ['pTicket', 'section'],
     ['pCierre', 'section'],
     ['pExport', 'section'],
@@ -412,13 +414,13 @@ function createAuthMockDocument() {
     elements.get(sheetId).classList.add('sheet');
   }
 
-  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pSmartolt', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
 
   const sidebarEl = elements.get('sidebar');
-  for (const go of ['live', 'noc', 'adminolt', 'ticket', 'cierre', 'export', 'gestion']) {
+  for (const go of ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre', 'export', 'gestion']) {
     const navBtn = createMockElement('button');
     navBtn.classList.add('nav-item');
     if (go === 'live') navBtn.classList.add('active');
@@ -549,6 +551,7 @@ Object.defineProperty(globalThis, 'clearTimeout', {
 const { setApiBaseUrl } = await import('../js/state/store.js');
 const { resetNocViewState, stopNocPolling } = await import('../js/ui/nocView.js');
 const { resetAdminOltViewState, stopAdminOltPolling } = await import('../js/ui/adminOltView.js');
+const { resetSmartOltViewState, stopSmartOltPolling } = await import('../js/ui/smartOltView.js');
 const { resetPushNotificationsState } = await import('../js/ui/pushNotifications.js');
 const { bootstrap, getActiveSession, logout } = await import('../js/main.js');
 
@@ -598,6 +601,22 @@ function stubApiSuccess() {
         }),
       };
     }
+    if (String(url).startsWith('api/smartolt/status')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          hasData: false,
+          stale: true,
+          ageSeconds: null,
+          agentHealth: { status: 'unknown' },
+          data: null,
+          collectedAt: null,
+          receivedAt: null,
+        }),
+      };
+    }
     if (String(url).startsWith('api/push/public-key')) {
       return {
         ok: true,
@@ -635,6 +654,8 @@ function resetAuthTestEnv() {
   resetNocViewState();
   stopAdminOltPolling();
   resetAdminOltViewState();
+  stopSmartOltPolling();
+  resetSmartOltViewState();
   resetPushNotificationsState();
 }
 
@@ -735,6 +756,7 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
       'live',
       'noc',
       'adminolt',
+      'smartolt',
       'ticket',
       'cierre',
     ]);
@@ -742,6 +764,7 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
       'live',
       'noc',
       'adminolt',
+      'smartolt',
       'ticket',
       'cierre',
       'export',
@@ -754,6 +777,7 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'live'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'noc'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'adminolt'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'smartolt'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'ticket'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'cierre'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'export'), false);
@@ -834,7 +858,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
       .filter((btn) => btn.classList.contains('is-hidden'))
       .map((btn) => btn.dataset.go);
 
-    assert.deepEqual(visibleTabs, ['live', 'noc', 'adminolt', 'ticket', 'cierre']);
+    assert.deepEqual(visibleTabs, ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre']);
     assert.deepEqual(hiddenTabs, ['export', 'gestion']);
     assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), true);
     assert.equal(mockDoc.getElementById('pExport').classList.contains('is-hidden'), true);
@@ -854,7 +878,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
     // Polling started after authentication
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS]
+      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
     );
     assert.ok(fetchCalls.length > 0);
   });
@@ -890,7 +914,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
     assert.equal(mockDoc.getElementById('authGate').classList.contains('is-hidden'), false);
     assert.equal(mockDoc.getElementById('registerModal').classList.contains('show'), false);
-    assert.equal(clearedIntervals.length, 3);
+    assert.equal(clearedIntervals.length, 4);
 
     // Re-login as Analista in the same document without duplicating polling intervals
     intervalCalls.length = 0;
@@ -903,7 +927,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), true);
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS]
+      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
     );
   });
 
@@ -925,7 +949,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(memorySessionStorage.getItem(AUTH_STORAGE_KEY), null);
     assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
     assert.match(mockDoc.getElementById('authError').textContent, /6 horas/);
-    assert.equal(clearedIntervals.length, 3);
+    assert.equal(clearedIntervals.length, 4);
 
     // Re-authenticate, then simulate session expiry detected on visibilitychange
     mockDoc.getElementById('authPinInput').value = 'wave123';

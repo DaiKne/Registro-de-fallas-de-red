@@ -10,6 +10,10 @@ import {
   detectAdminOltStateChanges,
 } from '../js/domain/adminOlt.js';
 import {
+  buildSmartOltStateMap,
+  detectSmartOltStateChanges,
+} from '../js/domain/smartOlt.js';
+import {
   base64UrlDecode,
   getVapidConfig,
   sendWebPushMessage,
@@ -45,6 +49,16 @@ export async function ensurePushTables(db) {
   await db
     .prepare(
       'CREATE TABLE IF NOT EXISTS push_adminolt_state (' +
+        'id INTEGER PRIMARY KEY CHECK (id = 1), ' +
+        "states_json TEXT NOT NULL DEFAULT '{}', " +
+        'updated_at TEXT NOT NULL' +
+        ')'
+    )
+    .run();
+
+  await db
+    .prepare(
+      'CREATE TABLE IF NOT EXISTS push_smartolt_state (' +
         'id INTEGER PRIMARY KEY CHECK (id = 1), ' +
         "states_json TEXT NOT NULL DEFAULT '{}', " +
         'updated_at TEXT NOT NULL' +
@@ -494,5 +508,166 @@ export async function processAdminOltStatusChangesForPush(
     changeCount: changes.length,
     changes,
     ...broadcastResult,
+  };
+}
+
+function hashSmartOltFingerprintHex(input) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+function buildSmartOltChangeFingerprint(changes) {
+  if (!Array.isArray(changes) || changes.length === 0) {
+    return 'empty';
+  }
+  const canonical = changes
+    .slice()
+    .sort((a, b) => {
+      const keyA = String(a?.itemKey || '').trim();
+      const keyB = String(b?.itemKey || '').trim();
+      return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
+    })
+    .map((change) => {
+      const itemKey = String(change?.itemKey || '').trim();
+      const prev = String(change?.prevStatusCode || change?.prevStatusLabel || '').trim();
+      const next = String(change?.nextStatusCode || change?.nextStatusLabel || '').trim();
+      return `${itemKey}:${prev}->${next}`;
+    })
+    .join('|');
+
+  return hashSmartOltFingerprintHex(canonical);
+}
+
+function getSmartOltDisplayName(change) {
+  const kind = String(change?.kind || '').trim();
+  if (kind === 'vip') return 'Cliente VIP';
+  if (kind === 'degradation') return 'Degradación de señal';
+  return String(change?.name || change?.itemKey || 'SmartOLT').trim();
+}
+
+function formatSmartOltChangeSummary(change) {
+  const name = getSmartOltDisplayName(change);
+  const prev = String(change?.prevStatusLabel || change?.prevStatusCode || '').trim();
+  const next = String(change?.nextStatusLabel || change?.nextStatusCode || '').trim();
+  return `${name} (${prev} → ${next})`;
+}
+
+/**
+ * Builds a concise, PII-free Web Push payload for SmartOLT state transitions.
+ */
+export function buildSmartOltChangesPushPayload(changes = []) {
+  const list = Array.isArray(changes) ? changes : [];
+  let title;
+  let body;
+
+  if (list.length === 1) {
+    const single = list[0] || {};
+    title = `SmartOLT · ${getSmartOltDisplayName(single)}`;
+    const prev = String(single.prevStatusLabel || single.prevStatusCode || '').trim();
+    const next = String(single.nextStatusLabel || single.nextStatusCode || '').trim();
+    body = `${prev} → ${next}`;
+  } else {
+    title = `SmartOLT: ${list.length} cambios de estado`;
+    const preview = list.slice(0, 3).map(formatSmartOltChangeSummary).join(', ');
+    body = list.length > 3 ? `${preview}, +${list.length - 3} más` : preview;
+  }
+
+  return {
+    title,
+    body,
+    tag: `smartolt-change-${buildSmartOltChangeFingerprint(list)}`,
+    url: '/#open=smartolt',
+    data: {
+      type: 'smartolt',
+      page: 'smartolt',
+      changesCount: list.length,
+      url: '/#open=smartolt',
+    },
+  };
+}
+
+/**
+ * Diffs a SmartOLT snapshot against persisted D1 state and broadcasts Web Push on transitions.
+ */
+export async function processSmartOltStatusChangesForPush(
+  db,
+  env,
+  snapshot,
+  { fetchImpl = globalThis.fetch } = {}
+) {
+  const pushEnabled =
+    typeof env?.PUSH_SENDER === 'function' || getVapidConfig(env).configured;
+  if (!pushEnabled || !db || !snapshot || typeof snapshot !== 'object') {
+    return { seeded: false, changesCount: 0, sent: 0 };
+  }
+
+  await ensurePushTables(db);
+  const now = nowCaracasSql();
+
+  const row = await db
+    .prepare('SELECT states_json FROM push_smartolt_state WHERE id = 1 LIMIT 1')
+    .first();
+
+  const rawStatesJson = typeof row?.states_json === 'string' ? row.states_json.trim() : '';
+  let prevMap = null;
+  if (rawStatesJson && rawStatesJson !== '{}') {
+    try {
+      const parsed = JSON.parse(rawStatesJson);
+      if (
+        parsed &&
+        typeof parsed === 'object' &&
+        !Array.isArray(parsed) &&
+        Object.keys(parsed).length > 0
+      ) {
+        prevMap = parsed;
+      }
+    } catch {
+      prevMap = null;
+    }
+  }
+
+  if (!row || !prevMap) {
+    const baselineMap = buildSmartOltStateMap(snapshot);
+    await db
+      .prepare(
+        'INSERT INTO push_smartolt_state (id, states_json, updated_at) VALUES (1, ?, ?) ' +
+          'ON CONFLICT(id) DO UPDATE SET states_json = excluded.states_json, updated_at = excluded.updated_at'
+      )
+      .bind(JSON.stringify(baselineMap), now)
+      .run();
+
+    return { seeded: true, changesCount: 0, sent: 0 };
+  }
+
+  const changes = detectSmartOltStateChanges(prevMap, snapshot);
+  const nextMap = buildSmartOltStateMap(snapshot, prevMap);
+
+  if (changes.length === 0) {
+    await db
+      .prepare('UPDATE push_smartolt_state SET states_json = ?, updated_at = ? WHERE id = 1')
+      .bind(JSON.stringify(nextMap), now)
+      .run();
+
+    return { seeded: false, changesCount: 0, sent: 0 };
+  }
+
+  const payload = buildSmartOltChangesPushPayload(changes);
+  const broadcastResult = await broadcastWebPush(db, env, payload, { fetchImpl });
+
+  await db
+    .prepare('UPDATE push_smartolt_state SET states_json = ?, updated_at = ? WHERE id = 1')
+    .bind(JSON.stringify(nextMap), now)
+    .run();
+
+  return {
+    seeded: false,
+    changesCount: changes.length,
+    sent: broadcastResult.sent,
   };
 }
