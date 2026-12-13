@@ -12,9 +12,26 @@ import {
 
 const DEFAULT_BASE_URL = 'https://fibextelecom.smartolt.com';
 const DEFAULT_ENV_FILENAME = '.env.smartolt-agent';
+const DEFAULT_LOG_FILENAME = 'smartolt-agent.log';
+const MAX_LOG_BYTES = 512 * 1024;
 const LOCK_FILENAME = 'registro-noc-smartolt-agent.lock';
 const BASE_INTERVAL_MS = 60_000;
 const JITTER_MAX_MS = 15_000;
+
+let activeLogFilePath = '';
+
+function appendLogLine(line) {
+  if (!activeLogFilePath) return;
+  fs.stat(activeLogFilePath)
+    .then((st) => {
+      if (st.size > MAX_LOG_BYTES) {
+        return fs.writeFile(activeLogFilePath, `${line}\n`, 'utf8');
+      }
+      return fs.appendFile(activeLogFilePath, `${line}\n`, 'utf8');
+    })
+    .catch(() => fs.appendFile(activeLogFilePath, `${line}\n`, 'utf8'))
+    .catch(() => {});
+}
 
 function logEvent(level, action, fields = {}) {
   const entry = {
@@ -30,6 +47,7 @@ function logEvent(level, action, fields = {}) {
   } else {
     process.stdout.write(`${line}\n`);
   }
+  appendLogLine(line);
 }
 
 function redactErrorMessage(err, secrets = []) {
@@ -42,23 +60,56 @@ function redactErrorMessage(err, secrets = []) {
   return msg;
 }
 
-async function loadFallbackEnv(env = process.env, cwd = process.cwd()) {
+async function loadFallbackEnv(
+  env = process.env,
+  cwd = process.cwd(),
+  execDir = path.dirname(process.execPath)
+) {
   const explicitPath = String(env.SMARTOLT_ENV_FILE ?? '').trim();
-  const envPath = explicitPath
-    ? path.resolve(cwd, explicitPath)
-    : path.join(cwd, DEFAULT_ENV_FILENAME);
-
-  try {
-    const content = await fs.readFile(envPath, 'utf8');
-    return parseEnvFileContent(content);
-  } catch (err) {
-    if (err?.code === 'ENOENT' && !explicitPath) {
-      return {};
+  if (explicitPath) {
+    const envPath = path.resolve(cwd, explicitPath);
+    try {
+      const content = await fs.readFile(envPath, 'utf8');
+      return parseEnvFileContent(content);
+    } catch (err) {
+      throw new Error(
+        `No se pudo leer el archivo de entorno SmartOLT (${path.basename(envPath)}): ${err?.code || 'READ_ERROR'}`
+      );
     }
-    throw new Error(
-      `No se pudo leer el archivo de entorno SmartOLT (${path.basename(envPath)}): ${err?.code || 'READ_ERROR'}`
-    );
   }
+
+  const candidates = [path.join(cwd, DEFAULT_ENV_FILENAME)];
+  if (execDir && path.resolve(execDir) !== path.resolve(cwd)) {
+    candidates.push(path.join(execDir, DEFAULT_ENV_FILENAME));
+  }
+
+  for (const envPath of candidates) {
+    try {
+      const content = await fs.readFile(envPath, 'utf8');
+      return parseEnvFileContent(content);
+    } catch (err) {
+      if (err?.code === 'ENOENT') continue;
+      throw new Error(
+        `No se pudo leer el archivo de entorno SmartOLT (${path.basename(envPath)}): ${err?.code || 'READ_ERROR'}`
+      );
+    }
+  }
+
+  return {};
+}
+
+function resolveLogFilePath(argv = [], env = process.env, cwd = process.cwd()) {
+  const explicit = String(env.SMARTOLT_LOG_FILE ?? '').trim();
+  if (explicit) {
+    return path.resolve(cwd, explicit);
+  }
+  if (!argv.includes('--log-file')) {
+    return '';
+  }
+  const execBase = path.basename(process.execPath || '').toLowerCase();
+  const isNodeBinary = execBase === 'node' || execBase === 'node.exe';
+  const baseDir = isNodeBinary ? cwd : path.dirname(process.execPath);
+  return path.join(baseDir, DEFAULT_LOG_FILENAME);
 }
 
 function resolveValidatedConfig(env = process.env, fileEnv = {}) {
@@ -145,6 +196,7 @@ function createAbortableSleeper() {
 
 export async function main(argv = process.argv.slice(2)) {
   const runOnce = argv.includes('--once');
+  activeLogFilePath = resolveLogFilePath(argv, process.env, process.cwd());
   const lockPath = path.join(os.tmpdir(), LOCK_FILENAME);
 
   let config;
@@ -294,10 +346,18 @@ export async function main(argv = process.argv.slice(2)) {
   return exitCode;
 }
 
+const currentModuleUrl = typeof import.meta !== 'undefined' ? import.meta.url : '';
 const isEntrypoint =
-  process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+  Boolean(currentModuleUrl) &&
+  Boolean(process.argv[1]) &&
+  pathToFileURL(path.resolve(process.argv[1])).href === currentModuleUrl;
+const isSeaBinary =
+  Boolean(process.argv[0]) &&
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[0]).toLowerCase() === path.resolve(process.argv[1]).toLowerCase();
 
-if (isEntrypoint) {
-  const code = await main();
-  process.exit(code);
+if (isEntrypoint && !isSeaBinary) {
+  main().then((code) => {
+    process.exitCode = code;
+  });
 }

@@ -11,7 +11,8 @@
     "db:migrate:local": "cf d1 migrations apply 11111111-1111-4111-8111-111111111111 --dir ./migrations --local",
     "db:export-mysql": "node scripts/export-mysql-dump-to-d1.mjs",
     "push:vapid": "node scripts/generate-vapid-keys.mjs",
-    "smartolt:agent": "node scripts/smartolt-agent.mjs"
+    "smartolt:agent": "node scripts/smartolt-agent.mjs",
+    "smartolt:build-portable": "node scripts/build-smartolt-portable.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",
