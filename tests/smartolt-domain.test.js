@@ -18,6 +18,8 @@ import {
   validateSmartOltIngestPayload,
   buildSmartOltStateMap,
   detectSmartOltStateChanges,
+  filterNotifiableSmartOltChanges,
+  buildSmartOltChangeFingerprint,
   computeSnapshotFreshness,
 } from '../js/domain/smartOlt.js';
 
@@ -589,6 +591,42 @@ describe('smartOlt domain - ingest validation, state changes, and freshness', ()
     assert.equal(changes.some((c) => c.itemKey === 'power:202:0:1' && c.nextStatusCode === 'clear'), true);
     assert.equal(changes.some((c) => c.itemKey === 'los:208:1:0' && c.prevStatusCode === 'clear'), true);
     assert.equal(changes.some((c) => c.itemKey === 'vip:onu:555' && c.nextStatusCode === 'los'), true);
+
+    const notifiable = filterNotifiableSmartOltChanges(changes);
+    assert.equal(notifiable.some((c) => c.itemKey === 'olt:202'), true);
+    assert.equal(notifiable.some((c) => c.itemKey === 'sectorial:nodo-riomar'), true);
+    assert.equal(notifiable.some((c) => c.itemKey === 'los:208:1:0'), true);
+    assert.equal(notifiable.some((c) => c.itemKey === 'power:202:0:1'), false);
+    assert.equal(notifiable.some((c) => c.itemKey === 'vip:onu:555'), false);
+
+    // Resolving a LOS outage should NOT notify
+    const resolvedLos = filterNotifiableSmartOltChanges([
+      {
+        itemKey: 'los:208:1:0',
+        kind: 'los',
+        name: 'Zona B',
+        prevStatusCode: 'active',
+        prevStatusLabel: 'LOS Total',
+        nextStatusCode: 'clear',
+        nextStatusLabel: 'Resuelto',
+      },
+      {
+        itemKey: 'partial_los:202:0:2',
+        kind: 'partial_los',
+        name: 'Zona A',
+        prevStatusCode: 'active',
+        prevStatusLabel: 'LOS Parcial',
+        nextStatusCode: 'clear',
+        nextStatusLabel: 'Resuelto',
+      },
+    ]);
+    assert.equal(resolvedLos.length, 0);
+
+    // Deterministic order-independent fingerprint
+    const fp1 = buildSmartOltChangeFingerprint(notifiable);
+    const fp2 = buildSmartOltChangeFingerprint([...notifiable].reverse());
+    assert.match(fp1, /^[0-9a-f]{16}$/);
+    assert.equal(fp1, fp2);
   });
 
   it('computes snapshot freshness with 180s stale boundary', () => {

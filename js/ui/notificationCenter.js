@@ -3,10 +3,12 @@ import { syncAppBadgeAndTitle } from '../services/backgroundKeepAlive.js';
 import { $ } from './dom.js';
 
 const MAX_ADMINOLT_ALERTS = 40;
+const MAX_SMARTOLT_ALERTS = 40;
 const MAX_RENDERED_ITEMS_PER_SOURCE = 25;
 
 let nocOrders = [];
 let adminOltAlerts = [];
+let smartOltAlerts = [];
 
 function getOrderKey(order) {
   return String(order?.idOrden || order?.nroOrden || '').trim();
@@ -53,6 +55,15 @@ function normalizeAdminOltAlert(change) {
   };
 }
 
+function getSmartOltDotClass(alert) {
+  if (alert.kind === 'los') return 'danger';
+  if (alert.kind === 'partial_los') return 'inicio';
+  if (alert.nextStatusCode === 'online') return 'finalizacion';
+  if (alert.nextStatusCode === 'power_fail') return 'inicio';
+  if (alert.nextStatusCode === 'offline' || alert.nextStatusCode === 'los') return 'danger';
+  return '';
+}
+
 function renderAdminOltAlertItem(alert) {
   const dotClass = getAdminOltDotClass(alert.nextStatusCode);
   const dotClassAttr = dotClass ? ` ${dotClass}` : '';
@@ -61,6 +72,22 @@ function renderAdminOltAlertItem(alert) {
         <span class="notif-item-body">
           <div class="notif-item-title">${escapeHtml(`AdminOLT · ${alert.name}`)}</div>
           <div class="notif-item-sub">${escapeHtml(`${alert.prevStatusLabel} → ${alert.nextStatusLabel}`)}</div>
+        </span>
+      </button>`;
+}
+
+function renderSmartOltAlertItem(alert) {
+  const dotClass = getSmartOltDotClass(alert);
+  const dotClassAttr = dotClass ? ` ${dotClass}` : '';
+  const isLos = alert.kind === 'los' || alert.kind === 'partial_los';
+  const sub = isLos
+    ? alert.nextStatusLabel
+    : `${alert.prevStatusLabel} → ${alert.nextStatusLabel}`;
+  return `<button type="button" class="notif-item" data-notif-smartolt="${escapeHtml(alert.id)}">
+        <span class="notif-item-dot${dotClassAttr}"></span>
+        <span class="notif-item-body">
+          <div class="notif-item-title">${escapeHtml(`SmartOLT · ${alert.name}`)}</div>
+          <div class="notif-item-sub">${escapeHtml(sub)}</div>
         </span>
       </button>`;
 }
@@ -90,14 +117,9 @@ export function setNocUnreadOrders(orders) {
 }
 
 /**
- * Prepends and deduplicates AdminOLT state-change alerts (capped at 40 items) and re-renders.
+ * Prepends and deduplicates alert list (capped at maxAlerts) and returns updated array.
  */
-export function addAdminOltAlerts(changes = []) {
-  if (!Array.isArray(changes) || changes.length === 0) {
-    renderNotificationCenter();
-    return;
-  }
-
+function mergeAlertList(currentAlerts, changes, maxAlerts) {
   const incoming = [];
   const incomingIds = new Set();
   for (const raw of changes) {
@@ -108,12 +130,34 @@ export function addAdminOltAlerts(changes = []) {
     incomingIds.add(alert.id);
     incoming.push(alert);
   }
+  if (incoming.length === 0) return currentAlerts;
+  const remaining = currentAlerts.filter((a) => !incomingIds.has(a.id));
+  return [...incoming, ...remaining].slice(0, maxAlerts);
+}
 
-  if (incoming.length > 0) {
-    const remaining = adminOltAlerts.filter((a) => !incomingIds.has(a.id));
-    adminOltAlerts = [...incoming, ...remaining].slice(0, MAX_ADMINOLT_ALERTS);
+/**
+ * Prepends and deduplicates AdminOLT state-change alerts (capped at 40 items) and re-renders.
+ */
+export function addAdminOltAlerts(changes = []) {
+  if (!Array.isArray(changes) || changes.length === 0) {
+    renderNotificationCenter();
+    return;
   }
 
+  adminOltAlerts = mergeAlertList(adminOltAlerts, changes, MAX_ADMINOLT_ALERTS);
+  renderNotificationCenter();
+}
+
+/**
+ * Prepends and deduplicates SmartOLT alerts (capped at 40 items) and re-renders.
+ */
+export function addSmartOltAlerts(changes = []) {
+  if (!Array.isArray(changes) || changes.length === 0) {
+    renderNotificationCenter();
+    return;
+  }
+
+  smartOltAlerts = mergeAlertList(smartOltAlerts, changes, MAX_SMARTOLT_ALERTS);
   renderNotificationCenter();
 }
 
@@ -127,11 +171,21 @@ export function dismissAdminOltAlert(alertId) {
 }
 
 /**
- * Clears all unread notifications across both SAE NOC orders and AdminOLT alerts.
+ * Removes a single unread SmartOLT alert by id and refreshes the notification center.
+ */
+export function dismissSmartOltAlert(alertId) {
+  const cleanId = String(alertId ?? '').trim();
+  smartOltAlerts = smartOltAlerts.filter((a) => a.id !== cleanId);
+  renderNotificationCenter();
+}
+
+/**
+ * Clears all unread notifications across SAE NOC orders, AdminOLT, and SmartOLT alerts.
  */
 export function clearAllUnreadNotifications() {
   nocOrders = [];
   adminOltAlerts = [];
+  smartOltAlerts = [];
   renderNotificationCenter();
 }
 
@@ -150,13 +204,20 @@ export function getAdminOltUnreadAlerts() {
 }
 
 /**
+ * Returns a shallow copy of current unread SmartOLT alerts.
+ */
+export function getSmartOltUnreadAlerts() {
+  return [...smartOltAlerts];
+}
+
+/**
  * Renders the unified topbar notification bell badge, clear button, list, and document title/badge.
  */
 export function renderNotificationCenter() {
   const badge = $('nocNotifBadge');
   const clearBtn = $('btnNocNotifClear');
   const listEl = $('nocNotifList');
-  const totalCount = nocOrders.length + adminOltAlerts.length;
+  const totalCount = nocOrders.length + adminOltAlerts.length + smartOltAlerts.length;
 
   syncAppBadgeAndTitle(totalCount);
 
@@ -174,6 +235,10 @@ export function renderNotificationCenter() {
     return;
   }
 
+  const smartOltHtml = smartOltAlerts
+    .slice(0, MAX_RENDERED_ITEMS_PER_SOURCE)
+    .map(renderSmartOltAlertItem)
+    .join('');
   const adminHtml = adminOltAlerts
     .slice(0, MAX_RENDERED_ITEMS_PER_SOURCE)
     .map(renderAdminOltAlertItem)
@@ -183,14 +248,15 @@ export function renderNotificationCenter() {
     .map(renderNocOrderItem)
     .join('');
 
-  listEl.innerHTML = `${adminHtml}${ordersHtml}`;
+  listEl.innerHTML = `${smartOltHtml}${adminHtml}${ordersHtml}`;
 }
 
 /**
- * Resets both unread lists and renders the empty notification center state.
+ * Resets all unread lists and renders the empty notification center state.
  */
 export function resetNotificationCenterState() {
   nocOrders = [];
   adminOltAlerts = [];
+  smartOltAlerts = [];
   renderNotificationCenter();
 }

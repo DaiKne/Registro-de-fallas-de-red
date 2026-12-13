@@ -11,9 +11,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=62">
-  <link rel="stylesheet" href="css/layout.css?v=62">
-  <link rel="stylesheet" href="css/components.css?v=62">
+  <link rel="stylesheet" href="css/variables.css?v=67">
+  <link rel="stylesheet" href="css/layout.css?v=67">
+  <link rel="stylesheet" href="css/components.css?v=67">
 </head>
 <body class="auth-locked">
   <svg class="svg-sprite" aria-hidden="true">
@@ -559,118 +559,122 @@
 
         <div class="kpi-grid smartolt-kpi-grid" id="smartoltKpis"></div>
 
-        <div class="panel-card">
-          <div class="tab-bar" id="smartoltChips">
-            <button type="button" class="filter-btn active" data-smartolt-status="">
-              <span>Todas</span>
-              <span class="tab-count" data-smartolt-count="">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-smartolt-status="online">
-              <span>Online</span>
-              <span class="tab-count" data-smartolt-count="online">0</span>
-            </button>
-            <button type="button" class="filter-btn" data-smartolt-status="offline">
-              <span>Offline / Fallas</span>
-              <span class="tab-count" data-smartolt-count="offline">0</span>
-            </button>
-          </div>
-
-          <div class="panel-toolbar">
-            <div>
-              <h2 class="panel-title">Estado de las OLTs</h2>
-              <p class="panel-subtitle" id="smartoltOltsSubtitle">0 de 0 OLTs</p>
-            </div>
-            <div class="panel-toolbar-actions">
-              <div class="search-field">
-                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
-                <input id="smartoltSearch" class="search-bar" placeholder="Buscar OLT, HUB o Sectorial...">
+        <div class="smartolt-main-grid mt-lg">
+          <div class="panel-card smartolt-olts-col">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">Estado de las OLTs</h2>
+                <p class="panel-subtitle" id="smartoltOltsSubtitle">0 OLTs</p>
               </div>
             </div>
+            <div id="smartoltOltsList"></div>
           </div>
 
-          <div id="smartoltOltsList"></div>
-        </div>
-
-        <div class="panel-card mt-lg">
-          <div class="panel-toolbar">
-            <div>
-              <h2 class="panel-title">HUBs monitoreados</h2>
-              <p class="panel-subtitle" id="smartoltHubsSubtitle">0 de 0 HUBs</p>
+          <div class="panel-card smartolt-hubs-col">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">HUBs monitoreados</h2>
+                <p class="panel-subtitle" id="smartoltHubsSubtitle">0 HUBs</p>
+              </div>
             </div>
+            <div id="smartoltHubsList"></div>
           </div>
-          <div id="smartoltHubsList"></div>
-        </div>
 
-        <div class="panel-card mt-lg">
-          <div class="panel-toolbar">
-            <div>
-              <h2 class="panel-title">Sectoriales monitoreados</h2>
-              <p class="panel-subtitle" id="smartoltSectorialesSubtitle">0 de 0 Sectoriales</p>
+          <div class="panel-card smartolt-sectoriales-col">
+            <div class="panel-toolbar">
+              <div>
+                <h2 class="panel-title">Sectoriales monitoreados</h2>
+                <p class="panel-subtitle" id="smartoltSectorialesSubtitle">0 Sectoriales</p>
+              </div>
             </div>
+            <div id="smartoltSectorialesList"></div>
           </div>
-          <div id="smartoltSectorialesList"></div>
         </div>
 
         <div class="smartolt-incidents-grid mt-lg">
-          <div class="panel-card">
-            <div class="panel-toolbar">
-              <div>
+          <details class="panel-card smartolt-collapsible-card" id="smartoltVipCard">
+            <summary class="panel-toolbar smartolt-collapsible-summary">
+              <div class="smartolt-collapsible-heading">
                 <h2 class="panel-title">VIP afectados</h2>
                 <p class="panel-subtitle" id="smartoltVipSubtitle">0 alerta(s)</p>
               </div>
-            </div>
-            <div id="smartoltVipList"></div>
-          </div>
+              <div class="smartolt-collapsible-right">
+                <div class="smartolt-collapse-alert" id="smartoltVipAlert"></div>
+                <svg class="icon icon-sm smartolt-collapse-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+              </div>
+            </summary>
+            <div class="smartolt-collapsible-body" id="smartoltVipList"></div>
+          </details>
 
-          <div class="panel-card">
-            <div class="panel-toolbar">
-              <div>
+          <details class="panel-card smartolt-collapsible-card" id="smartoltSignalsCard">
+            <summary class="panel-toolbar smartolt-collapsible-summary">
+              <div class="smartolt-collapsible-heading">
                 <h2 class="panel-title">Variaciones de señal</h2>
                 <p class="panel-subtitle" id="smartoltSignalsSubtitle">0 variación(es)</p>
               </div>
-            </div>
-            <div id="smartoltSignalsList"></div>
-          </div>
+              <div class="smartolt-collapsible-right">
+                <div class="smartolt-collapse-alert" id="smartoltSignalsAlert"></div>
+                <svg class="icon icon-sm smartolt-collapse-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+              </div>
+            </summary>
+            <div class="smartolt-collapsible-body" id="smartoltSignalsList"></div>
+          </details>
 
-          <div class="panel-card">
-            <div class="panel-toolbar">
-              <div>
+          <details class="panel-card smartolt-collapsible-card" id="smartoltPartialLosCard">
+            <summary class="panel-toolbar smartolt-collapsible-summary">
+              <div class="smartolt-collapsible-heading">
                 <h2 class="panel-title">LOS Parcial</h2>
                 <p class="panel-subtitle" id="smartoltPartialLosSubtitle">0 PON(s)</p>
               </div>
-            </div>
-            <div id="smartoltPartialLosList"></div>
-          </div>
+              <div class="smartolt-collapsible-right">
+                <div class="smartolt-collapse-alert" id="smartoltPartialLosAlert"></div>
+                <svg class="icon icon-sm smartolt-collapse-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+              </div>
+            </summary>
+            <div class="smartolt-collapsible-body" id="smartoltPartialLosList"></div>
+          </details>
 
-          <div class="panel-card">
-            <div class="panel-toolbar">
-              <div>
+          <details class="panel-card smartolt-collapsible-card" id="smartoltFullLosCard">
+            <summary class="panel-toolbar smartolt-collapsible-summary">
+              <div class="smartolt-collapsible-heading">
                 <h2 class="panel-title">LOS Total</h2>
                 <p class="panel-subtitle" id="smartoltFullLosSubtitle">0 PON(s)</p>
               </div>
-            </div>
-            <div id="smartoltFullLosList"></div>
-          </div>
+              <div class="smartolt-collapsible-right">
+                <div class="smartolt-collapse-alert" id="smartoltFullLosAlert"></div>
+                <svg class="icon icon-sm smartolt-collapse-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+              </div>
+            </summary>
+            <div class="smartolt-collapsible-body" id="smartoltFullLosList"></div>
+          </details>
 
-          <div class="panel-card">
-            <div class="panel-toolbar">
-              <div>
+          <details class="panel-card smartolt-collapsible-card" id="smartoltPowerCard">
+            <summary class="panel-toolbar smartolt-collapsible-summary">
+              <div class="smartolt-collapsible-heading">
                 <h2 class="panel-title">Fallo de energía</h2>
                 <p class="panel-subtitle" id="smartoltPowerSubtitle">0 PON(s)</p>
               </div>
-            </div>
-            <div id="smartoltPowerList"></div>
-          </div>
+              <div class="smartolt-collapsible-right">
+                <div class="smartolt-collapse-alert" id="smartoltPowerAlert"></div>
+                <svg class="icon icon-sm smartolt-collapse-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+              </div>
+            </summary>
+            <div class="smartolt-collapsible-body" id="smartoltPowerList"></div>
+          </details>
 
-          <div class="panel-card">
-            <div class="panel-toolbar">
-              <div>
+          <details class="panel-card smartolt-collapsible-card" id="smartoltOfflineCard">
+            <summary class="panel-toolbar smartolt-collapsible-summary">
+              <div class="smartolt-collapsible-heading">
                 <h2 class="panel-title">Offline</h2>
                 <p class="panel-subtitle" id="smartoltOfflineSubtitle">0 PON(s)</p>
               </div>
-            </div>
-            <div id="smartoltOfflineList"></div>
-          </div>
+              <div class="smartolt-collapsible-right">
+                <div class="smartolt-collapse-alert" id="smartoltOfflineAlert"></div>
+                <svg class="icon icon-sm smartolt-collapse-chevron" aria-hidden="true"><use href="#icon-chevron-down"></use></svg>
+              </div>
+            </summary>
+            <div class="smartolt-collapsible-body" id="smartoltOfflineList"></div>
+          </details>
         </div>
       </section>
 
@@ -1245,6 +1249,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=62"></script>
+  <script type="module" src="js/main.js?v=67"></script>
 </body>
 </html>

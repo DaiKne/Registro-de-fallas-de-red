@@ -451,7 +451,9 @@ function initAppViewsOnce() {
   initAdminOltView({
     onNavigateToAdminOlt: () => navigateTo('adminolt'),
   });
-  initSmartOltView();
+  initSmartOltView({
+    onNavigateToSmartOlt: () => navigateTo('smartolt'),
+  });
   initPushNotifications({
     onNotificationClick: (data) => {
       if (!ensureActiveSession()) return;

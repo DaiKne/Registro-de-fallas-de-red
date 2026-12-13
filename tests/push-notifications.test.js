@@ -2,18 +2,23 @@ import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { ADMINOLT_POLL_INTERVAL_MS, APP_VERSION } from '../js/config.js';
 import { buildAdminOltChangeFingerprint } from '../js/domain/adminOlt.js';
+import { buildSmartOltChangeFingerprint } from '../js/domain/smartOlt.js';
 import {
   enablePushNotifications,
   initPushNotifications,
   notifyAdminOltChangesPush,
+  notifySmartOltChangesPush,
   resetPushNotificationsState,
 } from '../js/ui/pushNotifications.js';
 import {
   addAdminOltAlerts,
+  addSmartOltAlerts,
   clearAllUnreadNotifications,
   dismissAdminOltAlert,
+  dismissSmartOltAlert,
   getAdminOltUnreadAlerts,
   getNocUnreadOrdersList,
+  getSmartOltUnreadAlerts,
   renderNotificationCenter,
   resetNotificationCenterState,
   setNocUnreadOrders,
@@ -121,9 +126,9 @@ after(() => {
 });
 
 describe('AdminOLT frontend config constants', () => {
-  it('defines ADMINOLT_POLL_INTERVAL_MS = 60000 and APP_VERSION = 62', () => {
+  it('defines ADMINOLT_POLL_INTERVAL_MS = 60000 and APP_VERSION = 67', () => {
     assert.equal(ADMINOLT_POLL_INTERVAL_MS, 60000);
-    assert.equal(APP_VERSION, '62');
+    assert.equal(APP_VERSION, '67');
   });
 });
 
@@ -268,6 +273,77 @@ describe('notifyAdminOltChangesPush', () => {
   });
 });
 
+describe('notifySmartOltChangesPush', () => {
+  beforeEach(resetEnv);
+
+  it('returns false when changes is empty or not an array', async () => {
+    assert.equal(await notifySmartOltChangesPush([]), false);
+    assert.equal(await notifySmartOltChangesPush(null), false);
+  });
+
+  it('formats device state changes and LOS alerts with deterministic tag matching backend', async () => {
+    const shown = [];
+    class MockNotification {
+      static permission = 'granted';
+      constructor(title, options) {
+        shown.push({ title, options });
+      }
+    }
+
+    initPushNotifications({
+      envOverrides: {
+        Notification: MockNotification,
+        fetchImpl: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, configured: false, publicKey: '' }),
+        }),
+      },
+    });
+    await enablePushNotifications({ silent: true });
+
+    const oltChange = [
+      {
+        itemKey: 'olt:202',
+        kind: 'olt',
+        name: 'OLT-CARUPANO',
+        prevStatusCode: 'online',
+        prevStatusLabel: 'Online',
+        nextStatusCode: 'offline',
+        nextStatusLabel: 'Offline',
+      },
+    ];
+    assert.equal(await notifySmartOltChangesPush(oltChange), true);
+    assert.equal(shown[0].title, 'SmartOLT · OLT-CARUPANO');
+    assert.equal(shown[0].options.body, 'Online → Offline');
+    assert.equal(
+      shown[0].options.tag,
+      `smartolt-change-${buildSmartOltChangeFingerprint(oltChange)}`
+    );
+    assert.deepEqual(shown[0].options.data, {
+      type: 'smartolt',
+      page: 'smartolt',
+      itemKey: 'olt:202',
+      url: '/#open=smartolt',
+    });
+
+    const losChange = [
+      {
+        itemKey: 'los:208:1:0',
+        kind: 'los',
+        name: 'OLT-HUAWEI-ANTOLIN-VISTA-HERMOSA(Wave) · PON 1/0 · El Tirano',
+        prevStatusCode: 'clear',
+        prevStatusLabel: 'Normal',
+        nextStatusCode: 'active',
+        nextStatusLabel: 'LOS Total',
+      },
+    ];
+    assert.equal(await notifySmartOltChangesPush(losChange), true);
+    assert.equal(shown[1].title, 'SmartOLT · LOS Total');
+    assert.equal(shown[1].options.body, 'OLT-HUAWEI-ANTOLIN-VISTA-HERMOSA(Wave) · PON 1/0 · El Tirano');
+  });
+});
+
 describe('Unified notificationCenter', () => {
   beforeEach(resetEnv);
 
@@ -379,5 +455,44 @@ describe('Unified notificationCenter', () => {
     }));
     addAdminOltAlerts(many);
     assert.equal(getAdminOltUnreadAlerts().length, 40);
+  });
+
+  it('tracks, renders, dismisses, and clears SmartOLT alerts in unified notificationCenter', () => {
+    addSmartOltAlerts([
+      {
+        itemKey: 'los:202:0:1',
+        kind: 'los',
+        name: 'OLT-CARUPANO · PON 0/1 · Centro',
+        prevStatusCode: 'clear',
+        prevStatusLabel: 'Normal',
+        nextStatusCode: 'active',
+        nextStatusLabel: 'LOS Total',
+      },
+      {
+        itemKey: 'hub:hub-carupano',
+        kind: 'hub',
+        name: 'HUB-CARUPANO',
+        prevStatusCode: 'online',
+        prevStatusLabel: 'Online',
+        nextStatusCode: 'power_fail',
+        nextStatusLabel: 'Power fail',
+      },
+    ]);
+
+    assert.equal(getSmartOltUnreadAlerts().length, 2);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').textContent, '2');
+    const html = mockDoc.getElementById('nocNotifList').innerHTML;
+    assert.match(html, /data-notif-smartolt="/);
+    assert.match(html, /SmartOLT · OLT-CARUPANO · PON 0\/1 · Centro/);
+    assert.match(html, /SmartOLT · HUB-CARUPANO/);
+    assert.match(html, /Online → Power fail/);
+
+    dismissSmartOltAlert(getSmartOltUnreadAlerts()[0].id);
+    assert.equal(getSmartOltUnreadAlerts().length, 1);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').textContent, '1');
+
+    clearAllUnreadNotifications();
+    assert.equal(getSmartOltUnreadAlerts().length, 0);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), true);
   });
 });

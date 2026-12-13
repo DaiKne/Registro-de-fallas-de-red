@@ -800,14 +800,14 @@ describe('adminOltView - rendering, polling, notifications, error degradation, a
     assert.doesNotMatch(mockDoc.getElementById('adminOltTable').innerHTML, /OLT-ATAMO/);
   });
 
-  it('verifies index.html contains AdminOLT nav, section, containers, and ?v=62 cache-busting', () => {
+  it('verifies index.html contains AdminOLT nav, section, containers, and ?v=67 cache-busting', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
     assert.match(html, /data-go="adminolt"/);
     assert.match(html, /id="pAdminolt"/);
     assert.match(html, /id="adminOltTable"/);
     assert.match(html, /id="adminOltHubList"/);
-    assert.match(html, /\?v=62/);
-    assert.doesNotMatch(html, /\?v=61/);
+    assert.match(html, /\?v=67/);
+    assert.doesNotMatch(html, /\?v=66/);
   });
 
   it('verifies css/components.css defines responsive .adminolt-* styles using design tokens', () => {

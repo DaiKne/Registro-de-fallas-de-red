@@ -10,8 +10,10 @@ import {
   detectAdminOltStateChanges,
 } from '../js/domain/adminOlt.js';
 import {
+  buildSmartOltChangeFingerprint,
   buildSmartOltStateMap,
   detectSmartOltStateChanges,
+  filterNotifiableSmartOltChanges,
 } from '../js/domain/smartOlt.js';
 import {
   base64UrlDecode,
@@ -511,39 +513,6 @@ export async function processAdminOltStatusChangesForPush(
   };
 }
 
-function hashSmartOltFingerprintHex(input) {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
-  }
-  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
-}
-
-function buildSmartOltChangeFingerprint(changes) {
-  if (!Array.isArray(changes) || changes.length === 0) {
-    return 'empty';
-  }
-  const canonical = changes
-    .slice()
-    .sort((a, b) => {
-      const keyA = String(a?.itemKey || '').trim();
-      const keyB = String(b?.itemKey || '').trim();
-      return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
-    })
-    .map((change) => {
-      const itemKey = String(change?.itemKey || '').trim();
-      const prev = String(change?.prevStatusCode || change?.prevStatusLabel || '').trim();
-      const next = String(change?.nextStatusCode || change?.nextStatusLabel || '').trim();
-      return `${itemKey}:${prev}->${next}`;
-    })
-    .join('|');
-
-  return hashSmartOltFingerprintHex(canonical);
-}
-
 function getSmartOltDisplayName(change) {
   const kind = String(change?.kind || '').trim();
   if (kind === 'vip') return 'Cliente VIP';
@@ -551,10 +520,18 @@ function getSmartOltDisplayName(change) {
   return String(change?.name || change?.itemKey || 'SmartOLT').trim();
 }
 
+function isSmartOltLosChange(change) {
+  const kind = String(change?.kind || '').trim();
+  return kind === 'los' || kind === 'partial_los';
+}
+
 function formatSmartOltChangeSummary(change) {
   const name = getSmartOltDisplayName(change);
-  const prev = String(change?.prevStatusLabel || change?.prevStatusCode || '').trim();
   const next = String(change?.nextStatusLabel || change?.nextStatusCode || '').trim();
+  if (isSmartOltLosChange(change)) {
+    return `${next || (change?.kind === 'los' ? 'LOS Total' : 'LOS Parcial')}: ${name}`;
+  }
+  const prev = String(change?.prevStatusLabel || change?.prevStatusCode || '').trim();
   return `${name} (${prev} → ${next})`;
 }
 
@@ -568,12 +545,20 @@ export function buildSmartOltChangesPushPayload(changes = []) {
 
   if (list.length === 1) {
     const single = list[0] || {};
-    title = `SmartOLT · ${getSmartOltDisplayName(single)}`;
-    const prev = String(single.prevStatusLabel || single.prevStatusCode || '').trim();
-    const next = String(single.nextStatusLabel || single.nextStatusCode || '').trim();
-    body = `${prev} → ${next}`;
+    if (isSmartOltLosChange(single)) {
+      const losLabel =
+        String(single.nextStatusLabel || '').trim() ||
+        (single.kind === 'los' ? 'LOS Total' : 'LOS Parcial');
+      title = `SmartOLT · ${losLabel}`;
+      body = getSmartOltDisplayName(single);
+    } else {
+      title = `SmartOLT · ${getSmartOltDisplayName(single)}`;
+      const prev = String(single.prevStatusLabel || single.prevStatusCode || '').trim();
+      const next = String(single.nextStatusLabel || single.nextStatusCode || '').trim();
+      body = `${prev} → ${next}`;
+    }
   } else {
-    title = `SmartOLT: ${list.length} cambios de estado`;
+    title = `SmartOLT: ${list.length} alertas de estado`;
     const preview = list.slice(0, 3).map(formatSmartOltChangeSummary).join(', ');
     body = list.length > 3 ? `${preview}, +${list.length - 3} más` : preview;
   }
@@ -645,7 +630,8 @@ export async function processSmartOltStatusChangesForPush(
     return { seeded: true, changesCount: 0, sent: 0 };
   }
 
-  const changes = detectSmartOltStateChanges(prevMap, snapshot);
+  const allChanges = detectSmartOltStateChanges(prevMap, snapshot);
+  const changes = filterNotifiableSmartOltChanges(allChanges);
   const nextMap = buildSmartOltStateMap(snapshot, prevMap);
 
   if (changes.length === 0) {

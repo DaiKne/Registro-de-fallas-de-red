@@ -1971,25 +1971,43 @@ summary {
 }
 
 .smartolt-kpi-grid {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .smartolt-kpi-card {
   cursor: default;
 }
 
-.smartolt-kpi-sub {
-  margin-top: 6px;
-  font-size: 11px;
-  line-height: 1.35;
-  color: var(--text-secondary);
+.smartolt-main-grid {
+  display: grid;
+  grid-template-columns: minmax(340px, 1fr) minmax(420px, 1.55fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.smartolt-sectoriales-col {
+  grid-column: 1 / -1;
 }
 
 .smartolt-infra-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+}
+
+.smartolt-hubs-col .smartolt-infra-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  padding: 18px 22px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  padding: 14px 16px;
+}
+
+.smartolt-sectoriales-col .smartolt-infra-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding: 14px 16px;
 }
 
 .smartolt-infra-card.is-warn {
@@ -2001,12 +2019,12 @@ summary {
   opacity: 0.85;
 }
 
-.smartolt-signal-line {
+.smartolt-uptime-line {
   font-size: 12px;
   color: var(--text-secondary);
 }
 
-.smartolt-signal-line b {
+.smartolt-uptime-line b {
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -2015,6 +2033,98 @@ summary {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
+  align-items: start;
+}
+
+.smartolt-collapsible-card {
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.smartolt-collapsible-card.has-alert.is-warn {
+  border-color: var(--status-inicio);
+}
+
+.smartolt-collapsible-card.has-alert.is-danger {
+  border-color: var(--status-danger);
+}
+
+.smartolt-collapsible-summary {
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  border-bottom: none;
+  gap: 12px;
+}
+
+.smartolt-collapsible-summary::-webkit-details-marker {
+  display: none;
+}
+
+.smartolt-collapsible-card[open] > .smartolt-collapsible-summary {
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.smartolt-collapsible-heading {
+  min-width: 0;
+}
+
+.smartolt-collapsible-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.smartolt-collapse-alert {
+  display: none;
+}
+
+.smartolt-collapse-alert.is-active {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  gap: 2px;
+}
+
+.smartolt-collapse-alert-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.smartolt-ring-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 2.5px solid var(--status-inicio);
+  background: transparent;
+  flex-shrink: 0;
+}
+
+.smartolt-collapse-alert.is-danger .smartolt-ring-dot {
+  border-color: var(--status-danger);
+}
+
+.smartolt-collapse-alert-since {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.25;
+}
+
+.smartolt-collapse-chevron {
+  color: var(--text-secondary);
+  transition: transform 0.16s ease;
+  flex-shrink: 0;
+}
+
+.smartolt-collapsible-card[open] .smartolt-collapse-chevron {
+  transform: rotate(180deg);
 }
 
 .smartolt-incident-list {
@@ -2254,10 +2364,18 @@ summary {
 
 @media (max-width: 1240px) {
   .smartolt-kpi-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .smartolt-infra-grid {
+  .smartolt-main-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .smartolt-olts-col {
+    grid-column: auto;
+  }
+
+  .smartolt-sectoriales-col .smartolt-infra-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -2327,6 +2445,19 @@ summary {
     flex-wrap: wrap;
   }
 
+  .smartolt-main-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .smartolt-olts-col {
+    grid-column: auto;
+  }
+
+  .smartolt-hubs-col .smartolt-infra-grid,
+  .smartolt-sectoriales-col .smartolt-infra-grid {
+    grid-template-columns: 1fr;
+  }
+
   .smartolt-incidents-grid {
     grid-template-columns: 1fr;
   }
@@ -2376,8 +2507,7 @@ summary {
   }
 
   .smartolt-infra-grid {
-    grid-template-columns: 1fr;
-    padding: 14px 18px;
+    padding: 12px 14px;
   }
 
   .adminolt-hub-grid {

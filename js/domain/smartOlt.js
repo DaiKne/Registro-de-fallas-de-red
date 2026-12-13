@@ -1169,9 +1169,9 @@ function collectDeviceItems(snapshot) {
 }
 
 const SECTION_DESCRIPTORS = Object.freeze([
-  { prop: 'partialLos', prefix: 'partial_los', kind: 'partial_los', defaultLabel: 'Partial LOS' },
-  { prop: 'fullLos', prefix: 'los', kind: 'los', defaultLabel: 'LOS' },
-  { prop: 'powerFail', prefix: 'power', kind: 'power', defaultLabel: 'Power Fail' },
+  { prop: 'partialLos', prefix: 'partial_los', kind: 'partial_los', defaultLabel: 'LOS Parcial' },
+  { prop: 'fullLos', prefix: 'los', kind: 'los', defaultLabel: 'LOS Total' },
+  { prop: 'powerFail', prefix: 'power', kind: 'power', defaultLabel: 'Fallo de energía' },
   { prop: 'offline', prefix: 'offline', kind: 'offline', defaultLabel: 'Offline' },
   {
     prop: 'signalVariations',
@@ -1184,6 +1184,10 @@ const SECTION_DESCRIPTORS = Object.freeze([
 
 const SECTION_KIND_SET = new Set(SECTION_DESCRIPTORS.map((d) => d.kind));
 
+export const SMARTOLT_NOTIFIABLE_DEVICE_KINDS = Object.freeze(['olt', 'hub', 'sectorial']);
+const NOTIFIABLE_DEVICE_KIND_SET = new Set(SMARTOLT_NOTIFIABLE_DEVICE_KINDS);
+const NOTIFIABLE_LOS_KIND_SET = new Set(['los', 'partial_los']);
+
 function collectActiveSectionItems(snapshot) {
   const sections = snapshot?.sections && typeof snapshot.sections === 'object' ? snapshot.sections : {};
   const items = [];
@@ -1193,11 +1197,20 @@ function collectActiveSectionItems(snapshot) {
     for (const entry of list) {
       const baseKey = clean(entry?.key);
       if (!baseKey) continue;
+      const portLabel =
+        clean(entry?.board) !== '' && clean(entry?.port) !== ''
+          ? `PON ${clean(entry.board)}/${clean(entry.port)}`
+          : '';
+      const itemName =
+        stripHtmlAndDecode(entry?.name) ||
+        [stripHtmlAndDecode(entry?.oltName), portLabel, stripHtmlAndDecode(entry?.zoneName)]
+          .filter(Boolean)
+          .join(' · ') ||
+        baseKey;
       items.push({
         key: `${desc.prefix}:${baseKey}`,
         kind: desc.kind,
-        name:
-          stripHtmlAndDecode(entry?.name || entry?.zoneName || entry?.oltName) || baseKey,
+        name: itemName,
         statusCode: clean(entry?.statusCode) || 'active',
         statusLabel: stripHtmlAndDecode(entry?.statusLabel) || desc.defaultLabel,
       });
@@ -1319,6 +1332,61 @@ export function detectSmartOltStateChanges(prevMap, snapshot) {
   }
 
   return changes;
+}
+
+/**
+ * Filters detected SmartOLT changes to OLT/HUB/Sectorial state transitions and new/active LOS Total/Parcial alerts.
+ */
+export function filterNotifiableSmartOltChanges(changes = []) {
+  if (!Array.isArray(changes) || changes.length === 0) {
+    return [];
+  }
+  return changes.filter((change) => {
+    const kind = clean(change?.kind).toLowerCase();
+    if (NOTIFIABLE_DEVICE_KIND_SET.has(kind)) {
+      return true;
+    }
+    if (NOTIFIABLE_LOS_KIND_SET.has(kind)) {
+      return clean(change?.nextStatusCode).toLowerCase() !== 'clear';
+    }
+    return false;
+  });
+}
+
+function hashSmartOltFingerprintHex(input) {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ code, 0x85ebca6b) >>> 0;
+  }
+  return h1.toString(16).padStart(8, '0') + h2.toString(16).padStart(8, '0');
+}
+
+/**
+ * Builds an order-independent deterministic fingerprint for a SmartOLT change batch (Web Push tag deduplication).
+ */
+export function buildSmartOltChangeFingerprint(changes = []) {
+  if (!Array.isArray(changes) || changes.length === 0) {
+    return 'empty';
+  }
+  const canonical = changes
+    .slice()
+    .sort((a, b) => {
+      const keyA = clean(a?.itemKey);
+      const keyB = clean(b?.itemKey);
+      return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
+    })
+    .map((change) => {
+      const itemKey = clean(change?.itemKey);
+      const prev = clean(change?.prevStatusCode || change?.prevStatusLabel);
+      const next = clean(change?.nextStatusCode || change?.nextStatusLabel);
+      return `${itemKey}:${prev}->${next}`;
+    })
+    .join('|');
+
+  return hashSmartOltFingerprintHex(canonical);
 }
 
 /**

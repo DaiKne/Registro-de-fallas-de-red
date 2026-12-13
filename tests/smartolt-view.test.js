@@ -73,8 +73,7 @@ function matchesSimpleSelector(el, sel) {
   if (sel.startsWith('.')) return el.classList.contains(sel.slice(1));
   if (sel.startsWith('#')) return el.id === sel.slice(1);
   if (sel === '[data-action]') return el.dataset?.action !== undefined;
-  if (sel === '[data-smartolt-status]') return el.dataset?.smartoltStatus !== undefined;
-  if (sel === '[data-smartolt-count]') return el.dataset?.smartoltCount !== undefined;
+  if (sel === '[data-notif-smartolt]') return el.dataset?.notifSmartolt !== undefined;
   return el.tagName === sel.toUpperCase();
 }
 
@@ -149,6 +148,13 @@ function createMockElement(tagName = 'div', id = '') {
       }
       if (el.id === 'smartoltBanner') {
         el.children = parseActionAttrNodes(_innerHTML, /data-action="([^"]*)"/g, 'action', el);
+      } else if (el.id === 'nocNotifList') {
+        el.children = parseActionAttrNodes(
+          _innerHTML,
+          /data-notif-smartolt="([^"]*)"/g,
+          'notifSmartolt',
+          el
+        );
       }
     },
     appendChild(child) {
@@ -224,26 +230,41 @@ function createMockDocument() {
     ['smartoltUpdatedAt', 'div'],
     ['btnSmartoltRefresh', 'button'],
     ['smartoltKpis', 'div'],
-    ['smartoltSearch', 'input'],
-    ['smartoltChips', 'div'],
     ['smartoltOltsSubtitle', 'p'],
     ['smartoltOltsList', 'div'],
     ['smartoltHubsSubtitle', 'p'],
     ['smartoltHubsList', 'div'],
     ['smartoltSectorialesSubtitle', 'p'],
     ['smartoltSectorialesList', 'div'],
+    ['smartoltVipCard', 'details'],
     ['smartoltVipSubtitle', 'p'],
+    ['smartoltVipAlert', 'div'],
     ['smartoltVipList', 'div'],
+    ['smartoltSignalsCard', 'details'],
     ['smartoltSignalsSubtitle', 'p'],
+    ['smartoltSignalsAlert', 'div'],
     ['smartoltSignalsList', 'div'],
+    ['smartoltPartialLosCard', 'details'],
     ['smartoltPartialLosSubtitle', 'p'],
+    ['smartoltPartialLosAlert', 'div'],
     ['smartoltPartialLosList', 'div'],
+    ['smartoltFullLosCard', 'details'],
     ['smartoltFullLosSubtitle', 'p'],
+    ['smartoltFullLosAlert', 'div'],
     ['smartoltFullLosList', 'div'],
+    ['smartoltPowerCard', 'details'],
     ['smartoltPowerSubtitle', 'p'],
+    ['smartoltPowerAlert', 'div'],
     ['smartoltPowerList', 'div'],
+    ['smartoltOfflineCard', 'details'],
     ['smartoltOfflineSubtitle', 'p'],
+    ['smartoltOfflineAlert', 'div'],
     ['smartoltOfflineList', 'div'],
+    ['nocNotifBadge', 'span'],
+    ['btnNocNotif', 'button'],
+    ['btnNocNotifClear', 'button'],
+    ['nocNotifPanel', 'div'],
+    ['nocNotifList', 'div'],
     ['toast', 'div'],
   ];
 
@@ -253,20 +274,6 @@ function createMockDocument() {
 
   const refreshBtn = elements.get('btnSmartoltRefresh');
   refreshBtn.dataset.action = 'smartolt-refresh';
-
-  const chipsEl = elements.get('smartoltChips');
-  for (const key of ['', 'online', 'offline']) {
-    const btn = createMockElement('button');
-    btn.classList.add('filter-btn');
-    if (key === '') btn.classList.add('active');
-    btn.dataset.smartoltStatus = key;
-    const countSpan = createMockElement('span');
-    countSpan.classList.add('tab-count');
-    countSpan.dataset.smartoltCount = key;
-    countSpan.textContent = '0';
-    btn.appendChild(countSpan);
-    chipsEl.appendChild(btn);
-  }
 
   return {
     title: 'Registro-NOC',
@@ -336,6 +343,9 @@ Object.defineProperty(globalThis, 'clearInterval', {
 });
 
 const { setApiBaseUrl } = await import('../js/state/store.js');
+const { getSmartOltUnreadAlerts, resetNotificationCenterState } = await import(
+  '../js/ui/notificationCenter.js'
+);
 const {
   initSmartOltView,
   refreshSmartOltView,
@@ -590,6 +600,7 @@ function resetTestEnv() {
   clearedIntervals.length = 0;
   stopSmartOltPolling();
   resetSmartOltViewState();
+  resetNotificationCenterState();
 }
 
 describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
@@ -615,7 +626,7 @@ describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
     assert.match(mockDoc.getElementById('smartoltOfflineList').innerHTML, /Sin alertas activas\./);
   });
 
-  it('renders En vivo badge, 5 KPI cards, 9 OLTs, 11 HUBs, 4 Sectoriales, and all 6 incident sections', async () => {
+  it('renders En vivo badge, 4 KPI cards, 9 OLTs (3 cols), 11 HUBs, 4 Sectoriales (uptime only), and all 6 incident sections', async () => {
     initSmartOltView({
       fetchStatusImpl: async () => makeFullSnapshot(),
     });
@@ -628,52 +639,47 @@ describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
     assert.notEqual(mockDoc.getElementById('smartoltUpdatedAt').textContent, '');
 
     const kpiHtml = mockDoc.getElementById('smartoltKpis').innerHTML;
-    assert.match(kpiHtml, /En línea/);
-    assert.match(kpiHtml, /7470/);
-    assert.match(kpiHtml, /Desconectadas/);
-    assert.match(kpiHtml, /446/);
-    assert.match(kpiHtml, /Power fail/);
-    assert.match(kpiHtml, /251/);
-    assert.match(kpiHtml, /LoS/);
-    assert.match(kpiHtml, /36/);
-    assert.match(kpiHtml, /Offline/);
-    assert.match(kpiHtml, /159/);
-    assert.match(kpiHtml, /Deshabilitadas/);
-    assert.match(kpiHtml, /2594/);
-    assert.match(kpiHtml, /Sin autorizar/);
-    assert.match(kpiHtml, /168/);
-    assert.match(kpiHtml, /Señales bajas/);
-    assert.match(kpiHtml, /1747/);
-    assert.match(kpiHtml, /Críticas/);
-    assert.match(kpiHtml, /408/);
-    assert.match(kpiHtml, /Advertencia/);
-    assert.match(kpiHtml, /1339/);
+    assert.match(kpiHtml, /Equipos/);
+    assert.match(kpiHtml, /14\/24/);
+    assert.match(kpiHtml, /OLTs Online/);
+    assert.match(kpiHtml, /8\/9/);
+    assert.match(kpiHtml, /HUBs/);
+    assert.match(kpiHtml, /3\/11/);
+    assert.match(kpiHtml, /Sectoriales/);
+    assert.match(kpiHtml, /3\/4/);
+    assert.doesNotMatch(kpiHtml, /En línea|Desconectadas|Deshabilitadas|Sin autorizar|Señales bajas/);
 
-    // 1. 9 OLTs
+    // 1. 9 OLTs (without Detalle de ping column)
     const oltsHtml = mockDoc.getElementById('smartoltOltsList').innerHTML;
     for (const name of Object.values(SMARTOLT_OLT_FALLBACK_NAMES)) {
       assert.ok(oltsHtml.includes(name), `Missing OLT ${name}`);
     }
-    assert.match(oltsHtml, /99\.9% · 10 ms/);
-    assert.match(oltsHtml, /Ping timeout \(3\/3\)/);
+    assert.doesNotMatch(oltsHtml, /Detalle de ping/);
+    assert.doesNotMatch(oltsHtml, /99\.9% · 10 ms/);
+    assert.doesNotMatch(oltsHtml, /Ping timeout \(3\/3\)/);
 
-    // 2. 11 HUBs
+    // 2. 11 HUBs (uptime only, without OLT/PON, Rx signals, or Último cambio)
     const hubsHtml = mockDoc.getElementById('smartoltHubsList').innerHTML;
     for (const target of MONITORED_SMARTOLT_HUBS) {
       assert.ok(hubsHtml.includes(target.displayName), `Missing HUB ${target.displayName}`);
     }
-    assert.match(hubsHtml, /-16\.20 dBm/);
-    assert.match(hubsHtml, /-17\.10 dBm/);
+    assert.match(hubsHtml, /Tiempo activo: <b>30 minutos<\/b>/);
+    assert.match(hubsHtml, /Tiempo de desconexión: <b>30 minutos<\/b>/);
+    assert.doesNotMatch(hubsHtml, /Tiempo activo: <b>—<\/b>/);
+    assert.doesNotMatch(hubsHtml, /OLT\/PON:|Rx 1490|Rx 1310|Último cambio:|-16\.20 dBm/);
     assert.match(hubsHtml, /Power fail/);
     assert.match(hubsHtml, /LOS/);
     assert.match(hubsHtml, /Disabled/);
 
-    // 3. 4 Sectoriales
+    // 3. 4 Sectoriales (uptime when online, disconnection time when non-online, without OLT/PON, Rx signals, or Último cambio)
     const secHtml = mockDoc.getElementById('smartoltSectorialesList').innerHTML;
     for (const target of MONITORED_SMARTOLT_SECTORIALES) {
       assert.ok(secHtml.includes(target.displayName), `Missing Sectorial ${target.displayName}`);
     }
-    assert.match(secHtml, /-18\.40 dBm/);
+    assert.match(secHtml, /Tiempo activo: <b>20 minutos<\/b>/);
+    assert.match(secHtml, /Tiempo de desconexión: <b>20 minutos<\/b>/);
+    assert.doesNotMatch(secHtml, /Tiempo activo: <b>—<\/b>/);
+    assert.doesNotMatch(secHtml, /OLT\/PON:|Rx 1490|Rx 1310|Último cambio:|-18\.40 dBm/);
     assert.match(secHtml, /Power fail/);
 
     // 4. VIP afectados + hiddenVipCount hint
@@ -705,6 +711,98 @@ describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
     const offlineHtml = mockDoc.getElementById('smartoltOfflineList').innerHTML;
     assert.match(offlineHtml, /La Asunción/);
     assert.match(offlineHtml, /6\/24/);
+
+    // Collapsible header alerts show ring dot + title + Desde label when affected
+    assert.equal(mockDoc.getElementById('smartoltPowerCard').classList.contains('has-alert'), true);
+    assert.equal(mockDoc.getElementById('smartoltPowerCard').classList.contains('is-warn'), true);
+    const powerAlert = mockDoc.getElementById('smartoltPowerAlert');
+    assert.equal(powerAlert.classList.contains('is-active'), true);
+    assert.match(powerAlert.innerHTML, /smartolt-ring-dot/);
+    assert.match(powerAlert.innerHTML, /Fallo de energía/);
+    assert.match(powerAlert.innerHTML, /Desde: 10m/);
+
+    assert.equal(mockDoc.getElementById('smartoltFullLosCard').classList.contains('has-alert'), true);
+    assert.equal(mockDoc.getElementById('smartoltFullLosCard').classList.contains('is-danger'), true);
+    assert.match(mockDoc.getElementById('smartoltFullLosAlert').innerHTML, /LOS Total/);
+    assert.match(mockDoc.getElementById('smartoltFullLosAlert').innerHTML, /Desde: 9m/);
+
+    // Cleared sections remove alert headers
+    initSmartOltView({
+      fetchStatusImpl: async () => makeFullSnapshot({ emptySections: true }),
+    });
+    await refreshSmartOltView();
+    assert.equal(mockDoc.getElementById('smartoltPowerCard').classList.contains('has-alert'), false);
+    assert.equal(mockDoc.getElementById('smartoltPowerAlert').innerHTML, '');
+  });
+
+  it('notifies sound, push, toast, and topbar notification center ONLY for OLT, HUB, Sectorial, and active LOS Total/Parcial changes', async () => {
+    let currentSnap = makeFullSnapshot({ emptySections: true });
+    const sounds = [];
+    const pushes = [];
+    const navigated = [];
+
+    initSmartOltView({
+      fetchStatusImpl: async () => currentSnap,
+      onNavigateToSmartOlt: () => navigated.push('smartolt'),
+      playSoundImpl: async () => {
+        sounds.push(1);
+        return true;
+      },
+      notifyChangesPushImpl: async (changes) => {
+        pushes.push(changes);
+        return true;
+      },
+    });
+
+    // Baseline should be silent
+    await refreshSmartOltView();
+    assert.equal(sounds.length, 0);
+    assert.equal(pushes.length, 0);
+    assert.equal(getSmartOltUnreadAlerts().length, 0);
+
+    // Non-notifiable changes (powerFail, offline, signalVariations, vipAffected) must stay silent
+    const onlyNonNotifiable = makeFullSnapshot();
+    currentSnap = {
+      ...currentSnap,
+      data: {
+        ...currentSnap.data,
+        sections: {
+          ...onlyNonNotifiable.data.sections,
+          partialLos: [],
+          fullLos: [],
+        },
+      },
+    };
+    await refreshSmartOltView();
+    assert.equal(sounds.length, 0);
+    assert.equal(pushes.length, 0);
+    assert.equal(getSmartOltUnreadAlerts().length, 0);
+
+    // Notifiable changes: OLT offline->online, HUB power_fail->offline, Sectorial online->los, + active partialLos & fullLos
+    const degraded = makeFullSnapshot({ emptySections: true });
+    degraded.data.olts[1].statusCode = 'online';
+    degraded.data.olts[1].statusLabel = 'Online';
+    degraded.data.hubs[1].statusCode = 'offline';
+    degraded.data.hubs[1].statusLabel = 'Offline';
+    degraded.data.sectoriales[0].statusCode = 'los';
+    degraded.data.sectoriales[0].statusLabel = 'LOS';
+    degraded.data.sections.partialLos = onlyNonNotifiable.data.sections.partialLos;
+    degraded.data.sections.fullLos = onlyNonNotifiable.data.sections.fullLos;
+    currentSnap = degraded;
+
+    await refreshSmartOltView();
+    assert.equal(sounds.length, 1);
+    assert.equal(pushes.length, 1);
+    assert.equal(pushes[0].length, 5);
+    assert.equal(getSmartOltUnreadAlerts().length, 5);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').textContent, '5');
+
+    // Click a SmartOLT notification bell item -> dismisses it and navigates
+    const notifBtn = mockDoc.getElementById('nocNotifList').querySelector('[data-notif-smartolt]');
+    assert.ok(notifBtn);
+    await mockDoc.getElementById('nocNotifList').dispatchEvent({ type: 'click', target: notifBtn });
+    assert.equal(getSmartOltUnreadAlerts().length, 4);
+    assert.deepEqual(navigated, ['smartolt']);
   });
 
   it('renders warning badge when stale is true and danger badge + banner when circuit_open', async () => {
@@ -738,39 +836,6 @@ describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
     const banner = mockDoc.getElementById('smartoltBanner');
     assert.equal(banner.classList.contains('show'), true);
     assert.match(banner.innerHTML, /Protección IPS/);
-  });
-
-  it('filters OLTs, HUBs, and Sectoriales via #smartoltChips and #smartoltSearch', async () => {
-    initSmartOltView({
-      fetchStatusImpl: async () => makeFullSnapshot(),
-    });
-
-    await refreshSmartOltView();
-
-    const offlineChip = mockDoc.getElementById('smartoltChips').children[2];
-    await mockDoc.getElementById('smartoltChips').dispatchEvent({ type: 'click', target: offlineChip });
-    assert.doesNotMatch(mockDoc.getElementById('smartoltOltsList').innerHTML, /OLT-HUAWEI-CARUPANO\(Wavered\)/);
-    assert.match(mockDoc.getElementById('smartoltOltsList').innerHTML, /OLT-HUAWEI-MARIÑO-BLUESKY\(Wave\)/);
-    assert.doesNotMatch(mockDoc.getElementById('smartoltHubsList').innerHTML, />HUB-PUNTA-DE-PIEDRAS-CORPOELEC</);
-    assert.match(mockDoc.getElementById('smartoltHubsList').innerHTML, /HUB-VISTA-HERMOSA-CORPOELEC/);
-    assert.match(mockDoc.getElementById('smartoltSectorialesList').innerHTML, /NODO RIOMAR/);
-
-    const allChip = mockDoc.getElementById('smartoltChips').children[0];
-    await mockDoc.getElementById('smartoltChips').dispatchEvent({ type: 'click', target: allChip });
-    const searchEl = mockDoc.getElementById('smartoltSearch');
-    searchEl.value = 'bluesky';
-    await searchEl.dispatchEvent({ type: 'input', target: searchEl });
-
-    assert.match(mockDoc.getElementById('smartoltOltsList').innerHTML, /BLUESKY/);
-    assert.doesNotMatch(mockDoc.getElementById('smartoltOltsList').innerHTML, /CARUPANO/);
-    assert.match(mockDoc.getElementById('smartoltHubsList').innerHTML, /HUB-BLUESKY/);
-    assert.match(mockDoc.getElementById('smartoltSectorialesList').innerHTML, /NODO ESPARTACUS/);
-    assert.doesNotMatch(mockDoc.getElementById('smartoltSectorialesList').innerHTML, /NODO RIOMAR/);
-
-    searchEl.value = 'riomar';
-    await searchEl.dispatchEvent({ type: 'input', target: searchEl });
-    assert.match(mockDoc.getElementById('smartoltOltsList').innerHTML, /Sin OLTs/);
-    assert.match(mockDoc.getElementById('smartoltSectorialesList').innerHTML, /NODO RIOMAR/);
   });
 
   it('handles refresh button click and preserves last snapshot on transient fetch error', async () => {
@@ -904,18 +969,30 @@ describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
   });
 
   it('verifies config, version.js, index.html, css/components.css, and main.js SmartOLT integration', () => {
-    assert.equal(APP_VERSION, '62');
+    assert.equal(APP_VERSION, '67');
     assert.equal(ROLE_ALLOWED_PAGES[AUTH_ROLES.ANALISTA].includes('smartolt'), true);
     assert.equal(ROLE_ALLOWED_PAGES[AUTH_ROLES.ADMIN].includes('smartolt'), true);
 
     const versionJs = fs.readFileSync(path.join(process.cwd(), 'js/version.js'), 'utf8');
-    assert.match(versionJs, /VERSION\s*=\s*['"]62['"]/);
+    assert.match(versionJs, /VERSION\s*=\s*['"]67['"]/);
 
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
-    assert.match(html, /css\/variables\.css\?v=62/);
-    assert.match(html, /css\/layout\.css\?v=62/);
-    assert.match(html, /css\/components\.css\?v=62/);
-    assert.match(html, /js\/main\.js\?v=62/);
+    assert.match(html, /css\/variables\.css\?v=67/);
+    assert.match(html, /css\/layout\.css\?v=67/);
+    assert.match(html, /css\/components\.css\?v=67/);
+    assert.match(html, /js\/main\.js\?v=67/);
+    assert.match(html, /class="smartolt-main-grid/);
+    assert.match(html, /class="panel-card smartolt-olts-col"/);
+    assert.match(html, /class="panel-card smartolt-hubs-col"/);
+    assert.match(html, /class="panel-card smartolt-sectoriales-col"/);
+    assert.match(html, /<details class="panel-card smartolt-collapsible-card" id="smartoltVipCard">/);
+    assert.match(html, /<details class="panel-card smartolt-collapsible-card" id="smartoltPowerCard">/);
+    assert.match(html, /id="smartoltVipAlert"/);
+    assert.match(html, /id="smartoltSignalsAlert"/);
+    assert.match(html, /id="smartoltPartialLosAlert"/);
+    assert.match(html, /id="smartoltFullLosAlert"/);
+    assert.match(html, /id="smartoltPowerAlert"/);
+    assert.match(html, /id="smartoltOfflineAlert"/);
     assert.match(html, /data-go="smartolt"/);
     assert.match(html, /id="pSmartolt"/);
     assert.match(html, /id="smartoltAgentBadge"/);
@@ -923,8 +1000,7 @@ describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
     assert.match(html, /data-action="smartolt-refresh"/);
     assert.match(html, /https:\/\/fibextelecom\.smartolt\.com/);
     assert.match(html, /id="smartoltKpis"/);
-    assert.match(html, /id="smartoltSearch"/);
-    assert.match(html, /id="smartoltChips"/);
+    assert.doesNotMatch(html, /id="smartoltSearch"|id="smartoltChips"|smartolt-controls-card/);
     assert.match(html, /id="smartoltOltsList"/);
     assert.match(html, /id="smartoltHubsList"/);
     assert.match(html, /id="smartoltSectorialesList"/);
@@ -938,10 +1014,17 @@ describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
     const css = fs.readFileSync(path.join(process.cwd(), 'css/components.css'), 'utf8');
     assert.match(css, /\.smartolt-agent-badge\b/);
     assert.match(css, /\.smartolt-infra-grid\b/);
+    assert.match(css, /\.smartolt-sectoriales-col\b/);
+    assert.match(css, /\.smartolt-hubs-col\s+\.smartolt-infra-grid\b/);
+    assert.match(css, /\.smartolt-sectoriales-col\s+\.smartolt-infra-grid\b/);
+    assert.match(css, /\.smartolt-collapsible-card\b/);
+    assert.match(css, /\.smartolt-collapse-alert\b/);
+    assert.match(css, /\.smartolt-ring-dot\b/);
 
     const mainJs = fs.readFileSync(path.join(process.cwd(), 'js/main.js'), 'utf8');
     assert.match(mainJs, /smartolt:\s*'SmartOLT'/);
-    assert.match(mainJs, /initSmartOltView\s*\(/);
+    assert.match(mainJs, /initSmartOltView\s*\(\s*\{/);
+    assert.match(mainJs, /onNavigateToSmartOlt/);
     assert.match(mainJs, /startSmartOltPolling\s*\(/);
     assert.match(mainJs, /stopSmartOltPolling\s*\(/);
   });

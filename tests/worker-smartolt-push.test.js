@@ -25,8 +25,13 @@ function makeFakeSubscription(endpoint = 'https://push.example/sub/smartolt-1') 
 function makeSmartOltSnapshot({
   olt1Status = { statusCode: 'online', statusLabel: 'Online' },
   hubCarupanoStatus = { statusCode: 'online', statusLabel: 'Online' },
+  sectorialStatus = { statusCode: 'online', statusLabel: 'Online' },
   partialLos = [],
+  fullLos = [],
   powerFail = [],
+  offline = [],
+  signalVariations = [],
+  vipAffected = [],
 } = {}) {
   return {
     olts: [
@@ -46,14 +51,21 @@ function makeSmartOltSnapshot({
         statusLabel: hubCarupanoStatus.statusLabel,
       },
     ],
-    sectoriales: [],
+    sectoriales: [
+      {
+        key: 'nodo-casa-alta',
+        displayName: 'NODO-CASA-ALTA',
+        statusCode: sectorialStatus.statusCode,
+        statusLabel: sectorialStatus.statusLabel,
+      },
+    ],
     sections: {
       partialLos,
-      fullLos: [],
+      fullLos,
       powerFail,
-      offline: [],
-      signalVariations: [],
-      vipAffected: [],
+      offline,
+      signalVariations,
+      vipAffected,
     },
   };
 }
@@ -101,7 +113,7 @@ describe('SmartOLT Web Push notifications in pushRepository', () => {
     }
   });
 
-  it('sends Web Push on OLT offline, HUB power_fail, or new partialLos/powerFail outage and prunes expired subscriptions', async () => {
+  it('sends Web Push on OLT, HUB, Sectorial, partialLos, or fullLos changes, ignores powerFail/offline/signals/VIP/LOS clear, and prunes expired subscriptions', async () => {
     const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
     const sentMessages = [];
     const env = {
@@ -132,16 +144,25 @@ describe('SmartOLT Web Push notifications in pushRepository', () => {
       assert.deepEqual(seedRes, { seeded: true, changesCount: 0, sent: 0 });
       assert.equal(sentMessages.length, 0);
 
-      // Second snapshot: OLT offline, HUB-CARUPANO power_fail, new partialLos + powerFail outages
+      // Second snapshot: OLT offline, HUB-CARUPANO power_fail, Sectorial offline, new partialLos + fullLos, plus non-notifiable powerFail/offline/signals/VIP
       const degradedSnapshot = makeSmartOltSnapshot({
         olt1Status: { statusCode: 'offline', statusLabel: 'Offline' },
         hubCarupanoStatus: { statusCode: 'power_fail', statusLabel: 'Power fail' },
+        sectorialStatus: { statusCode: 'offline', statusLabel: 'Offline' },
         partialLos: [
           {
             key: '10:0/2:1',
             name: 'Zona Este (0/2/1)',
             statusCode: 'active',
-            statusLabel: 'Partial LOS',
+            statusLabel: 'LOS Parcial',
+          },
+        ],
+        fullLos: [
+          {
+            key: '10:0/4:1',
+            name: 'Zona Norte (0/4/1)',
+            statusCode: 'active',
+            statusLabel: 'LOS Total',
           },
         ],
         powerFail: [
@@ -149,14 +170,38 @@ describe('SmartOLT Web Push notifications in pushRepository', () => {
             key: '10:0/3:4',
             name: 'Zona Oeste (0/3/4)',
             statusCode: 'active',
-            statusLabel: 'Power Fail',
+            statusLabel: 'Fallo de energía',
+          },
+        ],
+        offline: [
+          {
+            key: '10:0/5:1',
+            name: 'Zona Sur (0/5/1)',
+            statusCode: 'active',
+            statusLabel: 'Offline',
+          },
+        ],
+        signalVariations: [
+          {
+            key: 'sig:1',
+            name: 'Degradado',
+            statusCode: 'active',
+            statusLabel: 'Degradación',
+          },
+        ],
+        vipAffected: [
+          {
+            key: 'onu:99',
+            name: 'VIP Afectado',
+            statusCode: 'power_fail',
+            statusLabel: 'Fallo de energía',
           },
         ],
       });
 
       const pushRes = await processSmartOltStatusChangesForPush(db, env, degradedSnapshot);
       assert.equal(pushRes.seeded, false);
-      assert.equal(pushRes.changesCount, 4);
+      assert.equal(pushRes.changesCount, 5);
       assert.equal(pushRes.sent, 1);
 
       // Both subscriptions were attempted; expired one was pruned
@@ -166,9 +211,37 @@ describe('SmartOLT Web Push notifications in pushRepository', () => {
       assert.equal(payload.url, '/#open=smartolt');
       assert.equal(payload.data.type, 'smartolt');
       assert.equal(payload.data.page, 'smartolt');
-      assert.equal(payload.data.changesCount, 4);
+      assert.equal(payload.data.changesCount, 5);
       assert.ok(payload.title.length > 0);
       assert.ok(payload.body.length > 0);
+
+      // Next snapshot resolving partialLos/fullLos AND adding non-notifiable power/VIP alerts should NOT send push
+      const nonNotifiableUpdate = makeSmartOltSnapshot({
+        olt1Status: { statusCode: 'offline', statusLabel: 'Offline' },
+        hubCarupanoStatus: { statusCode: 'power_fail', statusLabel: 'Power fail' },
+        sectorialStatus: { statusCode: 'offline', statusLabel: 'Offline' },
+        partialLos: [],
+        fullLos: [],
+        powerFail: [
+          {
+            key: '10:0/6:1',
+            name: 'Nueva Energía (0/6/1)',
+            statusCode: 'active',
+            statusLabel: 'Fallo de energía',
+          },
+        ],
+        vipAffected: [
+          {
+            key: 'onu:100',
+            name: 'VIP Nuevo',
+            statusCode: 'offline',
+            statusLabel: 'Offline',
+          },
+        ],
+      });
+      const pushResNonNotif = await processSmartOltStatusChangesForPush(db, env, nonNotifiableUpdate);
+      assert.deepEqual(pushResNonNotif, { seeded: false, changesCount: 0, sent: 0 });
+      assert.equal(sentMessages.length, 2);
 
       const remaining = await db
         .prepare('SELECT endpoint FROM push_subscriptions ORDER BY id ASC')

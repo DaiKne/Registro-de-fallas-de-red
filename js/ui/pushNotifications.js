@@ -1,5 +1,6 @@
 import { STORAGE_KEY } from '../config.js';
 import { buildAdminOltChangeFingerprint } from '../domain/adminOlt.js';
+import { buildSmartOltChangeFingerprint } from '../domain/smartOlt.js';
 import { fetchPushPublicKey, subscribePush, unsubscribePush } from '../services/api.js';
 import { store } from '../state/store.js';
 import { $, showToast } from './dom.js';
@@ -402,6 +403,66 @@ export function notifyAdminOltChangesPush(changes = []) {
       type: 'adminolt',
       itemKey: String(changes[0]?.itemKey || ''),
       url: '/#open=adminolt',
+    },
+  });
+}
+
+function formatSmartOltChangeParts(change) {
+  const kind = String(change?.kind || '').trim();
+  const isLos = kind === 'los' || kind === 'partial_los';
+  const defaultLos = kind === 'los' ? 'LOS Total' : 'LOS Parcial';
+  return {
+    isLos,
+    name: String(change?.name || change?.itemKey || 'SmartOLT').trim(),
+    prev: String(change?.prevStatusLabel || change?.prevStatusCode || 'Desconocido').trim(),
+    next:
+      String(change?.nextStatusLabel || change?.nextStatusCode || '').trim() ||
+      (isLos ? defaultLos : 'Desconocido'),
+  };
+}
+
+/**
+ * Sends a browser/SW push notification summarizing one or more SmartOLT alerts or state changes.
+ */
+export function notifySmartOltChangesPush(changes = []) {
+  if (!Array.isArray(changes) || changes.length === 0) {
+    return Promise.resolve(false);
+  }
+
+  let title = '';
+  let body = '';
+
+  if (changes.length === 1) {
+    const { isLos, name, prev, next } = formatSmartOltChangeParts(changes[0]);
+    if (isLos) {
+      title = `SmartOLT · ${next}`;
+      body = name;
+    } else {
+      title = `SmartOLT · ${name}`;
+      body = `${prev} → ${next}`;
+    }
+  } else {
+    title = `SmartOLT: ${changes.length} alertas de estado`;
+    const preview = changes
+      .slice(0, 3)
+      .map((change) => {
+        const { isLos, name, prev, next } = formatSmartOltChangeParts(change);
+        return isLos ? `${next}: ${name}` : `${name} (${prev} → ${next})`;
+      })
+      .join(', ');
+    const extra = changes.length > 3 ? `, +${changes.length - 3} más` : '';
+    body = `${preview}${extra}`;
+  }
+
+  return notifyPush({
+    title,
+    body,
+    tag: `smartolt-change-${buildSmartOltChangeFingerprint(changes)}`,
+    data: {
+      type: 'smartolt',
+      page: 'smartolt',
+      itemKey: String(changes[0]?.itemKey || ''),
+      url: '/#open=smartolt',
     },
   });
 }
