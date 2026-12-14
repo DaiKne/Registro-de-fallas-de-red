@@ -10,6 +10,8 @@ require_once $srcDir . '/CatalogRepository.php';
 require_once $srcDir . '/RegistroRepository.php';
 require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
+require_once $srcDir . '/SaePlusClient.php';
+require_once $srcDir . '/OrdenSaeRepository.php';
 
 /**
  * Creates an in-memory SQLite PDO matching the intact 4-table base schema of database/registros_noc.sql.
@@ -1089,3 +1091,116 @@ if (is_string($mysqlDsn) && trim($mysqlDsn) !== '') {
         assertSame($list['totalCount'], $stats['totalRows']);
     });
 }
+
+test('OrdenSaeRepository tracks NOC orders for 30 min, saves FINALIZADA once, ignores CANCELADA/EXPIRED, and lists with filters', function (): void {
+    $pdo = repoTest_createEnhancedSqlitePdo();
+    $config = ['timezone' => 'America/Caracas'];
+    $t0Ms = (int) (strtotime('2026-12-14T14:00:00Z') * 1000);
+
+    $openOrderFin = [
+        'idOrden' => 'PHP-ORD-1',
+        'nroOrden' => 'WM30001',
+        'nroContrato' => 'WM010001',
+        'cliente' => 'Cliente PHP',
+        'statusOrden' => 'CREADA',
+        'tipoOrden' => 'ORDEN DE RECLAMOS WAVE',
+        'detalleTipoOrden' => 'SIN NAVEGACION',
+        'fechaOrden' => '2026-12-14',
+        'horaOrden' => '10:00:00',
+        'createdAt' => '2026-12-14T14:00:00.000Z',
+        'observacion' => 'SOPORTE L1 Y L2 (NOC): Revisión',
+        'franquicia' => 'WAVE MGTA',
+        'ciudad' => 'PORLAMAR',
+        'sector' => 'CENTRO',
+        'grupoTrabajo' => 'Soporte nivel 1',
+    ];
+    $openOrderCancel = array_merge($openOrderFin, ['idOrden' => 'PHP-ORD-2', 'nroOrden' => 'WM30002']);
+    $openOrderExpire = array_merge($openOrderFin, ['idOrden' => 'PHP-ORD-3', 'nroOrden' => 'WM30003']);
+    $excludedOps = array_merge($openOrderFin, ['idOrden' => 'PHP-ORD-4', 'nroOrden' => 'WM30004', 'grupoTrabajo' => 'OPERACIONES']);
+
+    // Cycle 1: 3 scoped orders enter TRACKING
+    $c1 = OrdenSaeRepository::syncTrackedOrders(
+        $pdo,
+        $config,
+        [$openOrderFin, $openOrderCancel, $openOrderExpire, $excludedOps],
+        $t0Ms,
+        static fn (string $id): ?array => null,
+        static fn (): array => []
+    );
+    assertSame(3, $c1['trackedAdded']);
+    assertSame(3, $c1['activeTracking']);
+
+    // Cycle 2 (+8 min): PHP-ORD-1 FINALIZADA, PHP-ORD-2 CANCELADA, PHP-ORD-3 still open
+    $detailCalls = [];
+    $c2 = OrdenSaeRepository::syncTrackedOrders(
+        $pdo,
+        $config,
+        [$openOrderExpire],
+        $t0Ms + (8 * 60 * 1000),
+        static function (string $id) use (&$detailCalls): ?array {
+            $detailCalls[] = $id;
+            if ($id === 'PHP-ORD-1') {
+                return [
+                    'idOrden' => 'PHP-ORD-1',
+                    'nroOrden' => 'WM30001',
+                    'nroContrato' => 'WM010001',
+                    'cliente' => 'Cliente PHP',
+                    'statusOrden' => 'FINALIZADA',
+                    'tipoOrden' => 'ORDEN DE RECLAMOS WAVE',
+                    'detalleTipoOrden' => 'SIN NAVEGACION',
+                    'grupoTrabajo' => 'Soporte nivel 1',
+                    'franquicia' => 'WAVE MGTA',
+                    'ciudad' => 'PORLAMAR',
+                    'sector' => 'CENTRO',
+                    'observacion' => 'SOPORTE L1 Y L2 (NOC): Revisión',
+                    'comentarioFinalizacion' => 'Listo',
+                    'fechaOrden' => '2026-12-14',
+                    'horaEmi' => '10:00:00',
+                    'fechaFinal' => '2026-12-14',
+                    'horaFin' => '10:08:00',
+                    'loginEmi' => 'WVMIGUEL',
+                    'loginImp' => 'WVDAVID',
+                    'loginFin' => 'WVANDRES',
+                ];
+            }
+            if ($id === 'PHP-ORD-2') {
+                return [
+                    'idOrden' => 'PHP-ORD-2',
+                    'nroOrden' => 'WM30002',
+                    'statusOrden' => 'CANCELADA',
+                    'fechaOrden' => '2026-12-14',
+                    'horaEmi' => '10:00:00',
+                ];
+            }
+            return null;
+        },
+        static fn (): array => [
+            'WVANDRES' => ['login' => 'WVANDRES', 'nombre' => 'ANDRES ENRIQUE', 'apellido' => 'RODRIGUEZ MARTINEZ', 'fullName' => 'ANDRES ENRIQUE RODRIGUEZ MARTINEZ'],
+        ]
+    );
+    assertSame(2, $c2['checked']);
+    assertSame(1, $c2['finalizedSaved']);
+    assertSame(1, $c2['cancelledStopped']);
+    assertSame(1, $c2['activeTracking']);
+
+    // Cycle 3 (+31 min): PHP-ORD-3 reaches 30 min limit -> checked & marked EXPIRED
+    $c3 = OrdenSaeRepository::syncTrackedOrders(
+        $pdo,
+        $config,
+        [$openOrderExpire],
+        $t0Ms + (31 * 60 * 1000),
+        static fn (string $id): ?array => ['idOrden' => $id, 'statusOrden' => 'CREADA'],
+        static fn (): array => []
+    );
+    assertSame(1, $c3['checked']);
+    assertSame(1, $c3['expiredStopped']);
+    assertSame(0, $c3['activeTracking']);
+
+    $list = OrdenSaeRepository::list($pdo, ['q' => 'WM30001', 'analista_id' => '2']);
+    assertSame(1, count($list['data']));
+    assertSame('WM30001', $list['data'][0]['nroOrden']);
+    assertSame(2, $list['data'][0]['analistaId']);
+    assertSame('Andres Rodriguez', $list['data'][0]['analistaNombre']);
+    assertSame('8 min', $list['data'][0]['tiempoTranscurridoTexto']);
+});
+

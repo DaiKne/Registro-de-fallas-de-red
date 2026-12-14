@@ -135,7 +135,7 @@ final class SaePlusClient
         if ($clean === '') {
             return null;
         }
-        if (preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp])\.?\s*[Mm]\.?)?$/', $clean, $m) !== 1) {
+        if (preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*([AaPp])\.?\s*[Mm]\.?)?$/', $clean, $m) !== 1) {
             return null;
         }
 
@@ -179,10 +179,10 @@ final class SaePlusClient
         $dateParts = null;
         $timeParts = null;
 
-        if (preg_match('/^(\d{2}\/\d{2}\/\d{4})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/', $dateRaw, $m) === 1) {
+        if (preg_match('/^(\d{2}\/\d{2}\/\d{4})[T ](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/', $dateRaw, $m) === 1) {
             $dateParts = self::parseDateParts($m[1]);
             $timeParts = self::parseTimeParts($m[2]);
-        } elseif (preg_match('/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/', $dateRaw, $m) === 1) {
+        } elseif (preg_match('/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/', $dateRaw, $m) === 1) {
             $dateParts = self::parseDateParts($m[1]);
             $timeParts = self::parseTimeParts($m[2]);
         } else {
@@ -338,23 +338,73 @@ final class SaePlusClient
         ];
     }
 
-    /**
-     * Fetches the read-only Asignar/Imprimir Orden list from SaePlus.
-     *
-     * @param array<string, mixed> $config
-     * @return array{
-     *   orders: array<int, array<string, mixed>>,
-     *   totalCount: int,
-     *   returnedCount: int,
-     *   truncated: bool,
-     *   fetchedAt: string,
-     *   fromCache: bool
-     * }
-     */
-    public static function fetchAsignarImprimirOrdenes(array $config, bool $forceRefresh = false): array
+    private static function stripFractionalSeconds(string $rawTime): string
     {
-        unset($forceRefresh);
+        $clean = trim($rawTime);
+        if ($clean === '') {
+            return '';
+        }
+        $replaced = preg_replace('/^(\d{1,2}:\d{2}:\d{2})\.\d+(.*)$/', '$1$2', $clean);
+        return $replaced !== null ? $replaced : $clean;
+    }
 
+    /**
+     * Normalizes a raw SaePlus order detail record from `ordenes_tecnicos.buscar_id_ordenes_tecnicos`.
+     *
+     * @param array<string, mixed> $raw
+     * @return array<string, string>
+     */
+    public static function normalizeOrderDetail(array $raw): array
+    {
+        $clean = static fn (mixed $v): string => is_scalar($v) ? trim((string) $v) : '';
+        $nombre = $clean($raw['nombrecli'] ?? '');
+        $apellido = $clean($raw['apellidocli'] ?? '');
+        $cliente = trim($nombre . ($nombre !== '' && $apellido !== '' ? ' ' : '') . $apellido);
+        if ($cliente === '') {
+            $cliente = $clean($raw['cliente'] ?? '');
+        }
+        $fechaFinal = $clean($raw['fecha_final'] ?? '');
+        if ($fechaFinal === '') {
+            $fechaFinal = $clean($raw['fecha_cierre'] ?? '');
+        }
+
+        $horaEmiRaw = $clean($raw['hora_emi'] ?? $raw['hora_orden'] ?? $raw['hora_creacion'] ?? '');
+
+        return [
+            'idOrden' => $clean($raw['id_orden'] ?? ''),
+            'nroOrden' => $clean($raw['nro_orden'] ?? ''),
+            'nroContrato' => $clean($raw['nro_contrato'] ?? ''),
+            'cliente' => $cliente,
+            'statusOrden' => strtoupper($clean($raw['status_orden'] ?? '')),
+            'tipoOrden' => $clean($raw['nombre_tipo_orden'] ?? ''),
+            'detalleTipoOrden' => $clean($raw['nombre_det_orden'] ?? ''),
+            'grupoTrabajo' => $clean($raw['nombre_grupo'] ?? ''),
+            'franquicia' => $clean($raw['nombre_franq'] ?? ''),
+            'ciudad' => $clean($raw['nombre_ciudad'] ?? ''),
+            'sector' => $clean($raw['nombre_sector'] ?? ''),
+            'observacion' => $clean($raw['detalle_orden'] ?? ''),
+            'comentarioFinalizacion' => $clean($raw['comentario_orden'] ?? ''),
+            'fechaOrden' => $clean($raw['fecha_orden'] ?? ''),
+            'horaEmi' => self::stripFractionalSeconds($horaEmiRaw),
+            'fechaFinal' => $fechaFinal,
+            'horaFin' => self::stripFractionalSeconds($clean($raw['hora_fin'] ?? '')),
+            'fechaCanc' => $clean($raw['fecha_canc'] ?? ''),
+            'loginEmi' => strtoupper($clean($raw['login_emi'] ?? '')),
+            'loginImp' => strtoupper($clean($raw['login_imp'] ?? '')),
+            'loginFin' => strtoupper($clean($raw['login_fin'] ?? '')),
+        ];
+    }
+
+    /**
+     * Runs a callback with an authenticated SaePlus session and cleans up the session afterwards.
+     *
+     * @template T
+     * @param array<string, mixed> $config
+     * @param callable(callable(string, string, mixed): array<string, mixed>, callable(string, string=, array<string, mixed>=): string, callable(string): array<string, mixed>): T $callback
+     * @return T
+     */
+    public static function withAuthenticatedSession(array $config, callable $callback): mixed
+    {
         $baseUrl = rtrim(trim((string) ($config['sae_base_url'] ?? self::DEFAULT_BASE_URL)), '/');
         if ($baseUrl === '') {
             $baseUrl = self::DEFAULT_BASE_URL;
@@ -466,6 +516,17 @@ final class SaePlusClient
             return $decoded;
         };
 
+        $callControlador = static function (string $clase, string $accion, mixed $datos) use ($request, $decodeJson): array {
+            $payload = json_encode([[
+                'clase' => $clase,
+                'accion' => $accion,
+                'datos' => $datos,
+            ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            return $decodeJson($request('/controlador.php', 'POST', [
+                'parametros' => $payload === false ? '[]' : $payload,
+            ]));
+        };
+
         try {
             $request('/', 'GET');
             if (empty($cookies['PHPSESSID'])) {
@@ -479,27 +540,19 @@ final class SaePlusClient
             $md5Pass = md5($password);
             $sha1Md5Pass = sha1($md5Pass);
 
-            $loginPayload = json_encode([[
-                'clase' => 'Seguridad',
-                'accion' => 'iniciar_sesion',
-                'datos' => [
-                    'login' => strtoupper($user),
-                    'remember_usuario' => 'NO',
-                    'remember_password' => 'NO',
-                    'empresa' => $empresa,
-                    'pass_key' => $sha1Md5Pass,
-                    'v_key' => '',
-                    'hab_dos_pasos' => false,
-                    'code_pass' => '',
-                    'key_to_sms' => $md5Pass,
-                    'pass_key2' => '',
-                    'csrf_token' => $cookies['XSRF-TOKEN'] ?? '',
-                ],
-            ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-            $loginRes = $decodeJson($request('/controlador.php', 'POST', [
-                'parametros' => $loginPayload === false ? '[]' : $loginPayload,
-            ]));
+            $loginRes = $callControlador('Seguridad', 'iniciar_sesion', [
+                'login' => strtoupper($user),
+                'remember_usuario' => 'NO',
+                'remember_password' => 'NO',
+                'empresa' => $empresa,
+                'pass_key' => $sha1Md5Pass,
+                'v_key' => '',
+                'hab_dos_pasos' => false,
+                'code_pass' => '',
+                'key_to_sms' => $md5Pass,
+                'pass_key2' => '',
+                'csrf_token' => $cookies['XSRF-TOKEN'] ?? '',
+            ]);
 
             if (empty($loginRes['success']) || empty($cookies['id_dispositivo'])) {
                 throw new HttpException(
@@ -510,15 +563,122 @@ final class SaePlusClient
             }
             $loggedIn = true;
 
-            $camposPayload = json_encode([[
-                'clase' => 'ordenes_tecnicos',
-                'accion' => 'cargar_campos_listado',
-                'datos' => ['reporte' => 'ASIGNAR_IMPRIMIR_ORDEN'],
-            ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            return $callback($callControlador, $request, $decodeJson);
+        } finally {
+            if ($loggedIn) {
+                try {
+                    $callControlador('Seguridad', 'destruir_sesion', new stdClass());
+                } catch (Throwable) {
+                    // Best-effort session cleanup
+                }
+            }
+            curl_close($ch);
+        }
+    }
 
-            $camposRes = $decodeJson($request('/controlador.php', 'POST', [
-                'parametros' => $camposPayload === false ? '[]' : $camposPayload,
-            ]));
+    /**
+     * Fetches a single normalized order detail record inside an already-authenticated session.
+     *
+     * @param callable(string, string, mixed): array<string, mixed> $callControlador
+     * @return array<string, string>|null
+     */
+    public static function fetchOrderDetailWithCaller(callable $callControlador, string $idOrden): ?array
+    {
+        $cleanId = trim($idOrden);
+        if ($cleanId === '') {
+            return null;
+        }
+        $res = $callControlador('ordenes_tecnicos', 'buscar_id_ordenes_tecnicos', ['id_orden' => $cleanId]);
+        if (empty($res['success'])) {
+            throw new HttpException(502, 'Error al consultar detalle de orden en SaePlus', 'SAE_CONTRACT_ERROR');
+        }
+        $row = is_array($res['retorno'] ?? null) ? ($res['retorno'][0] ?? null) : null;
+        return is_array($row) ? self::normalizeOrderDetail($row) : null;
+    }
+
+    /**
+     * Fetches the SaePlus users map keyed by uppercase login inside an authenticated session.
+     *
+     * @param callable(string, string, mixed): array<string, mixed> $callControlador
+     * @return array<string, array{login: string, nombre: string, apellido: string, fullName: string}>
+     */
+    public static function fetchSaeUsersMapWithCaller(callable $callControlador): array
+    {
+        $res = $callControlador('filtro', 'verUsuarios', null);
+        if (empty($res['success']) || !is_array($res['retorno'] ?? null)) {
+            throw new HttpException(502, 'Error al consultar usuarios de SaePlus', 'SAE_CONTRACT_ERROR');
+        }
+        $map = [];
+        foreach ($res['retorno'] as $item) {
+            if (!is_array($item)) {
+                continue;
+            }
+            $login = strtoupper(trim((string) ($item['login'] ?? '')));
+            if ($login === '') {
+                continue;
+            }
+            $nombre = trim((string) ($item['nombre'] ?? ''));
+            $apellido = trim((string) ($item['apellido'] ?? ''));
+            $fullName = trim($nombre . ($nombre !== '' && $apellido !== '' ? ' ' : '') . $apellido);
+            $map[$login] = [
+                'login' => $login,
+                'nombre' => $nombre,
+                'apellido' => $apellido,
+                'fullName' => $fullName,
+            ];
+        }
+        return $map;
+    }
+
+    /**
+     * Fetches a single order detail record by id_orden in read-only mode.
+     *
+     * @param array<string, mixed> $config
+     * @return array<string, string>|null
+     */
+    public static function fetchOrderDetailById(array $config, string $idOrden): ?array
+    {
+        return self::withAuthenticatedSession(
+            $config,
+            static fn (callable $callControlador): ?array => self::fetchOrderDetailWithCaller($callControlador, $idOrden)
+        );
+    }
+
+    /**
+     * Fetches all SaePlus users keyed by uppercase login.
+     *
+     * @param array<string, mixed> $config
+     * @return array<string, array{login: string, nombre: string, apellido: string, fullName: string}>
+     */
+    public static function fetchSaeUsersMap(array $config): array
+    {
+        return self::withAuthenticatedSession(
+            $config,
+            static fn (callable $callControlador): array => self::fetchSaeUsersMapWithCaller($callControlador)
+        );
+    }
+
+    /**
+     * Fetches the read-only Asignar/Imprimir Orden list from SaePlus.
+     *
+     * @param array<string, mixed> $config
+     * @return array{
+     *   orders: array<int, array<string, mixed>>,
+     *   totalCount: int,
+     *   returnedCount: int,
+     *   truncated: bool,
+     *   fetchedAt: string,
+     *   fromCache: bool
+     * }
+     */
+    public static function fetchAsignarImprimirOrdenes(array $config, bool $forceRefresh = false): array
+    {
+        unset($forceRefresh);
+
+        return self::withAuthenticatedSession($config, static function (callable $callControlador, callable $request, callable $decodeJson): array {
+            $camposRes = $callControlador('ordenes_tecnicos', 'cargar_campos_listado', [
+                'reporte' => 'ASIGNAR_IMPRIMIR_ORDEN',
+            ]);
 
             if (empty($camposRes['success']) || !is_array($camposRes['retorno'] ?? null)) {
                 throw new HttpException(502, 'Error al consultar columnas de SaePlus', 'SAE_CONTRACT_ERROR');
@@ -615,15 +775,9 @@ final class SaePlusClient
                         continue;
                     }
                     try {
-                        $detailPayload = json_encode([[
-                            'clase' => 'ordenes_tecnicos',
-                            'accion' => 'buscar_id_ordenes_tecnicos',
-                            'datos' => ['id_orden' => $idOrden],
-                        ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-
-                        $detailRes = $decodeJson($request('/controlador.php', 'POST', [
-                            'parametros' => $detailPayload === false ? '[]' : $detailPayload,
-                        ]));
+                        $detailRes = $callControlador('ordenes_tecnicos', 'buscar_id_ordenes_tecnicos', [
+                            'id_orden' => $idOrden,
+                        ]);
                         if (!empty($detailRes['success']) && is_array($detailRes['retorno'] ?? null) && isset($detailRes['retorno'][0]) && is_array($detailRes['retorno'][0])) {
                             $detail = $detailRes['retorno'][0];
                             $horaEmi = trim((string) ($detail['hora_emi'] ?? $detail['hora_orden'] ?? ''));
@@ -661,22 +815,6 @@ final class SaePlusClient
                 'queriedAt' => $queryIso,
                 'fromCache' => false,
             ];
-        } finally {
-            if ($loggedIn) {
-                try {
-                    $logoutPayload = json_encode([[
-                        'clase' => 'Seguridad',
-                        'accion' => 'destruir_sesion',
-                        'datos' => new stdClass(),
-                    ]]);
-                    if ($logoutPayload !== false) {
-                        $request('/controlador.php', 'POST', ['parametros' => $logoutPayload]);
-                    }
-                } catch (Throwable) {
-                    // Best-effort session cleanup
-                }
-            }
-            curl_close($ch);
-        }
+        });
     }
 }

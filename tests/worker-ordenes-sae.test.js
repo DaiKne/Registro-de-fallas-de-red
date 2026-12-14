@@ -1,0 +1,389 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { createD1Mock } from './helpers/d1Mock.js';
+import worker from '../worker/index.js';
+import { normalizeSaeOrderDetail, parseOrderCreationTimestamp } from '../worker/saePlusClient.js';
+import {
+  SAE_ORDER_WATCH_WINDOW_MS,
+  classifySaeOrderTerminalStatus,
+  computeFinalizedTiming,
+  formatElapsedDuration,
+  listOrdenesSae,
+  matchAnalistaFromSaeLogin,
+  syncTrackedSaeOrders,
+} from '../worker/ordenesSaeRepository.js';
+
+function makeOrder(overrides = {}) {
+  return {
+    idOrden: 'WM20001',
+    nroOrden: 'WM20001',
+    nroContrato: 'WM001234',
+    cliente: 'Cliente Demo',
+    statusOrden: 'CREADA',
+    tipoOrden: 'ORDEN DE RECLAMOS WAVE',
+    detalleTipoOrden: 'SIN NAVEGACION',
+    fechaOrden: '2026-12-14',
+    horaOrden: '10:00:00',
+    createdAt: '2026-12-14T14:00:00.000Z',
+    observacion: 'SOPORTE L1 Y L2 (NOC): Revisar potencia',
+    franquicia: 'WAVE MGTA',
+    ciudad: 'PORLAMAR',
+    sector: 'CENTRO',
+    grupoTrabajo: 'Soporte nivel 1',
+    ...overrides,
+  };
+}
+
+describe('migrations/0008_ordenes_sae.sql and timestamp parsing', () => {
+  it('applies cleanly on SQLite after base schema and parses fractional-second SaePlus times', () => {
+    const sqlite = new DatabaseSync(':memory:');
+    try {
+      sqlite.exec('PRAGMA foreign_keys = ON;');
+      sqlite.exec(fs.readFileSync(path.join(process.cwd(), 'migrations/0001_initial_schema.sql'), 'utf8'));
+      sqlite.exec(fs.readFileSync(path.join(process.cwd(), 'migrations/0008_ordenes_sae.sql'), 'utf8'));
+
+      const tables = sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'ordenes_sae%' ORDER BY name ASC")
+        .all()
+        .map((r) => r.name);
+      assert.deepEqual(tables, ['ordenes_sae', 'ordenes_sae_seguimiento']);
+
+      const parsed = parseOrderCreationTimestamp('2026-12-14', '10:15:30.915314');
+      assert.ok(parsed);
+      assert.equal(parsed.horaOrden, '10:15:30');
+      assert.equal(parsed.createdAtIso, '2026-12-14T14:15:30.000Z');
+
+      const normDetail = normalizeSaeOrderDetail({
+        id_orden: 'WM99',
+        nro_orden: 'WM20999',
+        nombrecli: 'MARIA',
+        apellidocli: 'PEREZ',
+        status_orden: 'finalizada',
+        fecha_orden: '2026-12-14',
+        hora_emi: '10:00:00',
+        fecha_final: '2026-12-14',
+        hora_fin: '10:12:45.654321',
+        login_fin: 'wvdavid',
+      });
+      assert.equal(normDetail.cliente, 'MARIA PEREZ');
+      assert.equal(normDetail.statusOrden, 'FINALIZADA');
+      assert.equal(normDetail.horaFin, '10:12:45');
+      assert.equal(normDetail.loginFin, 'WVDAVID');
+    } finally {
+      sqlite.close();
+    }
+  });
+});
+
+describe('ordenesSaeRepository analyst matching and timing helpers', () => {
+  it('matches SaePlus logins via verUsuarios full names (including Yunay/Yunnay) and leaves unknown logins nullable', () => {
+    const dbAnalistas = [
+      { id: 3, nombre: 'David Moro' },
+      { id: 6, nombre: 'Leonardo Hernandez' },
+      { id: 14, nombre: 'Yunay Carreño' },
+    ];
+    const saeUsers = new Map([
+      ['WVDAVID', { login: 'WVDAVID', nombre: 'DAVID', apellido: 'MORO', fullName: 'DAVID MORO' }],
+      [
+        'WVYUNNAY',
+        {
+          login: 'WVYUNNAY',
+          nombre: 'YUNNAY DE LOS ANGELES',
+          apellido: 'CARREÑO GONZALEZ',
+          fullName: 'YUNNAY DE LOS ANGELES CARREÑO GONZALEZ',
+        },
+      ],
+      [
+        'WVEXTERNO',
+        { login: 'WVEXTERNO', nombre: 'CARLOS', apellido: 'MEDINA', fullName: 'CARLOS MEDINA' },
+      ],
+    ]);
+
+    assert.deepEqual(matchAnalistaFromSaeLogin('WVDAVID', saeUsers, dbAnalistas), {
+      analistaId: 3,
+      analistaNombre: 'David Moro',
+      loginFinalizacion: 'WVDAVID',
+    });
+    assert.deepEqual(matchAnalistaFromSaeLogin('WVYUNNAY', saeUsers, dbAnalistas), {
+      analistaId: 14,
+      analistaNombre: 'Yunay Carreño',
+      loginFinalizacion: 'WVYUNNAY',
+    });
+    assert.deepEqual(matchAnalistaFromSaeLogin('WVEXTERNO', saeUsers, dbAnalistas), {
+      analistaId: null,
+      analistaNombre: 'Carlos Medina',
+      loginFinalizacion: 'WVEXTERNO',
+    });
+  });
+
+  it('computes elapsed duration from creation time to finalization time and classifies terminal statuses', () => {
+    assert.equal(classifySaeOrderTerminalStatus('FINALIZADA'), 'FINALIZADA');
+    assert.equal(classifySaeOrderTerminalStatus('CANCELADA'), 'CANCELADA');
+    assert.equal(classifySaeOrderTerminalStatus('ANULADA'), 'CANCELADA');
+    assert.equal(classifySaeOrderTerminalStatus('CREADA'), null);
+    assert.equal(classifySaeOrderTerminalStatus('IMPRESA'), null);
+
+    assert.equal(formatElapsedDuration(0), '0 min');
+    assert.equal(formatElapsedDuration(45), '45 seg');
+    assert.equal(formatElapsedDuration(750), '12 min');
+    assert.equal(formatElapsedDuration(4500), '1 h 15 min');
+
+    const timing = computeFinalizedTiming(
+      {
+        fechaOrden: '2026-12-14',
+        horaEmi: '10:00:00',
+        fechaFinal: '2026-12-14',
+        horaFin: '10:18:30',
+      },
+      {}
+    );
+    assert.equal(timing.fechaInicio, '2026-12-14');
+    assert.equal(timing.horaInicio, '10:00:00');
+    assert.equal(timing.fechaFinalizacion, '2026-12-14');
+    assert.equal(timing.horaFinalizacion, '10:18:30');
+    assert.equal(timing.tiempoTranscurridoSeg, 1110);
+    assert.equal(timing.tiempoTranscurridoMin, 18);
+    assert.equal(timing.tiempoTranscurridoTexto, '18 min');
+  });
+});
+
+describe('syncTrackedSaeOrders 30-minute lifecycle, Worker routes, and scheduled sync', () => {
+  it('tracks scoped NOC orders, saves FINALIZADA once, stops on CANCELADA and after 30 min expiry', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const detailCalls = [];
+    const detailsById = new Map();
+
+    const mockSaeClient = {
+      async fetchOrderDetailById(id) {
+        detailCalls.push(id);
+        return detailsById.get(id) ?? null;
+      },
+      async fetchSaeUsersMap() {
+        return new Map([
+          ['WVDAVID', { login: 'WVDAVID', nombre: 'DAVID', apellido: 'MORO', fullName: 'DAVID MORO' }],
+        ]);
+      },
+    };
+
+    try {
+      const t0 = Date.parse('2026-12-14T14:00:00.000Z');
+      const orderFinal = makeOrder({ idOrden: 'ORD-FIN', nroOrden: 'WM20001', cliente: 'Cliente Final' });
+      const orderCancel = makeOrder({ idOrden: 'ORD-CANC', nroOrden: 'WM20002', cliente: 'Cliente Canc' });
+      const orderExpire = makeOrder({ idOrden: 'ORD-EXP', nroOrden: 'WM20003', cliente: 'Cliente Exp' });
+      const orderOpsExcluded = makeOrder({
+        idOrden: 'ORD-OPS',
+        nroOrden: 'WM20004',
+        grupoTrabajo: 'OPERACIONES',
+      });
+      const orderSoporteNocExcluded = makeOrder({
+        idOrden: 'ORD-SNOC',
+        nroOrden: 'WM20005',
+        grupoTrabajo: '',
+        observacion: 'Escalado a Soporte NOC',
+      });
+
+      // Cycle 1: 3 scoped orders added to tracking; excluded orders ignored; 0 detail calls while still open
+      const c1 = await syncTrackedSaeOrders(
+        db,
+        mockSaeClient,
+        [orderFinal, orderCancel, orderExpire, orderOpsExcluded, orderSoporteNocExcluded],
+        { nowMs: t0 }
+      );
+      assert.equal(c1.trackedAdded, 3);
+      assert.equal(c1.checked, 0);
+      assert.equal(c1.activeTracking, 3);
+      assert.equal(detailCalls.length, 0);
+
+      // Cycle 2 (+10 min): ORD-FIN & ORD-CANC disappeared from open list; ORD-EXP still open
+      const t1 = t0 + 10 * 60 * 1000;
+      detailsById.set(
+        'ORD-FIN',
+        normalizeSaeOrderDetail({
+          id_orden: 'ORD-FIN',
+          nro_orden: 'WM20001',
+          nombrecli: 'Cliente',
+          apellidocli: 'Final',
+          status_orden: 'FINALIZADA',
+          nombre_tipo_orden: 'ORDEN DE RECLAMOS WAVE',
+          nombre_det_orden: 'SIN NAVEGACION',
+          nombre_grupo: 'Soporte nivel 1',
+          nombre_franq: 'WAVE MGTA',
+          nombre_ciudad: 'PORLAMAR',
+          nombre_sector: 'CENTRO',
+          detalle_orden: 'SOPORTE L1 Y L2 (NOC): Revisar potencia',
+          comentario_orden: 'Potencia normalizada',
+          fecha_orden: '2026-12-14',
+          hora_emi: '10:00:00',
+          fecha_final: '2026-12-14',
+          hora_fin: '10:09:30.123456',
+          login_emi: 'WVMIGUEL',
+          login_fin: 'WVDAVID',
+        })
+      );
+      detailsById.set(
+        'ORD-CANC',
+        normalizeSaeOrderDetail({
+          id_orden: 'ORD-CANC',
+          nro_orden: 'WM20002',
+          status_orden: 'CANCELADA',
+          fecha_orden: '2026-12-14',
+          hora_emi: '10:00:00',
+          login_fin: 'WVDAVID',
+        })
+      );
+
+      const c2 = await syncTrackedSaeOrders(db, mockSaeClient, [orderExpire], { nowMs: t1 });
+      assert.equal(c2.checked, 2);
+      assert.equal(c2.finalizedSaved, 1);
+      assert.equal(c2.cancelledStopped, 1);
+      assert.equal(c2.activeTracking, 1);
+      assert.deepEqual(detailCalls, ['ORD-FIN', 'ORD-CANC']);
+
+      // Re-running must NOT re-check ORD-FIN or ORD-CANC or duplicate inserts
+      detailCalls.length = 0;
+      const c2Repeat = await syncTrackedSaeOrders(db, mockSaeClient, [orderExpire], {
+        nowMs: t1 + 60_000,
+      });
+      assert.equal(c2Repeat.checked, 0);
+      assert.equal(c2Repeat.finalizedSaved, 0);
+
+      // Cycle 3 (+31 min): ORD-EXP hits 30-min watch window -> checked once, still CREADA -> marked EXPIRED
+      const t2 = t0 + SAE_ORDER_WATCH_WINDOW_MS + 60_000;
+      detailsById.set(
+        'ORD-EXP',
+        normalizeSaeOrderDetail({
+          id_orden: 'ORD-EXP',
+          nro_orden: 'WM20003',
+          status_orden: 'CREADA',
+          fecha_orden: '2026-12-14',
+          hora_emi: '10:00:00',
+        })
+      );
+      const c3 = await syncTrackedSaeOrders(db, mockSaeClient, [orderExpire], { nowMs: t2 });
+      assert.equal(c3.checked, 1);
+      assert.equal(c3.expiredStopped, 1);
+      assert.equal(c3.activeTracking, 0);
+      assert.deepEqual(detailCalls, ['ORD-EXP']);
+
+      // Subsequent cycle (+35 min): ORD-EXP is no longer tracked or resurrected even if still in open list
+      detailCalls.length = 0;
+      const c4 = await syncTrackedSaeOrders(db, mockSaeClient, [orderExpire], {
+        nowMs: t0 + 35 * 60 * 1000,
+      });
+      assert.equal(c4.trackedAdded, 0);
+      assert.equal(c4.checked, 0);
+
+      // Only the 1 FINALIZADA order exists in ordenes_sae
+      const listed = await listOrdenesSae(db);
+      assert.equal(listed.data.length, 1);
+      assert.equal(listed.data[0].nroOrden, 'WM20001');
+      assert.equal(listed.data[0].analistaId, 3);
+      assert.equal(listed.data[0].analistaNombre, 'David Moro');
+      assert.equal(listed.data[0].horaInicio, '10:00:00');
+      assert.equal(listed.data[0].horaFinalizacion, '10:09:30');
+      assert.equal(listed.data[0].tiempoTranscurridoMin, 9);
+      assert.equal(listed.data[0].tiempoTranscurridoTexto, '9 min');
+      assert.equal(listed.stats.total, 1);
+      assert.equal(listed.stats.withinSla, 1);
+      assert.equal(listed.stats.activeTracking, 0);
+    } finally {
+      close();
+    }
+  });
+
+  it('enforces admin-only access on GET /api/ordenes-sae and tracks during scheduled cron even without Push', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const orderOpen = makeOrder({ idOrden: 'ORD-CRON-1', nroOrden: 'WM21001' });
+    let openBatch = [orderOpen];
+    let fetchDetalleCalls = 0;
+
+    const env = {
+      DB: db,
+      CORS_ALLOWED_ORIGINS: '*',
+      SAE_CLIENT: {
+        async keepAlive() {
+          return { ok: true };
+        },
+        async fetchAsignarImprimirOrdenes() {
+          return {
+            orders: openBatch,
+            totalCount: openBatch.length,
+            returnedCount: openBatch.length,
+            truncated: false,
+            fetchedAt: '2026-12-14T15:00:00.000Z',
+            fromCache: false,
+          };
+        },
+        async fetchOrderDetailById(id) {
+          fetchDetalleCalls += 1;
+          return normalizeSaeOrderDetail({
+            id_orden: id,
+            nro_orden: 'WM21001',
+            nombrecli: 'Usuario',
+            apellidocli: 'Cron',
+            status_orden: 'FINALIZADA',
+            nombre_grupo: 'Revisiones NOC',
+            fecha_orden: '2026-12-14',
+            hora_emi: '10:00:00',
+            fecha_final: '2026-12-14',
+            hora_fin: '10:07:00',
+            login_fin: 'WVDAVID',
+          });
+        },
+        async fetchSaeUsersMap() {
+          return new Map([
+            ['WVDAVID', { login: 'WVDAVID', nombre: 'DAVID', apellido: 'MORO', fullName: 'DAVID MORO' }],
+          ]);
+        },
+      },
+    };
+
+    try {
+      // 1) Scheduled tick registers ORD-CRON-1 into tracking
+      await worker.scheduled({ scheduledTime: 0 }, env, {});
+      assert.equal(fetchDetalleCalls, 0);
+
+      // 2) Next scheduled tick after ORD-CRON-1 disappears from open list -> finalizes & inserts
+      openBatch = [];
+      await worker.scheduled({ scheduledTime: 120_000 }, env, {});
+      assert.equal(fetchDetalleCalls, 1);
+
+      // Non-admin request must fail with 403 ADMIN_ONLY
+      const unauthRes = await worker.fetch(
+        new Request('https://registro-noc.workers.dev/api/ordenes-sae', { method: 'GET' }),
+        env
+      );
+      assert.equal(unauthRes.status, 403);
+      assert.equal((await unauthRes.json()).code, 'ADMIN_ONLY');
+
+      const analistaRes = await worker.fetch(
+        new Request('https://registro-noc.workers.dev/api/ordenes-sae', {
+          method: 'GET',
+          headers: { 'X-Noc-Role': 'analista' },
+        }),
+        env
+      );
+      assert.equal(analistaRes.status, 403);
+
+      // Admin request succeeds and supports filters
+      const adminRes = await worker.fetch(
+        new Request('https://registro-noc.workers.dev/api/ordenes-sae?q=WM21001&analista_id=3', {
+          method: 'GET',
+          headers: { 'X-Noc-Role': 'admin' },
+        }),
+        env
+      );
+      assert.equal(adminRes.status, 200);
+      const body = await adminRes.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.data.length, 1);
+      assert.equal(body.data[0].nroOrden, 'WM21001');
+      assert.equal(body.data[0].tiempoTranscurridoTexto, '7 min');
+    } finally {
+      close();
+    }
+  });
+});

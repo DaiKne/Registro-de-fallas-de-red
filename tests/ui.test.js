@@ -458,6 +458,7 @@ function createMockDocument() {
     ['pSmartolt', 'section'],
     ['pTicket', 'section'],
     ['pCierre', 'section'],
+    ['pOrdenesSae', 'section'],
     ['pExport', 'section'],
     ['pGestion', 'section'],
     ['authGate', 'div'],
@@ -539,6 +540,34 @@ function createMockDocument() {
     ['btnExportCierresExcel', 'button'],
     ['btnExportCierresCsv', 'button'],
     ['btnExportCierresJson', 'button'],
+    ['eOrdenesSaeMonth', 'select'],
+    ['eOrdenesSaeAnalista', 'select'],
+    ['eOrdenesSaeSummary', 'div'],
+    ['btnExportOrdenesSaeExcel', 'button'],
+    ['btnExportOrdenesSaeCsv', 'button'],
+    ['btnExportOrdenesSaeJson', 'button'],
+    ['osBanner', 'div'],
+    ['osMonth', 'select'],
+    ['osAnalista', 'select'],
+    ['osSyncInfo', 'div'],
+    ['btnOsRefresh', 'button'],
+    ['osKpiGrid', 'div'],
+    ['osSubtitle', 'p'],
+    ['osSearch', 'input'],
+    ['btnOsExportExcel', 'button'],
+    ['btnOsExportCsv', 'button'],
+    ['btnOsExportJson', 'button'],
+    ['osList', 'div'],
+    ['osDetailModal', 'div'],
+    ['osModalTitle', 'h3'],
+    ['osModalSubtitle', 'div'],
+    ['osModalMeta', 'div'],
+    ['osModalObs', 'div'],
+    ['osModalCommentWrap', 'div'],
+    ['osModalComment', 'div'],
+    ['btnCopyOsOrder', 'button'],
+    ['btnCloseOsModal', 'button'],
+    ['btnCloseOsModalFooter', 'button'],
     ['sheet', 'div'],
     ['sTitle', 'h3'],
     ['sBase', 'div'],
@@ -652,13 +681,13 @@ function createMockDocument() {
     register(id, tag);
   }
 
-  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pSmartolt', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pSmartolt', 'pTicket', 'pCierre', 'pOrdenesSae', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
 
   const sidebarEl = elements.get('sidebar');
-  for (const go of ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre', 'export', 'gestion']) {
+  for (const go of ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre', 'ordenesSae', 'export', 'gestion']) {
     const navBtn = createMockElement('button');
     navBtn.classList.add('nav-item');
     if (go === 'live') navBtn.classList.add('active');
@@ -968,11 +997,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=72/);
-    assert.match(html, /css\/layout\.css\?v=72/);
-    assert.match(html, /css\/components\.css\?v=72/);
-    assert.match(html, /js\/main\.js\?v=72/);
-    assert.doesNotMatch(html, /\?v=71/);
+    assert.match(html, /css\/variables\.css\?v=73/);
+    assert.match(html, /css\/layout\.css\?v=73/);
+    assert.match(html, /css\/components\.css\?v=73/);
+    assert.match(html, /js\/main\.js\?v=73/);
+    assert.doesNotMatch(html, /\?v=72/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
     assert.match(html, /id="nocKpiGrid"/);

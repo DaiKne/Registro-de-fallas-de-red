@@ -13,6 +13,7 @@ require_once $srcDir . '/CatalogRepository.php';
 require_once $srcDir . '/RegistroRepository.php';
 require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
+require_once $srcDir . '/OrdenSaeRepository.php';
 require_once $srcDir . '/SaePlusClient.php';
 require_once $srcDir . '/AdminOltClient.php';
 require_once $srcDir . '/Router.php';
@@ -57,7 +58,7 @@ try {
         header('Vary: Origin');
     }
     header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type');
+    header('Access-Control-Allow-Headers: Content-Type, Accept, X-Noc-Role');
 
     $method = strtoupper(trim((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')));
     if ($method === 'OPTIONS') {
@@ -73,8 +74,19 @@ try {
         $scriptName = (string) ($_SERVER['SCRIPT_NAME'] ?? '/api/index.php');
         $path = Router::normalizePath($requestUri, $scriptName);
 
-        $pdo = in_array($path, ['/noc/ordenes', '/adminolt/status'], true) ? null : Database::createPdo($config);
-        $response = Router::dispatch($method, $path, $_GET, $body, $pdo, $config);
+        $pdo = null;
+        if ($path === '/noc/ordenes') {
+            try {
+                $pdo = Database::createPdo($config);
+            } catch (Throwable) {
+                $pdo = null;
+            }
+        } elseif ($path !== '/adminolt/status') {
+            $pdo = Database::createPdo($config);
+        }
+
+        $requestRole = strtolower(trim((string) ($_SERVER['HTTP_X_NOC_ROLE'] ?? '')));
+        $response = Router::dispatch($method, $path, $_GET, $body, $pdo, $config, null, null, null, $requestRole);
 
         $sendJson($response['status'], $response['body']);
     }

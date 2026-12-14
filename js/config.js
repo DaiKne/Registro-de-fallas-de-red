@@ -1,4 +1,4 @@
-export const APP_VERSION = '72';
+export const APP_VERSION = '73';
 export const STORAGE_KEY = 'nocMovil';
 export const DB_SCHEMA_ID = 'mysql_registros_noc_v1';
 export const DEFAULT_API_BASE = 'api';
@@ -25,6 +25,7 @@ export const ROLE_ALLOWED_PAGES = Object.freeze({
     'smartolt',
     'ticket',
     'cierre',
+    'ordenesSae',
     'export',
     'gestion',
   ]),

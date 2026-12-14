@@ -1,3 +1,4 @@
+import { AUTH_ROLES } from '../config.js';
 import {
   XLSX_MIME_TYPE,
   buildCierresCsv,
@@ -7,6 +8,10 @@ import {
   buildCsv,
   buildExportFilename,
   buildJson,
+  buildOrdenesSaeCsv,
+  buildOrdenesSaeExportFilename,
+  buildOrdenesSaeJson,
+  buildOrdenesSaeXlsx,
   buildReportesXlsx,
   filterExportRecords,
 } from '../domain/export.js';
@@ -15,7 +20,7 @@ import {
   getAvailableMonths,
   getLocalMonthKey,
 } from '../domain/records.js';
-import { fetchCierres } from '../services/api.js';
+import { fetchCierres, fetchOrdenesSae } from '../services/api.js';
 import { getConsolidated, store } from '../state/store.js';
 import { $, showToast, syncMonthSelectOptions, triggerDownload } from './dom.js';
 
@@ -24,10 +29,16 @@ let cachedCierres = [];
 let hasLoadedCierres = false;
 let migrationRequiredCierres = false;
 
+let isExportingOrdenesSae = false;
+let cachedOrdenesSae = [];
+let hasLoadedOrdenesSae = false;
+
 export function resetExportCierresCache() {
   cachedCierres = [];
   hasLoadedCierres = false;
   migrationRequiredCierres = false;
+  cachedOrdenesSae = [];
+  hasLoadedOrdenesSae = false;
 }
 
 function resolveCierreFechaIso(item) {
@@ -315,5 +326,195 @@ export function initExportView() {
   $('btnExportCierresExcel')?.addEventListener('click', () => exportCierresDataset('xlsx'));
   $('btnExportCierresCsv')?.addEventListener('click', () => exportCierresDataset('csv'));
   $('btnExportCierresJson')?.addEventListener('click', () => exportCierresDataset('json'));
+  $('eOrdenesSaeMonth')?.addEventListener('change', updateOrdenesSaeExportSummary);
+  $('eOrdenesSaeAnalista')?.addEventListener('change', updateOrdenesSaeExportSummary);
+  $('btnExportOrdenesSaeExcel')?.addEventListener('click', () => exportOrdenesSaeDataset('xlsx'));
+  $('btnExportOrdenesSaeCsv')?.addEventListener('click', () => exportOrdenesSaeDataset('csv'));
+  $('btnExportOrdenesSaeJson')?.addEventListener('click', () => exportOrdenesSaeDataset('json'));
   updateExportSummary();
+}
+
+function getOrdenSaeMonth(order) {
+  const ref = String(
+    order?.fechaFinalizacion || order?.fechaInicio || order?.fechaRegistro || ''
+  ).trim();
+  const key = ref.slice(0, 7);
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(key) ? key : '';
+}
+
+function syncExportOrdenesSaeOptions() {
+  const monthEl = $('eOrdenesSaeMonth');
+  let selectedMonth = monthEl?.value || '';
+  if (monthEl) {
+    const monthSet = new Set([getLocalMonthKey()]);
+    for (const item of cachedOrdenesSae) {
+      const m = getOrdenSaeMonth(item);
+      if (m) monthSet.add(m);
+    }
+    const months = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+    selectedMonth = syncMonthSelectOptions(monthEl, months, {
+      selectedValue: selectedMonth,
+      allLabel: 'Todos los meses',
+      allPosition: 'first',
+      currentMonth: getLocalMonthKey(),
+    });
+  }
+
+  const anaEl = $('eOrdenesSaeAnalista');
+  let selectedAna = anaEl?.value || '';
+  if (anaEl) {
+    const seen = new Map();
+    for (const item of cachedOrdenesSae) {
+      const label = String(item?.analistaNombre || item?.loginFinalizacion || '').trim();
+      if (!label) continue;
+      const key = item?.analistaId ? `id:${item.analistaId}` : `name:${label}`;
+      if (!seen.has(key)) seen.set(key, { value: key, label });
+    }
+    const opts = Array.from(seen.values()).sort((a, b) => a.label.localeCompare(b.label, 'es'));
+    const valid = new Set(opts.map((o) => o.value));
+    selectedAna = valid.has(selectedAna) ? selectedAna : '';
+    anaEl.innerHTML = '';
+    const allOpt = document.createElement('option');
+    allOpt.value = '';
+    allOpt.textContent = 'Todos los analistas';
+    anaEl.appendChild(allOpt);
+    for (const item of opts) {
+      const opt = document.createElement('option');
+      opt.value = item.value;
+      opt.textContent = item.label;
+      anaEl.appendChild(opt);
+    }
+    anaEl.value = selectedAna;
+  }
+
+  return { month: selectedMonth, analista: selectedAna };
+}
+
+function filterCachedOrdenesSae(items, { month = '', analista = '' } = {}) {
+  return (Array.isArray(items) ? items : []).filter((item) => {
+    if (month && getOrdenSaeMonth(item) !== month) return false;
+    if (analista) {
+      const label = String(item?.analistaNombre || item?.loginFinalizacion || '').trim();
+      const key = item?.analistaId ? `id:${item.analistaId}` : `name:${label}`;
+      if (key !== analista) return false;
+    }
+    return true;
+  });
+}
+
+export function updateOrdenesSaeExportSummary() {
+  const { month, analista } = syncExportOrdenesSaeOptions();
+  const summaryEl = $('eOrdenesSaeSummary');
+  if (!summaryEl) return;
+
+  if (hasLoadedOrdenesSae) {
+    const filtered = filterCachedOrdenesSae(cachedOrdenesSae, { month, analista });
+    if (filtered.length === 0) {
+      summaryEl.textContent =
+        month || analista
+          ? 'No hay órdenes SAE finalizadas para el filtro seleccionado.'
+          : 'Aún no hay órdenes SAE finalizadas registradas.';
+      return;
+    }
+    const monthPart = month ? ` (${formatMonthLabel(month)})` : '';
+    summaryEl.textContent = `${filtered.length} orden(es) SAE finalizada(s)${monthPart} lista(s) para descargar.`;
+    return;
+  }
+
+  summaryEl.textContent = month
+    ? `Órdenes SAE finalizadas (${formatMonthLabel(month)}) listas para descargar.`
+    : 'Todas las órdenes SAE finalizadas listas para descargar.';
+}
+
+export async function refreshOrdenesSaeAvailability() {
+  try {
+    const res = await fetchOrdenesSae(store.apiBaseUrl, {
+      limit: 500,
+      role: AUTH_ROLES.ADMIN,
+    });
+    cachedOrdenesSae = Array.isArray(res?.data) ? res.data : [];
+    hasLoadedOrdenesSae = true;
+    updateOrdenesSaeExportSummary();
+  } catch {
+    // Keep existing summary when offline or unavailable
+  }
+}
+
+async function exportOrdenesSaeDataset(format) {
+  if (isExportingOrdenesSae) return;
+  const excelBtn = $('btnExportOrdenesSaeExcel');
+  const csvBtn = $('btnExportOrdenesSaeCsv');
+  const jsonBtn = $('btnExportOrdenesSaeJson');
+  const selectedMonth = ($('eOrdenesSaeMonth')?.value || '').trim();
+  const anaEl = $('eOrdenesSaeAnalista');
+  const selectedAna = (anaEl?.value || '').trim();
+  const anaOpt = anaEl?.options?.find?.((o) => o.value === selectedAna);
+  const analistaLabel = selectedAna ? anaOpt?.textContent || '' : '';
+
+  isExportingOrdenesSae = true;
+  if (excelBtn) excelBtn.disabled = true;
+  if (csvBtn) csvBtn.disabled = true;
+  if (jsonBtn) jsonBtn.disabled = true;
+
+  try {
+    const res = await fetchOrdenesSae(store.apiBaseUrl, {
+      limit: 500,
+      role: AUTH_ROLES.ADMIN,
+    });
+    cachedOrdenesSae = Array.isArray(res?.data) ? res.data : [];
+    hasLoadedOrdenesSae = true;
+    updateOrdenesSaeExportSummary();
+
+    const items = filterCachedOrdenesSae(cachedOrdenesSae, {
+      month: selectedMonth,
+      analista: selectedAna,
+    });
+    if (!items.length) {
+      showToast('No hay órdenes SAE finalizadas para el filtro seleccionado', 'alert-triangle');
+      return;
+    }
+
+    if (format === 'xlsx') {
+      const bytes = buildOrdenesSaeXlsx(items, {
+        month: selectedMonth,
+        analistaLabel,
+      });
+      triggerDownload(
+        bytes,
+        buildOrdenesSaeExportFilename('xlsx', { month: selectedMonth }),
+        XLSX_MIME_TYPE
+      );
+      showToast(`Exportadas ${items.length} orden(es) SAE en Excel (.xlsx)`, 'download');
+      return;
+    }
+
+    if (format === 'csv') {
+      const csv = buildOrdenesSaeCsv(items);
+      triggerDownload(
+        csv,
+        buildOrdenesSaeExportFilename('csv', { month: selectedMonth }),
+        'text/csv;charset=utf-8;'
+      );
+      showToast(`Exportadas ${items.length} orden(es) SAE en CSV`, 'download');
+      return;
+    }
+
+    const json = buildOrdenesSaeJson(items, {
+      month: selectedMonth || null,
+      analista: analistaLabel || null,
+    });
+    triggerDownload(
+      json,
+      buildOrdenesSaeExportFilename('json', { month: selectedMonth }),
+      'application/json;charset=utf-8;'
+    );
+    showToast(`Exportadas ${items.length} orden(es) SAE en JSON`, 'download');
+  } catch (err) {
+    showToast(err?.message || 'Error al exportar órdenes SAE', 'alert-triangle');
+  } finally {
+    isExportingOrdenesSae = false;
+    if (excelBtn) excelBtn.disabled = false;
+    if (csvBtn) csvBtn.disabled = false;
+    if (jsonBtn) jsonBtn.disabled = false;
+  }
 }

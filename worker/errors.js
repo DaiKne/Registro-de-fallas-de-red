@@ -93,7 +93,7 @@ export function applyCorsHeaders(headers, corsOrigin) {
   if (corsOrigin !== null && corsOrigin !== '') {
     headers.set('Access-Control-Allow-Origin', corsOrigin);
     headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept');
+    headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept, X-Noc-Role');
     if (corsOrigin !== '*') {
       headers.set('Vary', 'Origin');
     }

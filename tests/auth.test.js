@@ -241,6 +241,7 @@ function createAuthMockDocument() {
     ['pSmartolt', 'section'],
     ['pTicket', 'section'],
     ['pCierre', 'section'],
+    ['pOrdenesSae', 'section'],
     ['pExport', 'section'],
     ['pGestion', 'section'],
     ['banner', 'div'],
@@ -312,6 +313,34 @@ function createAuthMockDocument() {
     ['btnExportCierresExcel', 'button'],
     ['btnExportCierresCsv', 'button'],
     ['btnExportCierresJson', 'button'],
+    ['eOrdenesSaeMonth', 'select'],
+    ['eOrdenesSaeAnalista', 'select'],
+    ['eOrdenesSaeSummary', 'div'],
+    ['btnExportOrdenesSaeExcel', 'button'],
+    ['btnExportOrdenesSaeCsv', 'button'],
+    ['btnExportOrdenesSaeJson', 'button'],
+    ['osBanner', 'div'],
+    ['osMonth', 'select'],
+    ['osAnalista', 'select'],
+    ['osSyncInfo', 'div'],
+    ['btnOsRefresh', 'button'],
+    ['osKpiGrid', 'div'],
+    ['osSubtitle', 'p'],
+    ['osSearch', 'input'],
+    ['btnOsExportExcel', 'button'],
+    ['btnOsExportCsv', 'button'],
+    ['btnOsExportJson', 'button'],
+    ['osList', 'div'],
+    ['osDetailModal', 'div'],
+    ['osModalTitle', 'h3'],
+    ['osModalSubtitle', 'div'],
+    ['osModalMeta', 'div'],
+    ['osModalObs', 'div'],
+    ['osModalCommentWrap', 'div'],
+    ['osModalComment', 'div'],
+    ['btnCopyOsOrder', 'button'],
+    ['btnCloseOsModal', 'button'],
+    ['btnCloseOsModalFooter', 'button'],
     ['sheet', 'div'],
     ['sTitle', 'h3'],
     ['sBase', 'div'],
@@ -411,17 +440,17 @@ function createAuthMockDocument() {
   elements.get('authPinInput').type = 'password';
   elements.get('authError').classList.add('is-hidden');
 
-  for (const sheetId of ['sheet', 'registerModal', 'ticketModal', 'nocDetailModal']) {
+  for (const sheetId of ['sheet', 'registerModal', 'ticketModal', 'nocDetailModal', 'osDetailModal']) {
     elements.get(sheetId).classList.add('sheet');
   }
 
-  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pSmartolt', 'pTicket', 'pCierre', 'pExport', 'pGestion']) {
+  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pSmartolt', 'pTicket', 'pCierre', 'pOrdenesSae', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
 
   const sidebarEl = elements.get('sidebar');
-  for (const go of ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre', 'export', 'gestion']) {
+  for (const go of ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre', 'ordenesSae', 'export', 'gestion']) {
     const navBtn = createMockElement('button');
     navBtn.classList.add('nav-item');
     if (go === 'live') navBtn.classList.add('active');
@@ -632,6 +661,17 @@ function stubApiSuccess() {
         json: async () => ({ ok: true, data: [], migrationRequired: false }),
       };
     }
+    if (String(url).startsWith('api/ordenes-sae')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: [],
+          stats: { total: 0, activeTracking: 0, avgMinutes: null, withinSla: 0, outsideSla: 0 },
+        }),
+      };
+    }
     throw new Error(`Unexpected fetch URL: ${url}`);
   };
   return calls;
@@ -768,10 +808,12 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
       'smartolt',
       'ticket',
       'cierre',
+      'ordenesSae',
       'export',
       'gestion',
     ]);
     assert.deepEqual(getAllowedPages('unknown'), []);
+    assert.equal(ROLE_ALLOWED_PAGES.analista.includes('ordenesSae'), false);
     assert.equal(ROLE_ALLOWED_PAGES.analista.includes('export'), false);
     assert.equal(ROLE_ALLOWED_PAGES.analista.includes('gestion'), false);
 
@@ -781,9 +823,11 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'smartolt'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'ticket'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'cierre'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'ordenesSae'), false);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'export'), false);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'gestion'), false);
 
+    assert.equal(isPageAllowed(AUTH_ROLES.ADMIN, 'ordenesSae'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ADMIN, 'export'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ADMIN, 'gestion'), true);
     assert.equal(getRoleLabel(AUTH_ROLES.ANALISTA), 'Analista');
@@ -860,16 +904,17 @@ describe('auth UI & bootstrap session lifecycle', () => {
       .map((btn) => btn.dataset.go);
 
     assert.deepEqual(visibleTabs, ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre']);
-    assert.deepEqual(hiddenTabs, ['export', 'gestion']);
+    assert.deepEqual(hiddenTabs, ['ordenesSae', 'export', 'gestion']);
     assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), true);
+    assert.equal(mockDoc.getElementById('pOrdenesSae').classList.contains('is-hidden'), true);
     assert.equal(mockDoc.getElementById('pExport').classList.contains('is-hidden'), true);
     assert.equal(mockDoc.getElementById('pGestion').classList.contains('is-hidden'), true);
 
-    // Attempting to navigate to restricted tabs keeps Vista general active
-    const exportNavBtn = navButtons.find((btn) => btn.dataset.go === 'export');
-    await exportNavBtn.click();
+    // Attempting to navigate to restricted tabs (including ordenesSae) keeps Vista general active
+    const ordenesSaeNavBtn = navButtons.find((btn) => btn.dataset.go === 'ordenesSae');
+    await ordenesSaeNavBtn.click();
     assert.equal(mockDoc.getElementById('pLive').classList.contains('on'), true);
-    assert.equal(mockDoc.getElementById('pExport').classList.contains('on'), false);
+    assert.equal(mockDoc.getElementById('pOrdenesSae').classList.contains('on'), false);
 
     // Allowed tab navigation works
     const cierreNavBtn = navButtons.find((btn) => btn.dataset.go === 'cierre');
@@ -899,8 +944,13 @@ describe('auth UI & bootstrap session lifecycle', () => {
     const navButtons = mockDoc.querySelectorAll('[data-go]');
     assert.equal(navButtons.every((btn) => !btn.classList.contains('is-hidden')), true);
     assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), false);
+    assert.equal(mockDoc.getElementById('pOrdenesSae').classList.contains('is-hidden'), false);
     assert.equal(mockDoc.getElementById('pExport').classList.contains('is-hidden'), false);
     assert.equal(mockDoc.getElementById('pGestion').classList.contains('is-hidden'), false);
+
+    const ordenesSaeBtn = navButtons.find((btn) => btn.dataset.go === 'ordenesSae');
+    await ordenesSaeBtn.click();
+    assert.equal(mockDoc.getElementById('pOrdenesSae').classList.contains('on'), true);
 
     const gestionBtn = navButtons.find((btn) => btn.dataset.go === 'gestion');
     await gestionBtn.click();

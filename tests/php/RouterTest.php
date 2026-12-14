@@ -12,6 +12,7 @@ require_once $srcDir . '/CatalogRepository.php';
 require_once $srcDir . '/RegistroRepository.php';
 require_once $srcDir . '/CierreJsonStore.php';
 require_once $srcDir . '/CierreRepository.php';
+require_once $srcDir . '/OrdenSaeRepository.php';
 require_once $srcDir . '/SaePlusClient.php';
 require_once $srcDir . '/AdminOltClient.php';
 require_once $srcDir . '/Router.php';
@@ -965,4 +966,44 @@ test('Router::dispatch handles GET /adminolt/status, 405, and 503 ADMINOLT_NOT_C
     $missingRes = Router::dispatch('GET', '/adminolt/status', [], null, null, $config, $caps);
     assertSame(503, $missingRes['status']);
     assertSame('ADMINOLT_NOT_CONFIGURED', $missingRes['body']['code']);
+});
+
+test('Router::dispatch enforces admin-only access on GET /ordenes-sae and lists stored orders', function (): void {
+    $pdo = routerTest_createBasePdo();
+    $caps = routerTest_baseCapabilities();
+    $config = routerTest_defaultConfig();
+
+    OrdenSaeRepository::ensureTables($pdo);
+    $pdo->prepare('INSERT INTO ordenes_sae (descripcion, analista_id, fecha_registro) VALUES (?, ?, ?)')
+        ->execute([
+            json_encode([
+                'idOrden' => 'R1',
+                'nroOrden' => 'WM40001',
+                'statusOrden' => 'FINALIZADA',
+                'analistaNombre' => 'David Moro',
+                'loginFinalizacion' => 'WVDAVID',
+                'fechaInicio' => '2026-12-14',
+                'horaInicio' => '10:00:00',
+                'fechaFinalizacion' => '2026-12-14',
+                'horaFinalizacion' => '10:10:00',
+                'tiempoTranscurridoMin' => 10,
+                'tiempoTranscurridoTexto' => '10 min',
+            ]),
+            null,
+            '2026-12-14 10:11:00',
+        ]);
+
+    $noRoleRes = Router::dispatch('GET', '/ordenes-sae', [], null, $pdo, $config, $caps, null, null, '');
+    assertSame(403, $noRoleRes['status']);
+    assertSame('ADMIN_ONLY', $noRoleRes['body']['code']);
+
+    $analistaRes = Router::dispatch('GET', '/ordenes-sae', [], null, $pdo, $config, $caps, null, null, 'analista');
+    assertSame(403, $analistaRes['status']);
+
+    $adminRes = Router::dispatch('GET', '/ordenes-sae', ['q' => 'WM40001'], null, $pdo, $config, $caps, null, null, 'admin');
+    assertSame(200, $adminRes['status']);
+    assertSame(true, $adminRes['body']['ok']);
+    assertSame(1, count($adminRes['body']['data']));
+    assertSame('WM40001', $adminRes['body']['data'][0]['nroOrden']);
+    assertSame('10 min', $adminRes['body']['data'][0]['tiempoTranscurridoTexto']);
 });

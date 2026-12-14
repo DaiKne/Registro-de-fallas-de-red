@@ -969,18 +969,18 @@ describe('smartOltView - states, 9 sections, filters, polling, and XSS', () => {
   });
 
   it('verifies config, version.js, index.html, css/components.css, and main.js SmartOLT integration', () => {
-    assert.equal(APP_VERSION, '72');
+    assert.equal(APP_VERSION, '73');
     assert.equal(ROLE_ALLOWED_PAGES[AUTH_ROLES.ANALISTA].includes('smartolt'), true);
     assert.equal(ROLE_ALLOWED_PAGES[AUTH_ROLES.ADMIN].includes('smartolt'), true);
 
     const versionJs = fs.readFileSync(path.join(process.cwd(), 'js/version.js'), 'utf8');
-    assert.match(versionJs, /VERSION\s*=\s*['"]72['"]/);
+    assert.match(versionJs, /VERSION\s*=\s*['"]73['"]/);
 
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
-    assert.match(html, /css\/variables\.css\?v=72/);
-    assert.match(html, /css\/layout\.css\?v=72/);
-    assert.match(html, /css\/components\.css\?v=72/);
-    assert.match(html, /js\/main\.js\?v=72/);
+    assert.match(html, /css\/variables\.css\?v=73/);
+    assert.match(html, /css\/layout\.css\?v=73/);
+    assert.match(html, /css\/components\.css\?v=73/);
+    assert.match(html, /js\/main\.js\?v=73/);
     assert.match(html, /class="smartolt-main-grid/);
     assert.match(html, /class="panel-card smartolt-olts-col"/);
     assert.match(html, /class="panel-card smartolt-hubs-col"/);

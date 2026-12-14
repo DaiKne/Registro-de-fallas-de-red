@@ -42,6 +42,7 @@ import {
 } from './smartOltRepository.js';
 import { getAdminOltClient } from './adminOltClient.js';
 import { getAdminOltSnapshot, saveAdminOltSnapshot } from './adminOltRepository.js';
+import { listOrdenesSae, syncTrackedSaeOrders } from './ordenesSaeRepository.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
 
@@ -57,6 +58,7 @@ const STATIC_ROUTES = {
   '/cierres': ['GET', 'POST'],
   '/cierres/export': ['GET'],
   '/noc/ordenes': ['GET'],
+  '/ordenes-sae': ['GET'],
   '/adminolt/status': ['GET'],
   '/smartolt/ingest': ['POST'],
   '/smartolt/status': ['GET'],
@@ -191,8 +193,11 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
       ? env.SAE_CLIENT
       : getSaePlusClient(env);
     const result = await saeClient.fetchAsignarImprimirOrdenes({ forceRefresh });
-    if (!result.fromCache && env?.DB && isPushEnabled(env)) {
-      await runBackgroundTask(ctx, processNewNocOrdersForPush(env.DB, env, result.orders));
+    if (!result.fromCache && env?.DB) {
+      await runBackgroundTask(ctx, syncTrackedSaeOrders(env.DB, saeClient, result.orders));
+      if (isPushEnabled(env)) {
+        await runBackgroundTask(ctx, processNewNocOrdersForPush(env.DB, env, result.orders));
+      }
     }
     return {
       status: 200,
@@ -289,6 +294,31 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
     const raw = await request.text();
     return parseJsonObject(raw);
   };
+
+  if (routePath === '/ordenes-sae') {
+    const requestRole = String(request.headers.get('X-Noc-Role') || '').trim().toLowerCase();
+    if (requestRole !== 'admin') {
+      return errorPayload(403, 'Acceso restringido a administradores', 'ADMIN_ONLY');
+    }
+    const month = readScalarString(query.month ?? null, 'month');
+    const analistaId = readScalarString(query.analista_id ?? null, 'analista_id');
+    const q = readScalarString(query.q ?? null, 'q');
+    const limit = parseOptionalPositiveLimit(query.limit ?? null, 500);
+    const result = await listOrdenesSae(db, {
+      month,
+      analistaId: analistaId !== '' ? analistaId : null,
+      q,
+      limit,
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: result.data,
+        stats: result.stats,
+      },
+    };
+  }
 
   if (routePath === '/health') {
     await db.prepare('SELECT 1 AS ok').first();

@@ -18,6 +18,7 @@ final class Router
         '/registros' => ['GET', 'POST'],
         '/cierres' => ['GET', 'POST'],
         '/noc/ordenes' => ['GET'],
+        '/ordenes-sae' => ['GET'],
         '/adminolt/status' => ['GET'],
     ];
 
@@ -194,7 +195,8 @@ final class Router
         array $config,
         ?array $capabilities = null,
         ?callable $saeFetcher = null,
-        ?callable $adminOltFetcher = null
+        ?callable $adminOltFetcher = null,
+        string $requestRole = ''
     ): array {
         $httpMethod = strtoupper(trim($method));
         $routePath = self::trimTrailingSlash(self::normalizeSlashes($path));
@@ -248,6 +250,14 @@ final class Router
                     ? $saeFetcher($config, $forceRefresh)
                     : SaePlusClient::fetchAsignarImprimirOrdenes($config, $forceRefresh);
 
+                if (empty($result['fromCache']) && $pdo !== null && $saeFetcher === null) {
+                    try {
+                        OrdenSaeRepository::syncTrackedOrders($pdo, $config, is_array($result['orders'] ?? null) ? $result['orders'] : []);
+                    } catch (Throwable) {
+                        // Best-effort tracking must not break live NOC response
+                    }
+                }
+
                 return [
                     'status' => 200,
                     'body' => [
@@ -287,6 +297,21 @@ final class Router
 
             if ($pdo === null) {
                 throw new HttpException(500, 'Base de datos no disponible', 'DB_NOT_CONNECTED');
+            }
+
+            if ($routePath === '/ordenes-sae') {
+                if (strtolower(trim($requestRole)) !== 'admin') {
+                    return self::errorResponse(403, 'Acceso restringido a administradores', 'ADMIN_ONLY');
+                }
+                $result = OrdenSaeRepository::list($pdo, $query);
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $result['data'],
+                        'stats' => $result['stats'],
+                    ],
+                ];
             }
 
             if ($routePath === '/health') {

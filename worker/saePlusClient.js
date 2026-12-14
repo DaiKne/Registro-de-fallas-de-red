@@ -7,6 +7,7 @@ const DEFAULT_EMPRESA = 'wave';
 const DEFAULT_SESSION_TTL_MS = 1200_000;
 const DEFAULT_CAMPOS_TTL_MS = 600_000;
 const DEFAULT_CACHE_TTL_MS = 45_000;
+const DEFAULT_USERS_TTL_MS = 3_600_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_LENGTH = 500;
 const DEFAULT_MAX_ENRICH_PER_FETCH = 25;
@@ -25,6 +26,7 @@ const ALLOWED_CONTROLADOR_ACTIONS = new Set([
   'Seguridad.session_activa',
   'ordenes_tecnicos.cargar_campos_listado',
   'ordenes_tecnicos.buscar_id_ordenes_tecnicos',
+  'filtro.verUsuarios',
 ]);
 
 const ALLOWED_DATATABLE_ACTIONS = new Set([
@@ -148,7 +150,7 @@ function parseElapsedMinutesFromText(raw) {
 function parseTimeParts(rawTime) {
   const clean = cleanStr(rawTime);
   if (!clean) return null;
-  const match = clean.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp])\.?\s*[Mm]\.?)?$/);
+  const match = clean.match(/^(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:\s*([AaPp])\.?\s*[Mm]\.?)?$/);
   if (!match) return null;
 
   let hour = Number(match[1]);
@@ -220,8 +222,8 @@ export function parseOrderCreationTimestamp(fechaOrden, horaOrden = '') {
   let dateParts = null;
   let timeParts = null;
 
-  const fullDmy = dateRaw.match(/^(\d{2}\/\d{2}\/\d{4})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/);
-  const fullYmd = dateRaw.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/);
+  const fullDmy = dateRaw.match(/^(\d{2}\/\d{2}\/\d{4})[T ](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/);
+  const fullYmd = dateRaw.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/);
 
   if (fullDmy) {
     dateParts = parseDateParts(fullDmy[1]);
@@ -342,6 +344,47 @@ function recalculateSnapshotAt(snapshot, nowMs) {
   };
 }
 
+function stripFractionalSeconds(rawTime) {
+  const clean = cleanStr(rawTime);
+  if (!clean) return '';
+  return clean.replace(/^(\d{1,2}:\d{2}:\d{2})\.\d+(.*)$/, '$1$2');
+}
+
+/**
+ * Normalizes a raw SaePlus order detail record from `ordenes_tecnicos.buscar_id_ordenes_tecnicos`.
+ */
+export function normalizeSaeOrderDetail(raw) {
+  const row = raw && typeof raw === 'object' ? raw : {};
+  const cliente = [cleanStr(row.nombrecli), cleanStr(row.apellidocli)]
+    .filter(Boolean)
+    .join(' ');
+  const fechaFinal = cleanStr(row.fecha_final || row.fecha_cierre);
+
+  return {
+    idOrden: cleanStr(row.id_orden),
+    nroOrden: cleanStr(row.nro_orden),
+    nroContrato: cleanStr(row.nro_contrato),
+    cliente: cliente || cleanStr(row.cliente),
+    statusOrden: cleanStr(row.status_orden).toUpperCase(),
+    tipoOrden: cleanStr(row.nombre_tipo_orden),
+    detalleTipoOrden: cleanStr(row.nombre_det_orden),
+    grupoTrabajo: cleanStr(row.nombre_grupo),
+    franquicia: cleanStr(row.nombre_franq),
+    ciudad: cleanStr(row.nombre_ciudad),
+    sector: cleanStr(row.nombre_sector),
+    observacion: cleanStr(row.detalle_orden),
+    comentarioFinalizacion: cleanStr(row.comentario_orden),
+    fechaOrden: cleanStr(row.fecha_orden),
+    horaEmi: stripFractionalSeconds(row.hora_emi || row.hora_orden || row.hora_creacion),
+    fechaFinal,
+    horaFin: stripFractionalSeconds(row.hora_fin),
+    fechaCanc: cleanStr(row.fecha_canc),
+    loginEmi: cleanStr(row.login_emi).toUpperCase(),
+    loginImp: cleanStr(row.login_imp).toUpperCase(),
+    loginFin: cleanStr(row.login_fin).toUpperCase(),
+  };
+}
+
 /**
  * Normalizes a raw SaePlus datatable row into a safe, PII-sanitized-structure DTO (no raw HTML).
  */
@@ -402,6 +445,7 @@ export function createSaePlusClient(options = {}) {
   const sessionTtlMs = Number(options.sessionTtlMs) || DEFAULT_SESSION_TTL_MS;
   const camposTtlMs = Number(options.camposTtlMs) || DEFAULT_CAMPOS_TTL_MS;
   const cacheTtlMs = Number(options.cacheTtlMs) || DEFAULT_CACHE_TTL_MS;
+  const usersTtlMs = Number(options.usersTtlMs) || DEFAULT_USERS_TTL_MS;
   const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS;
   const maxLength = Number(options.maxLength) || DEFAULT_MAX_LENGTH;
   const maxEnrichPerFetch =
@@ -415,6 +459,8 @@ export function createSaePlusClient(options = {}) {
   let lastActivityAt = 0;
   let cachedCampos = null;
   let cachedCamposAt = 0;
+  let cachedUsersMap = null;
+  let cachedUsersAt = 0;
   let snapshotCache = null;
   let snapshotAt = 0;
 
@@ -452,6 +498,8 @@ export function createSaePlusClient(options = {}) {
     creationCache.clear();
     cachedCampos = null;
     cachedCamposAt = 0;
+    cachedUsersMap = null;
+    cachedUsersAt = 0;
     snapshotCache = null;
     snapshotAt = 0;
   }
@@ -982,8 +1030,91 @@ export function createSaePlusClient(options = {}) {
     return result;
   }
 
+  async function fetchOrderDetailById(idOrden) {
+    if (!user || !password) {
+      throw new HttpError(
+        503,
+        'Credenciales de SaePlus no configuradas en el servidor',
+        'SAE_NOT_CONFIGURED'
+      );
+    }
+    const cleanId = cleanStr(idOrden);
+    if (!cleanId) return null;
+
+    const session = createCallSession();
+    return withSessionRetry(async () => {
+      const { status, body } = await callControladorWithStatus(
+        'ordenes_tecnicos',
+        'buscar_id_ordenes_tecnicos',
+        { id_orden: cleanId },
+        session
+      );
+      if (isSessionRejected(status, body)) {
+        return { expired: true, value: null };
+      }
+      if (!body?.success) {
+        throw new HttpError(502, 'Error al consultar detalle de orden en SaePlus', 'SAE_CONTRACT_ERROR');
+      }
+      const row = Array.isArray(body.retorno) ? body.retorno[0] : null;
+      return {
+        expired: false,
+        value: row && typeof row === 'object' ? normalizeSaeOrderDetail(row) : null,
+      };
+    }, session);
+  }
+
+  async function fetchSaeUsersMap({ forceRefresh = false } = {}) {
+    if (!user || !password) {
+      throw new HttpError(
+        503,
+        'Credenciales de SaePlus no configuradas en el servidor',
+        'SAE_NOT_CONFIGURED'
+      );
+    }
+    if (!forceRefresh && cachedUsersMap && now() - cachedUsersAt < usersTtlMs) {
+      return cachedUsersMap;
+    }
+
+    const session = createCallSession();
+    const usersList = await withSessionRetry(async () => {
+      const { status, body } = await callControladorWithStatus(
+        'filtro',
+        'verUsuarios',
+        null,
+        session
+      );
+      if (isSessionRejected(status, body)) {
+        return { expired: true, value: null };
+      }
+      if (!body?.success || !Array.isArray(body.retorno)) {
+        throw new HttpError(502, 'Error al consultar usuarios de SaePlus', 'SAE_CONTRACT_ERROR');
+      }
+      return {
+        expired: false,
+        value: body.retorno,
+      };
+    }, session);
+
+    const map = new Map();
+    for (const item of usersList) {
+      if (!item || typeof item !== 'object') continue;
+      const login = cleanStr(item.login).toUpperCase();
+      if (!login) continue;
+      const nombre = cleanStr(item.nombre);
+      const apellido = cleanStr(item.apellido);
+      const fullName = [nombre, apellido].filter(Boolean).join(' ');
+      map.set(login, { login, nombre, apellido, fullName });
+    }
+
+    cachedUsersMap = map;
+    cachedUsersAt = now();
+    return map;
+  }
+
   return {
     fetchAsignarImprimirOrdenes,
+    fetchOrderDetailById,
+    fetchSaeUsersMap,
     keepAlive,
     clearState,
   };

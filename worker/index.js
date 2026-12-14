@@ -5,6 +5,7 @@ import {
 } from './pushRepository.js';
 import { getAdminOltClient } from './adminOltClient.js';
 import { saveAdminOltSnapshot } from './adminOltRepository.js';
+import { syncTrackedSaeOrders } from './ordenesSaeRepository.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
 
@@ -92,12 +93,15 @@ export default {
 
       if (
         env?.DB &&
-        pushActive &&
         typeof saeClient.fetchAsignarImprimirOrdenes === 'function'
       ) {
         try {
           const res = await saeClient.fetchAsignarImprimirOrdenes({ forceRefresh: true });
-          await processNewNocOrdersForPush(env.DB, env, res?.orders || []);
+          const orders = res?.orders || [];
+          await syncTrackedSaeOrders(env.DB, saeClient, orders);
+          if (pushActive) {
+            await processNewNocOrdersForPush(env.DB, env, orders);
+          }
         } catch (err) {
           console.error(
             JSON.stringify({

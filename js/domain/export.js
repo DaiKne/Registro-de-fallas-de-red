@@ -207,6 +207,8 @@ const EXCEL_PALETTE = {
   finBg: 'FFD1FAE5',
   finFg: 'FF047857',
   kpiGreenBg: 'FFECFDF5',
+  dangerFg: 'FF991B1B',
+  kpiRedBg: 'FFFEE2E2',
   nocturnoBg: 'FFE0E7FF',
   nocturnoFg: 'FF312E81',
   diurnoFg: 'FF92400E',
@@ -312,6 +314,7 @@ function createWorkbookTheme(wb) {
     amber: makeKpiPair(EXCEL_PALETTE.kpiAmberBg, EXCEL_PALETTE.inicioFg),
     blue: makeKpiPair(EXCEL_PALETTE.kpiBlueBg, EXCEL_PALETTE.actFg),
     green: makeKpiPair(EXCEL_PALETTE.kpiGreenBg, EXCEL_PALETTE.finFg),
+    red: makeKpiPair(EXCEL_PALETTE.kpiRedBg, EXCEL_PALETTE.dangerFg),
   };
 
   function makeZebraSet(bgColor) {
@@ -426,6 +429,13 @@ function createWorkbookTheme(wb) {
     alignment: { horizontal: 'center', vertical: 'top' },
     numFmtId: 3,
   });
+  const countRed = styles.registerStyle({
+    font: { name: 'Calibri', size: 10, bold: true, color: EXCEL_PALETTE.dangerFg },
+    fill: { fgColor: EXCEL_PALETTE.kpiRedBg },
+    border: gridBorder,
+    alignment: { horizontal: 'center', vertical: 'top' },
+    numFmtId: 3,
+  });
 
   const footer = {
     left: styles.registerStyle({
@@ -468,6 +478,7 @@ function createWorkbookTheme(wb) {
     pills,
     countAmber,
     countGreen,
+    countRed,
     footer,
   };
 }
@@ -1428,6 +1439,424 @@ export function buildCierresXlsx(
     computeColumnWidth(summaryColSamples[2], { min: 16, max: 20, padding: 4 }),
     computeColumnWidth(summaryColSamples[3], { min: 14, max: 18, padding: 4 }),
     computeColumnWidth(summaryColSamples[4], { min: 15, max: 18, padding: 4 }),
+  ]);
+
+  return wb.toUint8Array();
+}
+
+export const ORDENES_SAE_EXPORT_COLUMNS = [
+  { key: 'nroOrden', label: 'N° Orden' },
+  { key: 'nroContrato', label: 'N° Abonado' },
+  { key: 'cliente', label: 'Cliente' },
+  { key: 'tipoOrden', label: 'Tipo de Orden' },
+  { key: 'detalleTipoOrden', label: 'Detalle' },
+  { key: 'grupoTrabajo', label: 'Grupo' },
+  {
+    key: 'ubicacion',
+    label: 'Ubicación',
+    getValue: (o) => [o?.franquicia, o?.ciudad, o?.sector].filter(Boolean).join(' · '),
+  },
+  { key: 'analistaNombre', label: 'Analista' },
+  { key: 'loginFinalizacion', label: 'Usuario SAE' },
+  { key: 'fechaInicio', label: 'Fecha Inicio' },
+  { key: 'horaInicio', label: 'Hora Inicio' },
+  { key: 'fechaFinalizacion', label: 'Fecha Finalización' },
+  { key: 'horaFinalizacion', label: 'Hora Finalización' },
+  { key: 'tiempoTranscurridoMin', label: 'Minutos Transcurridos' },
+  { key: 'tiempoTranscurridoTexto', label: 'Tiempo Transcurrido' },
+  { key: 'observacion', label: 'Observación' },
+  { key: 'comentarioFinalizacion', label: 'Comentario Cierre' },
+  { key: 'fechaRegistro', label: 'Fecha Registro' },
+];
+
+/**
+ * Builds a UTF-8 BOM CSV string for finalized SaePlus orders (Spanish Excel semicolon delimiter).
+ */
+export function buildOrdenesSaeCsv(orders = [], { delimiter = ';' } = {}) {
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const header = ORDENES_SAE_EXPORT_COLUMNS.map((col) => escapeCsvCell(col.label, delimiter)).join(delimiter);
+  const lines = safeOrders.map((order) =>
+    ORDENES_SAE_EXPORT_COLUMNS.map((col) => {
+      const val = col.getValue ? col.getValue(order) : (order?.[col.key] ?? '');
+      return escapeCsvCell(val, delimiter);
+    }).join(delimiter)
+  );
+  return `\uFEFF${[header, ...lines].join('\r\n')}`;
+}
+
+/**
+ * Serializes finalized SaePlus orders with export metadata to formatted JSON.
+ */
+export function buildOrdenesSaeJson(
+  orders = [],
+  { month = null, analista = null, query = null } = {}
+) {
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  return JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      month: month || null,
+      analista: analista || null,
+      query: query || null,
+      count: safeOrders.length,
+      ordenesSae: safeOrders,
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Builds a dated/filtered filename for exported SaePlus finalized orders.
+ */
+export function buildOrdenesSaeExportFilename(extension, { month = '', date = new Date() } = {}) {
+  const cleanMonth = String(month ?? '').trim();
+  const suffix = /^\d{4}-(0[1-9]|1[0-2])$/.test(cleanMonth)
+    ? cleanMonth
+    : date.toISOString().slice(0, 10);
+  return `ordenes_sae_noc_${suffix}.${extension}`;
+}
+
+const ORDENES_SAE_COL_BOUNDS = {
+  nroOrden: { min: 12, max: 16 },
+  nroContrato: { min: 13, max: 18 },
+  cliente: { min: 18, max: 30 },
+  tipoOrden: { min: 18, max: 28 },
+  detalleTipoOrden: { min: 16, max: 26 },
+  grupoTrabajo: { min: 16, max: 24 },
+  ubicacion: { min: 22, max: 36 },
+  analistaNombre: { min: 18, max: 26 },
+  loginFinalizacion: { min: 14, max: 18 },
+  fechaInicio: { min: 13, max: 15 },
+  horaInicio: { min: 12, max: 14 },
+  fechaFinalizacion: { min: 16, max: 18 },
+  horaFinalizacion: { min: 15, max: 17 },
+  tiempoTranscurridoMin: { min: 14, max: 18 },
+  tiempoTranscurridoTexto: { min: 18, max: 22 },
+  observacion: { min: 26, max: 48 },
+  comentarioFinalizacion: { min: 24, max: 44 },
+  fechaRegistro: { min: 18, max: 22 },
+};
+
+const ORDENES_SAE_CENTERED_KEYS = new Set([
+  'nroOrden',
+  'nroContrato',
+  'loginFinalizacion',
+  'fechaInicio',
+  'horaInicio',
+  'fechaFinalizacion',
+  'horaFinalizacion',
+  'tiempoTranscurridoTexto',
+  'fechaRegistro',
+]);
+
+const ORDENES_SAE_WRAPPED_KEYS = new Set(['observacion', 'comentarioFinalizacion']);
+
+/**
+ * Builds an executive, multi-sheet styled .xlsx workbook for finalized SaePlus orders (`ordenes_sae`).
+ */
+export function buildOrdenesSaeXlsx(
+  orders = [],
+  { month = '', analistaLabel = '', generatedAt = new Date() } = {}
+) {
+  const safeOrders = Array.isArray(orders) ? orders : [];
+  const wb = createWorkbook({
+    title: 'NOC Wave - Historial de Órdenes SAE',
+    subject: 'Órdenes técnicas SaePlus finalizadas',
+    createdAt: generatedAt,
+  });
+  const theme = createWorkbookTheme(wb);
+
+  const filterParts = [];
+  if (month) filterParts.push(`Mes: ${formatMonthLabel(month)}`);
+  if (analistaLabel) filterParts.push(`Analista: ${analistaLabel}`);
+  const filterLabel = filterParts.length > 0 ? filterParts.join(' · ') : 'Todas las órdenes finalizadas';
+  const subtitleText = `Filtro: ${filterLabel}  |  Generado: ${formatGeneratedTimestamp(generatedAt)}`;
+
+  const sheet = wb.addSheet('Órdenes SAE', {
+    tabColor: EXCEL_PALETTE.navy,
+    orientation: 'landscape',
+    freezeRows: 7,
+    printTitleRows: [7, 7],
+  });
+
+  const totalCols = ORDENES_SAE_EXPORT_COLUMNS.length;
+  sheet.setRowHeight(1, 34);
+  sheet.setCell(1, 1, 'NOC WAVE  ·  HISTORIAL DE ÓRDENES SAE FINALIZADAS', {
+    style: theme.bannerTitle,
+  });
+  sheet.merge(1, 1, 1, totalCols, theme.bannerTitle);
+
+  sheet.setRowHeight(2, 22);
+  sheet.setCell(2, 1, subtitleText, { style: theme.bannerSubtitle });
+  sheet.merge(2, 1, 2, totalCols, theme.bannerSubtitle);
+
+  sheet.setRowHeight(3, 8);
+  sheet.setRowHeight(6, 8);
+
+  const totalOrders = safeOrders.length;
+  let minutesSum = 0;
+  let minutesCount = 0;
+  let withinSla = 0;
+  let outsideSla = 0;
+  for (const order of safeOrders) {
+    const mins = parseOptionalNumber(order?.tiempoTranscurridoMin);
+    if (mins !== null) {
+      minutesSum += mins;
+      minutesCount += 1;
+      if (mins <= 15) withinSla += 1;
+      else outsideSla += 1;
+    }
+  }
+  const avgMinutes = minutesCount > 0 ? Math.round((minutesSum / minutesCount) * 10) / 10 : 0;
+
+  const dataStartRow = 8;
+  const dataEndRow = totalOrders > 0 ? dataStartRow + totalOrders - 1 : dataStartRow;
+  const hasData = totalOrders > 0;
+
+  renderKpiStrip(sheet, [
+    {
+      startCol: 1,
+      endCol: 2,
+      label: 'TOTAL FINALIZADAS',
+      value: totalOrders,
+      formula: hasData ? `COUNTA(A${dataStartRow}:A${dataEndRow})` : undefined,
+      styles: theme.kpi.navy,
+    },
+    {
+      startCol: 3,
+      endCol: 4,
+      label: 'PROMEDIO (MIN)',
+      value: avgMinutes,
+      formula: hasData ? `IFERROR(AVERAGE(N${dataStartRow}:N${dataEndRow}),0)` : undefined,
+      styles: theme.kpi.blue,
+    },
+    {
+      startCol: 5,
+      endCol: 6,
+      label: 'EN SLA (<= 15 MIN)',
+      value: withinSla,
+      styles: theme.kpi.green,
+    },
+    {
+      startCol: 7,
+      endCol: 8,
+      label: 'FUERA DE SLA (> 15 MIN)',
+      value: outsideSla,
+      styles: theme.kpi.red,
+    },
+  ]);
+
+  const headerRow = 7;
+  sheet.setRowHeight(headerRow, 30);
+  const colSamples = ORDENES_SAE_EXPORT_COLUMNS.map((col) => [col.label]);
+  ORDENES_SAE_EXPORT_COLUMNS.forEach((col, idx) => {
+    sheet.setCell(headerRow, idx + 1, col.label, { style: theme.tableHeader });
+  });
+
+  safeOrders.forEach((order) => {
+    ORDENES_SAE_EXPORT_COLUMNS.forEach((col, idx) => {
+      const val = col.getValue ? col.getValue(order) : (order?.[col.key] ?? '');
+      if (val !== null && val !== undefined && val !== '') {
+        colSamples[idx].push(String(val));
+      }
+    });
+  });
+
+  const colWidths = ORDENES_SAE_EXPORT_COLUMNS.map((col, idx) => {
+    const bounds = ORDENES_SAE_COL_BOUNDS[col.key] || { min: 14, max: 32 };
+    return computeColumnWidth(colSamples[idx], { ...bounds, padding: 3 });
+  });
+  sheet.setColumns(colWidths);
+
+  safeOrders.forEach((order, rIdx) => {
+    const excelRow = dataStartRow + rIdx;
+    const zebra = rIdx % 2 === 0 ? theme.rowEven : theme.rowOdd;
+    const wrappedCells = [];
+
+    ORDENES_SAE_EXPORT_COLUMNS.forEach((col, cIdx) => {
+      const colNum = cIdx + 1;
+      const rawVal = col.getValue ? col.getValue(order) : (order?.[col.key] ?? '');
+
+      if (col.key === 'nroOrden') {
+        sheet.setCell(excelRow, colNum, rawVal ?? '', { style: zebra.boldCenter });
+        return;
+      }
+
+      if (col.key === 'tiempoTranscurridoMin') {
+        const num = parseOptionalNumber(rawVal);
+        if (num !== null) {
+          const style = num <= 15 ? theme.countGreen : theme.countRed;
+          sheet.setCell(excelRow, colNum, num, { style, type: 'n' });
+        } else {
+          sheet.setCell(excelRow, colNum, '—', { style: zebra.center });
+        }
+        return;
+      }
+
+      if (ORDENES_SAE_WRAPPED_KEYS.has(col.key)) {
+        const text = rawVal ?? '';
+        sheet.setCell(excelRow, colNum, text, { style: zebra.wrap });
+        if (text !== '') {
+          wrappedCells.push({ text: String(text), width: colWidths[cIdx] });
+        }
+        return;
+      }
+
+      const style = ORDENES_SAE_CENTERED_KEYS.has(col.key) ? zebra.center : zebra.left;
+      sheet.setCell(excelRow, colNum, rawVal ?? '', { style });
+    });
+
+    sheet.setRowHeight(
+      excelRow,
+      estimateWrappedRowHeight(wrappedCells, { baseHeight: 22, maxHeight: 160 })
+    );
+  });
+
+  const footerRow = dataStartRow + totalOrders;
+  sheet.setRowHeight(footerRow, 26);
+  for (let c = 1; c <= totalCols; c++) {
+    if (c === 1) {
+      sheet.setCell(footerRow, c, 'TOTALES', { style: theme.footer.left });
+    } else if (c === 2) {
+      sheet.setCell(footerRow, c, totalOrders, {
+        style: theme.footer.center,
+        formula: hasData ? `COUNTA(A${dataStartRow}:A${dataEndRow})` : undefined,
+        type: hasData ? undefined : 'n',
+      });
+    } else if (c === 14) {
+      sheet.setCell(footerRow, c, avgMinutes, {
+        style: theme.footer.number,
+        formula: hasData ? `IFERROR(ROUND(AVERAGE(N${dataStartRow}:N${dataEndRow}),1),0)` : undefined,
+        type: hasData ? undefined : 'n',
+      });
+    } else {
+      sheet.setCell(footerRow, c, '', { style: theme.footer.left });
+    }
+  }
+
+  sheet.setAutoFilter(headerRow, 1, Math.max(headerRow, dataStartRow + totalOrders - 1), totalCols);
+
+  // --- Sheet 2: Resumen ---
+  const summarySheet = wb.addSheet('Resumen', {
+    tabColor: EXCEL_PALETTE.slate,
+    showGridLines: false,
+    orientation: 'portrait',
+  });
+
+  summarySheet.setRowHeight(1, 32);
+  summarySheet.setCell(1, 1, 'NOC WAVE  ·  RESUMEN DE ÓRDENES SAE FINALIZADAS', {
+    style: theme.bannerTitle,
+  });
+  summarySheet.merge(1, 1, 1, 5, theme.bannerTitle);
+
+  summarySheet.setRowHeight(2, 20);
+  summarySheet.setCell(2, 1, subtitleText, { style: theme.bannerSubtitle });
+  summarySheet.merge(2, 1, 2, 5, theme.bannerSubtitle);
+  summarySheet.setRowHeight(3, 10);
+
+  const summaryColSamples = [[], [], [], [], []];
+  const byAnalista = new Map();
+  const byGrupo = new Map();
+
+  for (const order of safeOrders) {
+    const mins = parseOptionalNumber(order?.tiempoTranscurridoMin);
+    const inSla = mins !== null && mins <= 15 ? 1 : 0;
+    const outSla = mins !== null && mins > 15 ? 1 : 0;
+
+    const ana = String(order?.analistaNombre || order?.loginFinalizacion || '').trim() || 'Sin asignar';
+    const anaBucket = byAnalista.get(ana) || { count: 0, minsSum: 0, minsCount: 0, inSla: 0, outSla: 0 };
+    anaBucket.count += 1;
+    anaBucket.inSla += inSla;
+    anaBucket.outSla += outSla;
+    if (mins !== null) {
+      anaBucket.minsSum += mins;
+      anaBucket.minsCount += 1;
+    }
+    byAnalista.set(ana, anaBucket);
+
+    const grp = String(order?.grupoTrabajo || '').trim() || 'Sin asignar';
+    const grpBucket = byGrupo.get(grp) || { count: 0, minsSum: 0, minsCount: 0, inSla: 0, outSla: 0 };
+    grpBucket.count += 1;
+    grpBucket.inSla += inSla;
+    grpBucket.outSla += outSla;
+    if (mins !== null) {
+      grpBucket.minsSum += mins;
+      grpBucket.minsCount += 1;
+    }
+    byGrupo.set(grp, grpBucket);
+  }
+
+  const anaItems = Array.from(byAnalista.entries())
+    .map(([name, info]) => ({
+      name,
+      count: info.count,
+      avg: info.minsCount > 0 ? Math.round((info.minsSum / info.minsCount) * 10) / 10 : 0,
+      inSla: info.inSla,
+      outSla: info.outSla,
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'es'));
+
+  let nextRow = renderSummarySection(summarySheet, theme, 4, {
+    title: 'RESUMEN POR ANALISTA',
+    headers: ['Analista', 'Finalizadas', 'Prom. (min)', 'En SLA (<=15m)', 'Fuera SLA (>15m)'],
+    colWidthsTracker: summaryColSamples,
+    rows: anaItems.map((item) => ({
+      cells: [
+        { value: item.name, kind: 'left' },
+        { value: item.count, kind: 'number' },
+        { value: item.avg, kind: 'number' },
+        { value: item.inSla, kind: 'number', style: item.inSla > 0 ? theme.countGreen : undefined },
+        { value: item.outSla, kind: 'number', style: item.outSla > 0 ? theme.countRed : undefined },
+      ],
+    })),
+    totalRow: [
+      { value: 'TOTAL', kind: 'left' },
+      { value: totalOrders, kind: 'number' },
+      { value: avgMinutes, kind: 'number' },
+      { value: withinSla, kind: 'number' },
+      { value: outsideSla, kind: 'number' },
+    ],
+  });
+
+  const grpItems = Array.from(byGrupo.entries())
+    .map(([name, info]) => ({
+      name,
+      count: info.count,
+      avg: info.minsCount > 0 ? Math.round((info.minsSum / info.minsCount) * 10) / 10 : 0,
+      inSla: info.inSla,
+      outSla: info.outSla,
+    }))
+    .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'es'));
+
+  renderSummarySection(summarySheet, theme, nextRow, {
+    title: 'RESUMEN POR GRUPO DE TRABAJO',
+    headers: ['Grupo', 'Finalizadas', 'Prom. (min)', 'En SLA (<=15m)', 'Fuera SLA (>15m)'],
+    colWidthsTracker: summaryColSamples,
+    rows: grpItems.map((item) => ({
+      cells: [
+        { value: item.name, kind: 'left' },
+        { value: item.count, kind: 'number' },
+        { value: item.avg, kind: 'number' },
+        { value: item.inSla, kind: 'number', style: item.inSla > 0 ? theme.countGreen : undefined },
+        { value: item.outSla, kind: 'number', style: item.outSla > 0 ? theme.countRed : undefined },
+      ],
+    })),
+    totalRow: [
+      { value: 'TOTAL', kind: 'left' },
+      { value: totalOrders, kind: 'number' },
+      { value: avgMinutes, kind: 'number' },
+      { value: withinSla, kind: 'number' },
+      { value: outsideSla, kind: 'number' },
+    ],
+  });
+
+  summarySheet.setColumns([
+    computeColumnWidth(summaryColSamples[0], { min: 24, max: 36, padding: 4 }),
+    computeColumnWidth(summaryColSamples[1], { min: 14, max: 18, padding: 4 }),
+    computeColumnWidth(summaryColSamples[2], { min: 14, max: 18, padding: 4 }),
+    computeColumnWidth(summaryColSamples[3], { min: 16, max: 20, padding: 4 }),
+    computeColumnWidth(summaryColSamples[4], { min: 16, max: 20, padding: 4 }),
   ]);
 
   return wb.toUint8Array();

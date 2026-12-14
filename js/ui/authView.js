@@ -2,6 +2,7 @@ import { getRoleLabel, isPageAllowed, loginWithPin } from '../services/auth.js';
 import { renderIcon } from './icons.js';
 
 const RESTRICTED_PAGE_IDS = Object.freeze({
+  ordenesSae: 'pOrdenesSae',
   export: 'pExport',
   gestion: 'pGestion',
 });

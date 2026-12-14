@@ -63,10 +63,10 @@ function buildApiError(response, body) {
 
 async function requestJson(
   url,
-  { method = 'GET', body, allowStatuses = [] } = {},
+  { method = 'GET', body, allowStatuses = [], headers: customHeaders = {} } = {},
   fetchImpl = globalThis.fetch
 ) {
-  const headers = { Accept: 'application/json' };
+  const headers = { Accept: 'application/json', ...customHeaders };
   const options = {
     method,
     cache: 'no-store',
@@ -345,6 +345,51 @@ export async function fetchNocOrdenes(
     fetchedAt: String(body?.fetchedAt ?? ''),
     ...(body?.queriedAt ? { queriedAt: String(body.queriedAt) } : {}),
     fromCache: Boolean(body?.fromCache),
+  };
+}
+
+/**
+ * Fetches finalized NOC orders persisted in `ordenes_sae` (Admin-only via X-Noc-Role header).
+ */
+export async function fetchOrdenesSae(
+  apiBase,
+  { month, analistaId, q, limit, role = '' } = {},
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/ordenes-sae', {
+    month,
+    analista_id: analistaId,
+    q,
+    limit,
+    t: Date.now(),
+  });
+  const extraHeaders = {};
+  if (String(role || '').trim().toLowerCase() === 'admin') {
+    extraHeaders['X-Noc-Role'] = 'admin';
+  }
+  const { body } = await requestJson(
+    url,
+    { method: 'GET', headers: extraHeaders },
+    fetchImpl
+  );
+  const stats =
+    body?.stats && typeof body.stats === 'object' && !Array.isArray(body.stats)
+      ? body.stats
+      : {};
+  return {
+    data: Array.isArray(body?.data) ? body.data : [],
+    stats: {
+      total: Number(stats.total ?? (Array.isArray(body?.data) ? body.data.length : 0)),
+      activeTracking: Number(stats.activeTracking ?? 0),
+      avgMinutes:
+        stats.avgMinutes !== null &&
+        stats.avgMinutes !== undefined &&
+        Number.isFinite(Number(stats.avgMinutes))
+          ? Number(stats.avgMinutes)
+          : null,
+      withinSla: Number(stats.withinSla ?? 0),
+      outsideSla: Number(stats.outsideSla ?? 0),
+    },
   };
 }
 

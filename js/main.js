@@ -31,7 +31,7 @@ import {
 } from './ui/authView.js';
 import { initCierreView, prepareCierre, refreshCierreEvents } from './ui/cierreView.js';
 import { $, showToast } from './ui/dom.js';
-import { initExportView, refreshCierresAvailability, updateExportSummary } from './ui/exportView.js';
+import { initExportView, refreshCierresAvailability, refreshOrdenesSaeAvailability, updateExportSummary } from './ui/exportView.js';
 import {
   initGestionView,
   renderGestionView,
@@ -50,6 +50,11 @@ import {
   stopNocPolling,
 } from './ui/nocView.js';
 import { initOverviewView, renderOverviewView } from './ui/overviewView.js';
+import {
+  initOrdenesSaeView,
+  loadOrdenesSae,
+  resetOrdenesSaeViewState,
+} from './ui/ordenesSaeView.js';
 import { initPushNotifications } from './ui/pushNotifications.js';
 import {
   fillDefaultDateTime,
@@ -80,6 +85,7 @@ const PAGE_TITLES = {
   smartolt: 'SmartOLT',
   ticket: 'Reportes',
   cierre: 'Cierre de jornada',
+  ordenesSae: 'Historial SAE',
   export: 'Exportación de datos',
   gestion: 'Gestión de catálogos',
 };
@@ -148,6 +154,7 @@ function stopAllBackgroundActivity() {
   stopNocPolling();
   stopAdminOltPolling();
   stopSmartOltPolling();
+  resetOrdenesSaeViewState();
 }
 
 function lockApp({ message = '' } = {}) {
@@ -232,9 +239,12 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
 
   if (pageName === 'cierre') {
     prepareCierre();
+  } else if (pageName === 'ordenesSae') {
+    void loadOrdenesSae({ manual: false });
   } else if (pageName === 'export') {
     updateExportSummary();
     void refreshCierresAvailability();
+    void refreshOrdenesSaeAvailability();
   } else if (pageName === 'gestion') {
     renderGestionView();
     loadCatalogsFromApi();
@@ -513,6 +523,9 @@ function initAppViewsOnce() {
     },
   });
   initExportView();
+  initOrdenesSaeView({
+    getRole: () => activeSession?.role || '',
+  });
   initGestionView({
     onCatalogMutated: async ({ shouldResyncRows = false } = {}) => {
       await loadCatalogsFromApi();
