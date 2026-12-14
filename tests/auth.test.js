@@ -10,6 +10,7 @@ import {
   DB_SCHEMA_ID,
   DEFAULT_API_BASE,
   NOC_POLL_INTERVAL_MS,
+  POLL_INTERVAL_MS,
   ROLE_ALLOWED_PAGES,
   SMARTOLT_POLL_INTERVAL_MS,
   STORAGE_KEY,
@@ -878,7 +879,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
     // Polling started after authentication
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
+      [POLL_INTERVAL_MS, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
     );
     assert.ok(fetchCalls.length > 0);
   });
@@ -927,7 +928,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), true);
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
+      [POLL_INTERVAL_MS, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
     );
   });
 

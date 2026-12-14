@@ -1,4 +1,4 @@
-export const APP_VERSION = '68';
+export const APP_VERSION = '71';
 export const STORAGE_KEY = 'nocMovil';
 export const DB_SCHEMA_ID = 'mysql_registros_noc_v1';
 export const DEFAULT_API_BASE = 'api';
@@ -30,7 +30,7 @@ export const ROLE_ALLOWED_PAGES = Object.freeze({
   ]),
 });
 
-export const POLL_INTERVAL_MS = 8000;
+export const POLL_INTERVAL_MS = 300000;
 export const NOC_POLL_INTERVAL_MS = 60000;
 export const ADMINOLT_POLL_INTERVAL_MS = 60000;
 export const SMARTOLT_POLL_INTERVAL_MS = 60000;

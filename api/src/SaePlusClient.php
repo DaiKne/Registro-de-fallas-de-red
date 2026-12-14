@@ -11,6 +11,8 @@ final class SaePlusClient
     private const DEFAULT_TIMEOUT_SECONDS = 20;
     private const DEFAULT_MAX_LENGTH = 500;
     private const EXPIRED_THRESHOLD_MINUTES = 15;
+    private const MAX_ENRICH_PER_FETCH = 25;
+    private const FUTURE_CLOCK_SKEW_TOLERANCE_MS = 300000;
 
     /** @var array<string, array{code: string, label: string}> */
     private const SLA_COLOR_MAP = [
@@ -84,11 +86,192 @@ final class SaePlusClient
         return null;
     }
 
+    private static function normalizeSearchText(mixed $val): string
+    {
+        $str = is_scalar($val) ? trim((string) $val) : '';
+        if ($str === '') {
+            return '';
+        }
+        $str = strtolower(strtr($str, [
+            'Á' => 'a', 'É' => 'e', 'Í' => 'i', 'Ó' => 'o', 'Ú' => 'u', 'Ü' => 'u', 'Ñ' => 'n',
+            'á' => 'a', 'é' => 'e', 'í' => 'i', 'ó' => 'o', 'ú' => 'u', 'ü' => 'u', 'ñ' => 'n',
+        ]));
+        return preg_replace('/\s+/', ' ', $str) ?? $str;
+    }
+
+    /**
+     * @return array{year: int, month: int, day: int}|null
+     */
+    private static function parseDateParts(string $rawDate): ?array
+    {
+        $clean = trim($rawDate);
+        if ($clean === '') {
+            return null;
+        }
+        if (preg_match('/^(\d{2})\/(\d{2})\/(\d{4})$/', $clean, $m) === 1) {
+            $day = (int) $m[1];
+            $month = (int) $m[2];
+            $year = (int) $m[3];
+        } elseif (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $clean, $m) === 1) {
+            $year = (int) $m[1];
+            $month = (int) $m[2];
+            $day = (int) $m[3];
+        } else {
+            return null;
+        }
+
+        if (!checkdate($month, $day, $year)) {
+            return null;
+        }
+        return ['year' => $year, 'month' => $month, 'day' => $day];
+    }
+
+    /**
+     * @return array{hour: int, minute: int, second: int}|null
+     */
+    private static function parseTimeParts(string $rawTime): ?array
+    {
+        $clean = trim($rawTime);
+        if ($clean === '') {
+            return null;
+        }
+        if (preg_match('/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp])\.?\s*[Mm]\.?)?$/', $clean, $m) !== 1) {
+            return null;
+        }
+
+        $hour = (int) $m[1];
+        $minute = (int) $m[2];
+        $second = isset($m[3]) && $m[3] !== '' ? (int) $m[3] : 0;
+        $meridiem = isset($m[4]) ? strtoupper($m[4]) : '';
+
+        if ($meridiem !== '') {
+            if ($hour < 1 || $hour > 12) {
+                return null;
+            }
+            if ($meridiem === 'A') {
+                $hour = $hour === 12 ? 0 : $hour;
+            } else {
+                $hour = $hour === 12 ? 12 : $hour + 12;
+            }
+        } elseif ($hour < 0 || $hour > 23) {
+            return null;
+        }
+
+        if ($minute < 0 || $minute > 59 || $second < 0 || $second > 59) {
+            return null;
+        }
+
+        return ['hour' => $hour, 'minute' => $minute, 'second' => $second];
+    }
+
+    /**
+     * Parses an order's creation date and time (America/Caracas, UTC-4) into epoch ms, ISO UTC, and HH:MM:SS.
+     *
+     * @return array{createdAtMs: int, createdAtIso: string, horaOrden: string}|null
+     */
+    public static function parseOrderCreationTimestamp(string $fechaOrden, string $horaOrden = ''): ?array
+    {
+        $dateRaw = trim($fechaOrden);
+        if ($dateRaw === '') {
+            return null;
+        }
+
+        $dateParts = null;
+        $timeParts = null;
+
+        if (preg_match('/^(\d{2}\/\d{2}\/\d{4})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/', $dateRaw, $m) === 1) {
+            $dateParts = self::parseDateParts($m[1]);
+            $timeParts = self::parseTimeParts($m[2]);
+        } elseif (preg_match('/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/', $dateRaw, $m) === 1) {
+            $dateParts = self::parseDateParts($m[1]);
+            $timeParts = self::parseTimeParts($m[2]);
+        } else {
+            $dateParts = self::parseDateParts($dateRaw);
+            $timeParts = self::parseTimeParts($horaOrden);
+        }
+
+        if ($dateParts === null || $timeParts === null) {
+            return null;
+        }
+
+        $utcSeconds = gmmktime(
+            $timeParts['hour'],
+            $timeParts['minute'],
+            $timeParts['second'],
+            $dateParts['month'],
+            $dateParts['day'],
+            $dateParts['year']
+        );
+        if ($utcSeconds === false) {
+            return null;
+        }
+
+        $createdAtMs = ($utcSeconds + (4 * 3600)) * 1000;
+        $createdAtIso = gmdate('Y-m-d\TH:i:s.000\Z', (int) floor($createdAtMs / 1000));
+        $horaFormatted = sprintf('%02d:%02d:%02d', $timeParts['hour'], $timeParts['minute'], $timeParts['second']);
+
+        return [
+            'createdAtMs' => $createdAtMs,
+            'createdAtIso' => $createdAtIso,
+            'horaOrden' => $horaFormatted,
+        ];
+    }
+
+    private static function computeElapsedMinutesFromTimestamp(int $createdAtMs, int $nowMs): ?int
+    {
+        $diffMs = $nowMs - $createdAtMs;
+        if ($diffMs >= 0) {
+            return (int) floor($diffMs / 60000);
+        }
+        if ($diffMs >= -self::FUTURE_CLOCK_SKEW_TOLERANCE_MS) {
+            return 0;
+        }
+        return null;
+    }
+
+    /**
+     * @param array<string, mixed> $raw
+     */
+    private static function isNocRelevantRawRow(array $raw): bool
+    {
+        $group = self::normalizeSearchText($raw['nombre_grupo'] ?? '');
+        if ($group !== '') {
+            foreach (['operaciones', 'soporte noc'] as $excluded) {
+                $pattern = '/(?:^|[\s\-–—.\/(])' . preg_quote($excluded, '/') . '(?:$|[\s\-–—.\/)])/';
+                if (preg_match($pattern, $group) === 1) {
+                    return false;
+                }
+            }
+        }
+
+        $obs = self::normalizeSearchText($raw['detalle_orden'] ?? '');
+        $tipo = self::normalizeSearchText($raw['nombre_tipo_orden'] ?? '');
+        $detalle = self::normalizeSearchText($raw['nombre_det_orden'] ?? '');
+        if (
+            str_contains($obs, 'soporte noc') ||
+            str_contains($tipo, 'soporte noc') ||
+            str_contains($detalle, 'soporte noc')
+        ) {
+            return false;
+        }
+
+        if ($group !== '') {
+            foreach (['revisiones noc', 'soporte nivel 1', 'soporte nivel 2'] as $allowed) {
+                $pattern = '/(?:^|[\s\-–—.\/(])' . preg_quote($allowed, '/') . '(?:$|[\s\-–—.\/)])/';
+                if (preg_match($pattern, $group) === 1) {
+                    return true;
+                }
+            }
+        }
+
+        return $obs !== '' && str_contains($obs, 'soporte l1 y l2 (noc)');
+    }
+
     /**
      * @param array<string, mixed> $raw
      * @return array<string, mixed>
      */
-    public static function normalizeOrder(array $raw): array
+    public static function normalizeOrder(array $raw, ?int $nowMs = null): array
     {
         $sla = self::parseSlaFromColor($raw['color'] ?? null);
         $clean = static function (string $key) use ($raw): string {
@@ -96,16 +279,37 @@ final class SaePlusClient
             return is_scalar($val) ? trim((string) $val) : '';
         };
 
+        $resolvedNowMs = $nowMs ?? (int) round(microtime(true) * 1000);
+        $rawHora = $clean('hora_emi');
+        if ($rawHora === '') {
+            $rawHora = $clean('hora_orden');
+        }
+        if ($rawHora === '') {
+            $rawHora = $clean('hora_creacion');
+        }
+
+        $creation = self::parseOrderCreationTimestamp($clean('fecha_orden'), $rawHora);
+        $fromCreation = $creation !== null
+            ? self::computeElapsedMinutesFromTimestamp($creation['createdAtMs'], $resolvedNowMs)
+            : null;
+
         $rawElapsed = $clean('tiempo_transcurrido');
-        $parsedMinutes = self::parseElapsedMinutesFromText($rawElapsed);
-        if ($parsedMinutes !== null) {
-            $wholeMinutes = max(0, (int) floor($parsedMinutes));
-            $tiempoTranscurrido = $wholeMinutes . ' min';
-            $sla = $wholeMinutes >= self::EXPIRED_THRESHOLD_MINUTES
+        if ($fromCreation !== null) {
+            $tiempoTranscurrido = $fromCreation . ' min';
+            $sla = $fromCreation >= self::EXPIRED_THRESHOLD_MINUTES
                 ? ['code' => 'danger', 'label' => 'Vencida']
                 : ['code' => 'ok', 'label' => 'Con tiempo'];
         } else {
-            $tiempoTranscurrido = $rawElapsed;
+            $parsedMinutes = self::parseElapsedMinutesFromText($rawElapsed);
+            if ($parsedMinutes !== null) {
+                $wholeMinutes = max(0, (int) floor($parsedMinutes));
+                $tiempoTranscurrido = $wholeMinutes . ' min';
+                $sla = $wholeMinutes >= self::EXPIRED_THRESHOLD_MINUTES
+                    ? ['code' => 'danger', 'label' => 'Vencida']
+                    : ['code' => 'ok', 'label' => 'Con tiempo'];
+            } else {
+                $tiempoTranscurrido = $rawElapsed;
+            }
         }
 
         return [
@@ -117,6 +321,8 @@ final class SaePlusClient
             'tipoOrden' => $clean('nombre_tipo_orden'),
             'detalleTipoOrden' => $clean('nombre_det_orden'),
             'fechaOrden' => $clean('fecha_orden'),
+            'horaOrden' => $creation !== null ? $creation['horaOrden'] : '',
+            'createdAt' => $creation !== null ? $creation['createdAtIso'] : '',
             'fechaCompromiso' => $clean('fecha_compromiso'),
             'observacion' => $clean('detalle_orden'),
             'franquicia' => $clean('nombre_franq'),
@@ -372,24 +578,87 @@ final class SaePlusClient
                 throw new HttpException(502, 'SaePlus devolvió un listado inválido de órdenes', 'SAE_CONTRACT_ERROR');
             }
 
-            $orders = [];
+            $rawRows = [];
+            $candidateIndices = [];
             foreach ($dtRes['data'] as $row) {
-                if (is_array($row)) {
-                    $orders[] = self::normalizeOrder($row);
+                if (!is_array($row)) {
+                    continue;
                 }
+                $idx = count($rawRows);
+                $rawRows[] = $row;
+
+                $inlineHora = trim((string) ($row['hora_emi'] ?? $row['hora_orden'] ?? $row['hora_creacion'] ?? ''));
+                $fechaRaw = trim((string) ($row['fecha_orden'] ?? ''));
+                if (self::parseOrderCreationTimestamp($fechaRaw, $inlineHora) !== null) {
+                    continue;
+                }
+
+                $idOrden = trim((string) ($row['id_orden'] ?? ''));
+                if ($idOrden !== '' && self::isNocRelevantRawRow($row)) {
+                    $candidateIndices[] = $idx;
+                }
+            }
+
+            if ($candidateIndices !== []) {
+                usort($candidateIndices, static function (int $a, int $b) use ($rawRows): int {
+                    $da = self::parseDateParts((string) ($rawRows[$a]['fecha_orden'] ?? ''));
+                    $db = self::parseDateParts((string) ($rawRows[$b]['fecha_orden'] ?? ''));
+                    $ta = $da !== null ? (int) gmmktime(0, 0, 0, $da['month'], $da['day'], $da['year']) : PHP_INT_MIN;
+                    $tb = $db !== null ? (int) gmmktime(0, 0, 0, $db['month'], $db['day'], $db['year']) : PHP_INT_MIN;
+                    return $tb <=> $ta;
+                });
+
+                $toEnrich = array_slice($candidateIndices, 0, self::MAX_ENRICH_PER_FETCH);
+                foreach ($toEnrich as $idx) {
+                    $idOrden = trim((string) ($rawRows[$idx]['id_orden'] ?? ''));
+                    if ($idOrden === '') {
+                        continue;
+                    }
+                    try {
+                        $detailPayload = json_encode([[
+                            'clase' => 'ordenes_tecnicos',
+                            'accion' => 'buscar_id_ordenes_tecnicos',
+                            'datos' => ['id_orden' => $idOrden],
+                        ]], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+                        $detailRes = $decodeJson($request('/controlador.php', 'POST', [
+                            'parametros' => $detailPayload === false ? '[]' : $detailPayload,
+                        ]));
+                        if (!empty($detailRes['success']) && is_array($detailRes['retorno'] ?? null) && isset($detailRes['retorno'][0]) && is_array($detailRes['retorno'][0])) {
+                            $detail = $detailRes['retorno'][0];
+                            $horaEmi = trim((string) ($detail['hora_emi'] ?? $detail['hora_orden'] ?? ''));
+                            if ($horaEmi !== '') {
+                                $rawRows[$idx]['hora_emi'] = $horaEmi;
+                                if (trim((string) ($rawRows[$idx]['fecha_orden'] ?? '')) === '' && !empty($detail['fecha_orden'])) {
+                                    $rawRows[$idx]['fecha_orden'] = trim((string) $detail['fecha_orden']);
+                                }
+                            }
+                        }
+                    } catch (Throwable) {
+                        // Best-effort creation-time enrichment
+                    }
+                }
+            }
+
+            $queryNowMs = (int) round(microtime(true) * 1000);
+            $orders = [];
+            foreach ($rawRows as $row) {
+                $orders[] = self::normalizeOrder($row, $queryNowMs);
             }
 
             $returnedCount = count($orders);
             $rawTotal = (int) ($dtRes['recordsTotal'] ?? 0);
             $rawFiltered = (int) ($dtRes['recordsFiltered'] ?? 0);
             $totalCount = max($returnedCount, $rawTotal, $rawFiltered);
+            $queryIso = gmdate('c', (int) floor($queryNowMs / 1000));
 
             return [
                 'orders' => $orders,
                 'totalCount' => $totalCount,
                 'returnedCount' => $returnedCount,
                 'truncated' => $totalCount > $returnedCount,
-                'fetchedAt' => gmdate('c'),
+                'fetchedAt' => $queryIso,
+                'queriedAt' => $queryIso,
                 'fromCache' => false,
             ];
         } finally {

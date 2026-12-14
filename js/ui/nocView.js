@@ -212,6 +212,11 @@ function renderNocRow(order) {
   const tipoLabel = [order.tipoOrden, order.detalleTipoOrden].filter(Boolean).join(' · ') || '—';
   const grupoLabel = order.grupoTrabajo || 'Sin asignar';
   const tiempoText = escapeHtml(formatElapsedMinutes(order.tiempoTranscurrido) || '—');
+  const fechaDisplay = order.fechaOrden
+    ? order.horaOrden
+      ? `${order.fechaOrden} · ${order.horaOrden}`
+      : order.fechaOrden
+    : '';
 
   return `<div class="noc-row ${isSelected ? 'selected' : ''}" data-noc-order="${orderIdAttr}">
     <div class="report-main-cell">
@@ -235,7 +240,7 @@ function renderNocRow(order) {
     </div>
     <div class="report-date">
       <div>${tiempoText}</div>
-      ${order.fechaOrden ? `<div class="noc-status-sub">${escapeHtml(order.fechaOrden)}</div>` : ''}
+      ${fechaDisplay ? `<div class="noc-status-sub">${escapeHtml(fechaDisplay)}</div>` : ''}
     </div>
     <div class="row-actions">
       <button type="button" class="btn-action btn-ticket" data-action="noc-detail" data-noc-order="${orderIdAttr}">
@@ -351,7 +356,7 @@ export function openNocOrderDetail(orderKey) {
       ['Ciudad / Zona', order.ciudad || '—'],
       ['Barrio / Sector', order.sector || '—'],
       ['Grupo trabajo', order.grupoTrabajo || 'Sin asignar'],
-      ['Fecha creación', order.fechaOrden || '—'],
+      ['Fecha creación', order.fechaOrden ? (order.horaOrden ? `${order.fechaOrden} · ${order.horaOrden}` : order.fechaOrden) : '—'],
       ['Fecha compromiso', order.fechaCompromiso || '—'],
       ['Tiempo atención', order.tiempoAtencion || '—'],
       ['Tiempo transcurrido', formatElapsedMinutes(order.tiempoTranscurrido) || '—'],
@@ -433,13 +438,18 @@ export async function loadNocOrders({ manual = false, forceRefresh = false } = {
   try {
     const res = await fetchOrdersFn(store.apiBaseUrl, { refresh: forceRefresh });
     const rawOrders = Array.isArray(res?.data) ? res.data : [];
+    const queryTimestamp = String(res?.queriedAt || res?.fetchedAt || new Date().toISOString());
+    const parsedRefMs = Date.parse(queryTimestamp);
+    const referenceNowMs = Number.isFinite(parsedRefMs) ? parsedRefMs : null;
     const scopedOrders = sortNocOrdersNewestFirst(
-      filterNocScopedOrders(rawOrders).map(normalizeNocOrderForView)
+      filterNocScopedOrders(rawOrders).map((order) =>
+        normalizeNocOrderForView(order, { referenceNowMs })
+      )
     );
     orders = scopedOrders;
     totalCount = scopedOrders.length;
     truncated = Boolean(res?.truncated);
-    fetchedAt = String(res?.fetchedAt || new Date().toISOString());
+    fetchedAt = queryTimestamp;
     lastSyncMs = Date.now();
     lastError = '';
     isLoading = false;

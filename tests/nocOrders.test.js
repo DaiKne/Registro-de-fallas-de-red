@@ -6,6 +6,7 @@ import {
   NOC_EXPIRED_THRESHOLD_MINUTES,
   NOC_OBSERVATION_KEYWORDS,
   computeNocOrderStats,
+  computeRealElapsedMinutes,
   extractNocFilterOptions,
   filterNocOrders,
   filterNocScopedOrders,
@@ -14,6 +15,7 @@ import {
   isNocRelevantOrder,
   normalizeNocOrderForView,
   parseElapsedMinutes,
+  parseOrderCreationMs,
   resolveNocOrderSla,
   sortNocOrdersNewestFirst,
 } from '../js/domain/nocOrders.js';
@@ -250,5 +252,49 @@ describe('nocOrders domain helpers', () => {
       sorted.map((o) => o.idOrden),
       ['H0_HIGH', 'H0_LOW', 'M5', 'H1', 'H4', 'OLD', 'MISSING']
     );
+  });
+
+  it('computes real elapsed minutes from creation timestamp to query time and prefers it over coarse tiempoTranscurrido', () => {
+    const queryMs = Date.UTC(2026, 11, 14, 14, 25, 0); // 10:25:00 Caracas (UTC-4)
+    const orderFromFields = {
+      idOrden: 'REAL1',
+      nroOrden: 'WM2100',
+      fechaOrden: '14/12/2026',
+      horaOrden: '09:05:25',
+      tiempoTranscurrido: '0 horas',
+      sla: 'ok',
+    };
+
+    const createdMs = parseOrderCreationMs(orderFromFields);
+    assert.equal(createdMs, Date.UTC(2026, 11, 14, 13, 5, 25));
+    assert.equal(computeRealElapsedMinutes(orderFromFields, queryMs), 79);
+
+    const normalized = normalizeNocOrderForView(orderFromFields, { referenceNowMs: queryMs });
+    assert.equal(normalized.tiempoTranscurrido, '79 min');
+    assert.equal(normalized.sla, 'danger');
+    assert.equal(normalized.slaLabel, 'Vencida');
+
+    const freshOrder = {
+      idOrden: 'REAL2',
+      createdAt: '2026-12-14T14:15:30.000Z',
+      fechaOrden: '14/12/2026',
+      horaOrden: '10:15:30',
+      tiempoTranscurrido: '30 min',
+    };
+    const normalizedFresh = normalizeNocOrderForView(freshOrder, { referenceNowMs: queryMs });
+    assert.equal(normalizedFresh.tiempoTranscurrido, '9 min');
+    assert.equal(normalizedFresh.sla, 'ok');
+    assert.equal(normalizedFresh.slaLabel, 'Con tiempo');
+
+    // Summary includes horaOrden when available
+    const summary = formatNocOrderSummary({ ...orderFromFields, tiempoTranscurrido: '79 min' });
+    assert.match(summary, /Creación 14\/12\/2026 09:05:25/);
+
+    // Newest-first sorting uses exact creation timestamps when present
+    const timeSorted = sortNocOrdersNewestFirst([
+      { idOrden: 'OLDER', fechaOrden: '14/12/2026', horaOrden: '08:30:00', nroOrden: 'WM100' },
+      { idOrden: 'NEWER', fechaOrden: '14/12/2026', horaOrden: '09:45:10', nroOrden: 'WM099' },
+    ]);
+    assert.deepEqual(timeSorted.map((o) => o.idOrden), ['NEWER', 'OLDER']);
   });
 });

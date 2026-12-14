@@ -2,7 +2,7 @@ import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { ADMINOLT_POLL_INTERVAL_MS, DB_SCHEMA_ID, DEFAULT_API_BASE, NOC_NOTIFICATION_SOUND_URL, NOC_POLL_INTERVAL_MS, OLT_GROUPS, SMARTOLT_POLL_INTERVAL_MS, STORAGE_KEY } from '../js/config.js';
+import { ADMINOLT_POLL_INTERVAL_MS, DB_SCHEMA_ID, DEFAULT_API_BASE, NOC_NOTIFICATION_SOUND_URL, NOC_POLL_INTERVAL_MS, OLT_GROUPS, POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS, STORAGE_KEY } from '../js/config.js';
 import { createD1Mock, createKvMock } from './helpers/d1Mock.js';
 import worker from '../worker/index.js';
 
@@ -967,11 +967,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=68/);
-    assert.match(html, /css\/layout\.css\?v=68/);
-    assert.match(html, /css\/components\.css\?v=68/);
-    assert.match(html, /js\/main\.js\?v=68/);
-    assert.doesNotMatch(html, /\?v=67/);
+    assert.match(html, /css\/variables\.css\?v=71/);
+    assert.match(html, /css\/layout\.css\?v=71/);
+    assert.match(html, /css\/components\.css\?v=71/);
+    assert.match(html, /js\/main\.js\?v=71/);
+    assert.doesNotMatch(html, /\?v=70/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
     assert.match(html, /id="nocKpiGrid"/);
@@ -2074,9 +2074,10 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
     requestedUrls.length = 0;
     loginWithPin('wave2026', { storage: memorySessionStorage });
     bootstrap();
+    assert.equal(POLL_INTERVAL_MS, 300000);
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [8000, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
+      [POLL_INTERVAL_MS, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
     );
     await new Promise((resolve) => setTimeout(resolve, 20));
 
@@ -2106,6 +2107,118 @@ describe('main.js catalog loading, incremental sync, and full resync', () => {
     resolveSlowFetch();
     await Promise.all([p1, p2]);
     assert.equal(slowCount, 1);
+  });
+
+  it('syncs registros on Registros-backed tab navigation and #btnTopNew open, without double-fetching at bootstrap', async () => {
+    const requestedUrls = [];
+    globalThis.fetch = async (url) => {
+      requestedUrls.push(url);
+      if (url.startsWith('api/catalogs')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, data: { analistas: [], tiposFalla: [], equipos: [] } }),
+        };
+      }
+      if (url.startsWith('api/registros')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, data: [], maxId: 5, totalCount: 0 }),
+        };
+      }
+      if (url.startsWith('api/cierres')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, data: [], migrationRequired: false }),
+        };
+      }
+      if (url.startsWith('api/noc/ordenes')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: [],
+            totalCount: 0,
+            returnedCount: 0,
+            truncated: false,
+            fetchedAt: '2026-12-14T13:00:00.000Z',
+            fromCache: false,
+          }),
+        };
+      }
+      if (url.startsWith('api/adminolt/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            olts: [],
+            hubOnus: [],
+            excludedCount: 0,
+            fetchedAt: '2026-12-14T13:00:00.000Z',
+            fromCache: false,
+          }),
+        };
+      }
+      if (url.startsWith('api/smartolt/status')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            hasData: false,
+            stale: true,
+            ageSeconds: null,
+            agentHealth: { status: 'unknown' },
+            data: null,
+            collectedAt: null,
+            receivedAt: null,
+          }),
+        };
+      }
+      if (url.startsWith('api/push/public-key')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, configured: false, publicKey: '' }),
+        };
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    };
+
+    const countRegistros = () => requestedUrls.filter((u) => u.startsWith('api/registros')).length;
+
+    loginWithPin('wave2026', { storage: memorySessionStorage });
+    bootstrap();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(countRegistros(), 1);
+
+    // Opening #registerModal via #btnTopNew triggers a registros sync
+    await mockDoc.getElementById('btnTopNew').click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(mockDoc.getElementById('registerModal').classList.contains('show'), true);
+    assert.equal(countRegistros(), 2);
+
+    // Navigating to ticket, live, cierre, export triggers a registros sync each time
+    const navButtons = mockDoc.querySelectorAll('[data-go]');
+    for (const page of ['ticket', 'live', 'cierre', 'export']) {
+      const before = countRegistros();
+      const btn = navButtons.find((b) => b.dataset.go === page);
+      assert.ok(btn, `Expected nav button for ${page}`);
+      await btn.click();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(countRegistros(), before + 1, `Expected registros sync when opening ${page}`);
+    }
+
+    // Navigating to noc does NOT trigger an extra registros sync
+    const beforeNoc = countRegistros();
+    const nocBtn = navButtons.find((b) => b.dataset.go === 'noc');
+    await nocBtn.click();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(countRegistros(), beforeNoc);
   });
 });
 
@@ -3375,6 +3488,56 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
     await loadNocOrders();
     assert.equal(soundCalls, prevSoundCalls);
     assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), true);
+  });
+
+  it('recalculates real elapsed minutes from createdAt to queriedAt and displays horaOrden in list and modal', async () => {
+    initNocView({
+      fetchOrdersImpl: async () => ({
+        data: [
+          {
+            idOrden: 'ORD-REAL-TIME',
+            nroOrden: 'WM20001',
+            nroContrato: 'WM090001',
+            cliente: 'Abonado Tiempo Real',
+            statusOrden: 'CREADA',
+            tipoOrden: 'ORDEN DE RECLAMOS WAVE',
+            detalleTipoOrden: 'SIN NAVEGACION',
+            fechaOrden: '14/12/2026',
+            horaOrden: '09:05:25',
+            createdAt: '2026-12-14T13:05:25.000Z',
+            fechaCompromiso: '14/12/2026',
+            observacion: 'SOPORTE L1 Y L2 (NOC): Revisar enlace',
+            franquicia: 'WAVE MGTA',
+            ciudad: 'PORLAMAR',
+            sector: 'CENTRO',
+            grupoTrabajo: 'Soporte nivel 1',
+            razon: '',
+            tiempoAtencion: '24 horas',
+            tiempoTranscurrido: '0 min',
+            sla: 'ok',
+            slaLabel: 'Con tiempo',
+            hasRejections: false,
+          },
+        ],
+        totalCount: 1,
+        returnedCount: 1,
+        truncated: false,
+        fetchedAt: '2026-12-14T13:05:30.000Z',
+        queriedAt: '2026-12-14T13:47:25.000Z',
+        fromCache: true,
+      }),
+    });
+
+    await loadNocOrders();
+    const listHtml = mockDoc.getElementById('nocList').innerHTML;
+    assert.match(listHtml, /42 min/);
+    assert.match(listHtml, /14\/12\/2026 · 09:05:25/);
+    assert.match(listHtml, /Vencida/);
+
+    assert.equal(openNocOrderDetail('ORD-REAL-TIME'), true);
+    const modalHtml = mockDoc.getElementById('nocModalMeta').innerHTML;
+    assert.match(modalHtml, /14\/12\/2026 · 09:05:25/);
+    assert.match(modalHtml, /42 min/);
   });
 });
 

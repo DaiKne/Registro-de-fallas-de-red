@@ -16,6 +16,7 @@ export const NOC_OBSERVATION_KEYWORDS = [
 ];
 
 export const NOC_EXPIRED_THRESHOLD_MINUTES = 15;
+const FUTURE_CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000;
 
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -72,20 +73,153 @@ export function filterNocScopedOrders(orders = []) {
   return list.filter(isNocRelevantOrder);
 }
 
+function parseDateParts(rawDate) {
+  const clean = String(rawDate ?? '').trim();
+  if (!clean) return null;
+  const dmy = clean.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const ymd = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  let year;
+  let month;
+  let day;
+  if (dmy) {
+    day = Number(dmy[1]);
+    month = Number(dmy[2]);
+    year = Number(dmy[3]);
+  } else if (ymd) {
+    year = Number(ymd[1]);
+    month = Number(ymd[2]);
+    day = Number(ymd[3]);
+  } else {
+    return null;
+  }
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+function parseTimeParts(rawTime) {
+  const clean = String(rawTime ?? '').trim();
+  if (!clean) return null;
+  const match = clean.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp])\.?\s*[Mm]\.?)?$/);
+  if (!match) return null;
+
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const second = match[3] !== undefined ? Number(match[3]) : 0;
+  const meridiem = match[4] ? match[4].toUpperCase() : '';
+
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    if (meridiem === 'A') {
+      hour = hour === 12 ? 0 : hour;
+    } else {
+      hour = hour === 12 ? 12 : hour + 12;
+    }
+  } else if (hour < 0 || hour > 23) {
+    return null;
+  }
+
+  if (minute < 0 || minute > 59 || second < 0 || second > 59) {
+    return null;
+  }
+  return { hour, minute, second };
+}
+
 function parseOrderDateMs(fecha) {
   const raw = String(fecha ?? '').trim();
   if (!raw) return -Infinity;
-  const dmy = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const dmy = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:[T ].*)?$/);
   if (dmy) {
     const ms = Date.UTC(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
     return Number.isFinite(ms) ? ms : -Infinity;
   }
-  const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const ymd = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ].*)?$/);
   if (ymd) {
     const ms = Date.UTC(Number(ymd[1]), Number(ymd[2]) - 1, Number(ymd[3]));
     return Number.isFinite(ms) ? ms : -Infinity;
   }
   return -Infinity;
+}
+
+/**
+ * Resolves an order's creation timestamp in epoch ms (Venezuela UTC-4 when parsed from fechaOrden + horaOrden).
+ */
+export function parseOrderCreationMs(order) {
+  if (!order || typeof order !== 'object') return null;
+  const createdAtRaw = String(order.createdAt ?? '').trim();
+  if (createdAtRaw) {
+    const parsedIso = Date.parse(createdAtRaw);
+    if (Number.isFinite(parsedIso)) {
+      return parsedIso;
+    }
+  }
+
+  const dateRaw = String(order.fechaOrden ?? '').trim();
+  if (!dateRaw) return null;
+
+  let dateParts = null;
+  let timeParts = null;
+  const fullDmy = dateRaw.match(/^(\d{2}\/\d{2}\/\d{4})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/);
+  const fullYmd = dateRaw.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/);
+
+  if (fullDmy) {
+    dateParts = parseDateParts(fullDmy[1]);
+    timeParts = parseTimeParts(fullDmy[2]);
+  } else if (fullYmd) {
+    dateParts = parseDateParts(fullYmd[1]);
+    timeParts = parseTimeParts(fullYmd[2]);
+  } else {
+    dateParts = parseDateParts(dateRaw);
+    timeParts = parseTimeParts(order.horaOrden);
+  }
+
+  if (!dateParts || !timeParts) return null;
+
+  const createdMs =
+    Date.UTC(
+      dateParts.year,
+      dateParts.month - 1,
+      dateParts.day,
+      timeParts.hour,
+      timeParts.minute,
+      timeParts.second
+    ) +
+    4 * 3600 * 1000;
+
+  return Number.isFinite(createdMs) ? createdMs : null;
+}
+
+/**
+ * Computes whole elapsed minutes from an order's creation timestamp to a reference query timestamp.
+ */
+export function computeRealElapsedMinutes(order, referenceNowMs = null) {
+  const createdMs = parseOrderCreationMs(order);
+  if (createdMs === null) return null;
+
+  let refMs = NaN;
+  if (typeof referenceNowMs === 'number') {
+    refMs = referenceNowMs;
+  } else if (typeof referenceNowMs === 'string' && referenceNowMs.trim() !== '') {
+    refMs = Date.parse(referenceNowMs.trim());
+  }
+  if (!Number.isFinite(refMs)) return null;
+
+  const diffMs = refMs - createdMs;
+  if (diffMs >= 0) {
+    return Math.floor(diffMs / 60000);
+  }
+  if (diffMs >= -FUTURE_CLOCK_SKEW_TOLERANCE_MS) {
+    return 0;
+  }
+  return null;
 }
 
 /**
@@ -145,8 +279,14 @@ export function formatElapsedMinutes(raw) {
  */
 export function resolveNocOrderSla(
   order,
-  { thresholdMinutes = NOC_EXPIRED_THRESHOLD_MINUTES } = {}
+  { thresholdMinutes = NOC_EXPIRED_THRESHOLD_MINUTES, referenceNowMs = null } = {}
 ) {
+  const realElapsed = computeRealElapsedMinutes(order, referenceNowMs);
+  if (realElapsed !== null) {
+    return realElapsed >= thresholdMinutes
+      ? { sla: 'danger', slaLabel: 'Vencida' }
+      : { sla: 'ok', slaLabel: 'Con tiempo' };
+  }
   const elapsed = parseElapsedMinutes(order?.tiempoTranscurrido);
   if (elapsed !== null) {
     return Math.floor(elapsed) >= thresholdMinutes
@@ -166,12 +306,18 @@ export function resolveNocOrderSla(
 /**
  * Normalizes an order's elapsed time (in minutes) and SLA indicator for NOC UI consumption.
  */
-export function normalizeNocOrderForView(order = {}) {
+export function normalizeNocOrderForView(order = {}, { referenceNowMs = null } = {}) {
   const safeOrder = order && typeof order === 'object' ? order : {};
-  const { sla, slaLabel } = resolveNocOrderSla(safeOrder);
+  const realMinutes = referenceNowMs !== null ? computeRealElapsedMinutes(safeOrder, referenceNowMs) : null;
+  const tiempoTranscurrido =
+    realMinutes !== null ? `${realMinutes} min` : formatElapsedMinutes(safeOrder.tiempoTranscurrido);
+  const { sla, slaLabel } = resolveNocOrderSla(
+    { ...safeOrder, tiempoTranscurrido },
+    { referenceNowMs }
+  );
   return {
     ...safeOrder,
-    tiempoTranscurrido: formatElapsedMinutes(safeOrder.tiempoTranscurrido),
+    tiempoTranscurrido,
     sla,
     slaLabel,
   };
@@ -185,11 +331,17 @@ function extractOrderNumber(nroOrden) {
 }
 
 /**
- * Sorts NOC orders from newest to oldest by creation date, elapsed time, and order number.
+ * Sorts NOC orders from newest to oldest by creation timestamp/date, elapsed time, and order number.
  */
 export function sortNocOrdersNewestFirst(orders = []) {
   const list = Array.isArray(orders) ? [...orders] : [];
   return list.sort((a, b) => {
+    const createdA = parseOrderCreationMs(a);
+    const createdB = parseOrderCreationMs(b);
+    if (createdA !== null && createdB !== null && createdB !== createdA) {
+      return createdB - createdA;
+    }
+
     const dateDiff = parseOrderDateMs(b?.fechaOrden) - parseOrderDateMs(a?.fechaOrden);
     if (dateDiff !== 0 && !Number.isNaN(dateDiff)) return dateDiff;
 
@@ -316,9 +468,12 @@ export function formatNocOrderSummary(rawOrder = {}) {
   if (order.grupoTrabajo) {
     lines.push(`Grupo de trabajo: ${order.grupoTrabajo}`);
   }
-  if (order.fechaOrden || order.fechaCompromiso) {
+  if (order.fechaOrden || order.horaOrden || order.fechaCompromiso) {
+    const creacionLabel = order.fechaOrden
+      ? `${order.fechaOrden}${order.horaOrden ? ` ${order.horaOrden}` : ''}`
+      : order.horaOrden || '—';
     lines.push(
-      `Fechas: Creación ${order.fechaOrden || '—'} | Compromiso ${order.fechaCompromiso || '—'}`
+      `Fechas: Creación ${creacionLabel} | Compromiso ${order.fechaCompromiso || '—'}`
     );
   }
   if (order.tiempoAtencion || order.tiempoTranscurrido) {

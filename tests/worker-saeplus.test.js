@@ -259,6 +259,8 @@ describe('worker/saePlusClient SLA & normalization', () => {
       tipoOrden: 'ORDEN DE SERVICIOS',
       detalleTipoOrden: 'SOPORTE',
       fechaOrden: '11/12/2026',
+      horaOrden: '',
+      createdAt: '',
       fechaCompromiso: '11/12/2026',
       observacion: 'Falla reportada',
       franquicia: 'WAVE MGTA',
@@ -307,8 +309,66 @@ describe('worker/saePlusClient SLA & normalization', () => {
       nowMs
     );
     assert.equal(zeroHoursWithCreation.tiempoTranscurrido, '12 min');
+    assert.equal(zeroHoursWithCreation.horaOrden, '12:08:00');
+    assert.equal(zeroHoursWithCreation.createdAt, '2026-12-12T16:08:00.000Z');
     assert.equal(zeroHoursWithCreation.sla, 'ok');
     assert.equal(zeroHoursWithCreation.slaLabel, 'Con tiempo');
+
+    // Creation timestamp ALWAYS takes priority over coarse SaePlus tiempo_transcurrido ("1 hora", "4 horas", etc.)
+    const queryMs = Date.UTC(2026, 11, 14, 14, 10, 0); // 10:10:00 Caracas (UTC-4)
+    const overrideCoarseElapsed = normalizeSaeOrder(
+      {
+        id_orden: 'CR_OVERRIDE',
+        fecha_orden: '14/12/2026',
+        hora_emi: '09:05:25 AM',
+        tiempo_transcurrido: '1 hora',
+        color: "<i style='color:#FCB322;'></i>",
+      },
+      queryMs
+    );
+    assert.equal(overrideCoarseElapsed.horaOrden, '09:05:25');
+    assert.equal(overrideCoarseElapsed.createdAt, '2026-12-14T13:05:25.000Z');
+    assert.equal(overrideCoarseElapsed.tiempoTranscurrido, '64 min');
+    assert.equal(overrideCoarseElapsed.sla, 'danger');
+    assert.equal(overrideCoarseElapsed.slaLabel, 'Vencida');
+
+    // 12-hour PM format + 14 min vs 15 min boundary
+    const pmOrder14 = normalizeSaeOrder(
+      {
+        id_orden: 'CR_PM14',
+        fecha_orden: '2026-12-14 01:00:00 PM',
+        tiempo_transcurrido: '0 horas',
+      },
+      Date.UTC(2026, 11, 14, 17, 14, 30) // 13:14:30 Caracas
+    );
+    assert.equal(pmOrder14.horaOrden, '13:00:00');
+    assert.equal(pmOrder14.tiempoTranscurrido, '14 min');
+    assert.equal(pmOrder14.sla, 'ok');
+
+    const pmOrder15 = normalizeSaeOrder(
+      {
+        id_orden: 'CR_PM15',
+        fecha_orden: '14/12/2026',
+        hora_emi: '01:00 PM',
+        tiempo_transcurrido: '0 horas',
+      },
+      Date.UTC(2026, 11, 14, 17, 15, 0) // 13:15:00 Caracas
+    );
+    assert.equal(pmOrder15.tiempoTranscurrido, '15 min');
+    assert.equal(pmOrder15.sla, 'danger');
+
+    // Minor negative clock skew (within 5 min) clamps cleanly to 0 min
+    const skewOrder = normalizeSaeOrder(
+      {
+        id_orden: 'CR_SKEW',
+        fecha_orden: '14/12/2026',
+        hora_emi: '10:02:00',
+        tiempo_transcurrido: '0 horas',
+      },
+      Date.UTC(2026, 11, 14, 14, 0, 0) // 10:00:00 Caracas (2 min before server clock)
+    );
+    assert.equal(skewOrder.tiempoTranscurrido, '0 min');
+    assert.equal(skewOrder.sla, 'ok');
   });
 });
 
@@ -399,7 +459,7 @@ describe('worker/saePlusClient protocol, caching, and error guards', () => {
     ]);
   });
 
-  it('coalesces concurrent calls, serves 45s cache, and bypasses cache only on forceRefresh', async () => {
+  it('handles concurrent calls without cross-request promises, serves 45s cache, and bypasses cache only on forceRefresh', async () => {
     let clock = 1_700_000_000_000;
     const mock = createSaeMock({ delayDatatableMs: 25 });
     const client = createSaePlusClient({
@@ -415,21 +475,27 @@ describe('worker/saePlusClient protocol, caching, and error guards', () => {
       client.fetchAsignarImprimirOrdenes(),
       client.fetchAsignarImprimirOrdenes(),
     ]);
-    assert.equal(mock.getMaxConcurrent(), 1);
-    assert.equal(mock.calls.filter((c) => c.path === '/controlador_datatable.php').length, 1);
     assert.equal(r1.orders.length, 1);
     assert.equal(r2.orders.length, 1);
+    const dtCallsAfterConcurrent = mock.calls.filter((c) => c.path === '/controlador_datatable.php').length;
+    const loginCallsAfterConcurrent = mock.calls.filter((c) => c.path === '/').length;
 
     clock += 10_000;
     const cached = await client.fetchAsignarImprimirOrdenes();
     assert.equal(cached.fromCache, true);
-    assert.equal(mock.calls.filter((c) => c.path === '/controlador_datatable.php').length, 1);
+    assert.equal(
+      mock.calls.filter((c) => c.path === '/controlador_datatable.php').length,
+      dtCallsAfterConcurrent
+    );
 
     const forced = await client.fetchAsignarImprimirOrdenes({ forceRefresh: true });
     assert.equal(forced.fromCache, false);
-    assert.equal(mock.calls.filter((c) => c.path === '/controlador_datatable.php').length, 2);
+    assert.equal(
+      mock.calls.filter((c) => c.path === '/controlador_datatable.php').length,
+      dtCallsAfterConcurrent + 1
+    );
     // Reuses existing session and cached columns (no re-login, no second cargar_campos_listado)
-    assert.equal(mock.calls.filter((c) => c.path === '/').length, 1);
+    assert.equal(mock.calls.filter((c) => c.path === '/').length, loginCallsAfterConcurrent);
   });
 
   it('re-logins once when session expires on read, and never retries when iniciar_sesion fails', async () => {
@@ -813,5 +879,146 @@ describe('worker/saePlusClient protocol, caching, and error guards', () => {
     assert.equal(ka.ok, true);
     assert.equal(ka.fallback, 'cargar_campos_listado');
     assert.equal(camposAttempt, 3);
+  });
+
+  it('enriches NOC orders via buscar_id_ordenes_tecnicos sequentially, caches creation hour, and recalculates cached snapshots on query', async () => {
+    let clock = Date.UTC(2026, 11, 14, 13, 19, 55); // 09:19:55 Caracas (UTC-4) -> 14m30s after 09:05:25
+    const detailCalls = [];
+
+    const mockRows = [
+      {
+        id_orden: 'ORD_NOC_1',
+        nro_orden: 'WM2001',
+        nro_contrato: 'WM002001',
+        cliente: 'Cliente NOC',
+        status_orden: 'CREADA',
+        nombre_tipo_orden: 'ORDEN DE RECLAMOS WAVE',
+        nombre_det_orden: 'SIN NAVEGACION',
+        fecha_orden: '14/12/2026',
+        fecha_compromiso: '14/12/2026',
+        detalle_orden: 'SOPORTE L1 Y L2 (NOC): Sin servicio',
+        nombre_franq: 'WAVE MGTA',
+        nombre_ciudad: 'PORLAMAR',
+        nombre_sector: 'CENTRO',
+        nombre_grupo: 'Soporte nivel 1',
+        nombre_razon: '',
+        tiempo_atencion: '24 horas',
+        tiempo_transcurrido: '0 horas',
+        histrech: 'f',
+        color: "<i style='color:#A9D86E;'></i>",
+      },
+      {
+        id_orden: 'ORD_NON_NOC',
+        nro_orden: 'WM2002',
+        nro_contrato: 'WM002002',
+        cliente: 'Cliente Operaciones',
+        status_orden: 'CREADA',
+        nombre_tipo_orden: 'ORDEN DE SERVICIOS',
+        nombre_det_orden: 'INSTALACION',
+        fecha_orden: '14/12/2026',
+        fecha_compromiso: '14/12/2026',
+        detalle_orden: 'Instalación estándar',
+        nombre_franq: 'WAVE MGTA',
+        nombre_ciudad: 'PORLAMAR',
+        nombre_sector: 'CENTRO',
+        nombre_grupo: 'OPERACIONES',
+        nombre_razon: '',
+        tiempo_atencion: '24 horas',
+        tiempo_transcurrido: '0 horas',
+        histrech: 'f',
+        color: "<i style='color:#A9D86E;'></i>",
+      },
+      {
+        id_orden: 'ORD_NOC_FAIL',
+        nro_orden: 'WM2003',
+        nro_contrato: 'WM002003',
+        cliente: 'Cliente Fallback',
+        status_orden: 'CREADA',
+        nombre_tipo_orden: 'ORDEN DE RECLAMOS WAVE',
+        nombre_det_orden: 'LOS',
+        fecha_orden: '14/12/2026',
+        fecha_compromiso: '14/12/2026',
+        detalle_orden: 'Caso NOC sin hora',
+        nombre_franq: 'WAVE MGTA',
+        nombre_ciudad: 'PORLAMAR',
+        nombre_sector: 'CENTRO',
+        nombre_grupo: 'Revisiones NOC',
+        nombre_razon: '',
+        tiempo_atencion: '24 horas',
+        tiempo_transcurrido: '2 horas',
+        histrech: 'f',
+        color: "<i style='color:#FF6C60;'></i>",
+      },
+    ];
+
+    const mock = createSaeMock({ rows: mockRows });
+    const baseFetch = mock.fetchImpl;
+    const wrappedFetch = async (url, opts) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/controlador.php') {
+        const form = new URLSearchParams(typeof opts.body === 'string' ? opts.body : '');
+        const params = JSON.parse(form.get('parametros') || '[]');
+        if (
+          params[0]?.clase === 'ordenes_tecnicos' &&
+          params[0]?.accion === 'buscar_id_ordenes_tecnicos'
+        ) {
+          const idOrden = params[0]?.datos?.id_orden;
+          detailCalls.push(idOrden);
+          if (idOrden === 'ORD_NOC_1') {
+            return jsonResponse({
+              success: true,
+              retorno: [{ id_orden: 'ORD_NOC_1', fecha_orden: '2026-12-14', hora_emi: '09:05:25' }],
+            });
+          }
+          return jsonResponse({ success: false, error: 'Not found' }, { status: 500 });
+        }
+      }
+      return baseFetch(url, opts);
+    };
+
+    const client = createSaePlusClient({
+      baseUrl: 'https://fibextelecom.saeplus.com',
+      empresa: 'wave',
+      user: 'demo_user',
+      password: 'DemoPassword123',
+      fetchImpl: wrappedFetch,
+      now: () => clock,
+      cacheTtlMs: 45_000,
+    });
+
+    // 1. Fresh fetch enriches ONLY NOC orders (never ORD_NON_NOC) and computes exact minutes (14 min)
+    const first = await client.fetchAsignarImprimirOrdenes();
+    assert.deepEqual(detailCalls, ['ORD_NOC_1', 'ORD_NOC_FAIL']);
+    assert.equal(first.fromCache, false);
+    assert.equal(first.queriedAt, new Date(clock).toISOString());
+
+    const noc1 = first.orders.find((o) => o.idOrden === 'ORD_NOC_1');
+    const nonNoc = first.orders.find((o) => o.idOrden === 'ORD_NON_NOC');
+    const nocFail = first.orders.find((o) => o.idOrden === 'ORD_NOC_FAIL');
+    assert.equal(noc1.horaOrden, '09:05:25');
+    assert.equal(noc1.createdAt, '2026-12-14T13:05:25.000Z');
+    assert.equal(noc1.tiempoTranscurrido, '14 min');
+    assert.equal(noc1.sla, 'ok');
+    assert.equal(nonNoc.horaOrden, '');
+    assert.equal(nocFail.tiempoTranscurrido, '120 min');
+
+    // 2. Cache hit 30 seconds later (09:20:25 -> 15 min) recalculates elapsed time and SLA to Vencida
+    clock += 30_000;
+    const cached = await client.fetchAsignarImprimirOrdenes();
+    assert.equal(cached.fromCache, true);
+    assert.equal(cached.queriedAt, new Date(clock).toISOString());
+    assert.notEqual(cached.queriedAt, cached.fetchedAt);
+    const cachedNoc1 = cached.orders.find((o) => o.idOrden === 'ORD_NOC_1');
+    assert.equal(cachedNoc1.tiempoTranscurrido, '15 min');
+    assert.equal(cachedNoc1.sla, 'danger');
+    assert.equal(cachedNoc1.slaLabel, 'Vencida');
+    assert.equal(detailCalls.length, 2);
+
+    // 3. Force refresh reuses cached creation timestamp for ORD_NOC_1 without calling buscar_id_ordenes_tecnicos again
+    clock += 60_000;
+    const forced = await client.fetchAsignarImprimirOrdenes({ forceRefresh: true });
+    assert.equal(forced.fromCache, false);
+    assert.equal(forced.orders.find((o) => o.idOrden === 'ORD_NOC_1').tiempoTranscurrido, '16 min');
+    assert.deepEqual(detailCalls, ['ORD_NOC_1', 'ORD_NOC_FAIL', 'ORD_NOC_FAIL']);
   });
 });

@@ -261,6 +261,7 @@ describe('runSmartOltAgentCycle', () => {
     assert.deepEqual(second, {
       ok: false,
       status: 'circuit_open',
+      cooldownUntil: new Date(cooldownUntil).toISOString(),
       sentIngest: false,
       reportedCircuitAt: openedAt,
     });
@@ -356,8 +357,43 @@ describe('runSmartOltAgentCycle', () => {
     assert.equal(circuitRes.status, 'circuit_open');
     assert.equal(circuitRes.reason, 'LOGIN_FAILED');
     assert.equal(circuitRes.sentIngest, false);
-    assert.equal(circuitRes.reportedCircuitAt, openedAt);
+    assert.equal(circuitRes.reportedCircuitAt, null);
+    assert.equal(circuitRes.cooldownUntil, new Date(openedAt + 900_000).toISOString());
     assert.equal(circuitRes.error, 'Login failed');
+
+    // Once internet/ingest recovers, next cycle reports circuit_open once and deduplicates thereafter
+    const recoveredIngestCalls = [];
+    const recoveredFetch = async (_url, init) => {
+      recoveredIngestCalls.push(JSON.parse(init.body));
+      return makeOkResponse({ ok: true });
+    };
+
+    const reportedRes = await runSmartOltAgentCycle({
+      client: circuitClient,
+      ingestUrl: INGEST_URL,
+      ingestToken: INGEST_TOKEN,
+      fetchImpl: recoveredFetch,
+      lastReportedCircuitAt: circuitRes.reportedCircuitAt,
+    });
+    assert.equal(reportedRes.ok, false);
+    assert.equal(reportedRes.status, 'circuit_open');
+    assert.equal(reportedRes.sentIngest, true);
+    assert.equal(reportedRes.reportedCircuitAt, openedAt);
+    assert.equal(recoveredIngestCalls.length, 1);
+    assert.equal(recoveredIngestCalls[0].agentHealth.status, 'circuit_open');
+
+    const dedupedRes = await runSmartOltAgentCycle({
+      client: circuitClient,
+      ingestUrl: INGEST_URL,
+      ingestToken: INGEST_TOKEN,
+      fetchImpl: recoveredFetch,
+      lastReportedCircuitAt: reportedRes.reportedCircuitAt,
+    });
+    assert.equal(dedupedRes.ok, false);
+    assert.equal(dedupedRes.status, 'circuit_open');
+    assert.equal(dedupedRes.sentIngest, false);
+    assert.equal(dedupedRes.reportedCircuitAt, openedAt);
+    assert.equal(recoveredIngestCalls.length, 1);
 
     const ingestPayloads = [];
     const transientClient = {
@@ -379,6 +415,7 @@ describe('runSmartOltAgentCycle', () => {
 
     assert.equal(transientRes.ok, false);
     assert.equal(transientRes.status, 'error');
+    assert.equal(transientRes.reason, 'SMARTOLT_INVALID_RESPONSE');
     assert.equal(transientRes.error, 'JSON invalido');
     assert.deepEqual(ingestPayloads, [
       {
@@ -389,6 +426,35 @@ describe('runSmartOltAgentCycle', () => {
         },
       },
     ]);
+  });
+
+  it('reports SMARTOLT_LOCAL_OFFLINE with networkCode and keeps circuit closed', async () => {
+    const client = createSmartOltAgentClient({
+      baseUrl: 'https://fibextelecom.smartolt.com',
+      identity: 'test-operator',
+      password: 'test-password',
+      minDelayMs: 0,
+      fetchImpl: async () => {
+        const err = new TypeError('fetch failed');
+        err.cause = Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
+        throw err;
+      },
+    });
+
+    const result = await runSmartOltAgentCycle({
+      client,
+      ingestUrl: INGEST_URL,
+      ingestToken: INGEST_TOKEN,
+      fetchImpl: async () => {
+        throw new Error('Ingest also offline');
+      },
+    });
+
+    assert.equal(client.getCircuitState().open, false);
+    assert.equal(result.ok, false);
+    assert.equal(result.status, 'error');
+    assert.equal(result.reason, 'SMARTOLT_LOCAL_OFFLINE');
+    assert.equal(result.networkCode, 'ENOTFOUND');
   });
 });
 

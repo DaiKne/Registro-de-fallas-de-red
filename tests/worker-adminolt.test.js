@@ -369,11 +369,15 @@ function createAdminOltMock({
           });
           if (custom) return custom;
         }
-        const latestWs = wsMock.sockets[wsMock.sockets.length - 1];
+        const room = parsedUrl.searchParams.get('room');
+        const targetWs =
+          (room
+            ? [...wsMock.sockets].reverse().find((s) => s.url.includes(`/ws/channel/${room}/`))
+            : null) || wsMock.sockets[wsMock.sockets.length - 1];
         setTimeout(() => {
-          if (!latestWs || latestWs.closed) return;
+          if (!targetWs || targetWs.closed) return;
           for (const msg of wsMessages) {
-            latestWs.sendMessage(msg);
+            targetWs.sendMessage(msg);
           }
         }, 2);
         return jsonResponse({ ok: true, cached: cachedOnRefresh }, { omitGetSetCookie });
@@ -1004,9 +1008,10 @@ describe('AdminOLT client - group 4: protocol guards and single re-login', () =>
   });
 });
 
-describe('AdminOLT client - group 5: coalescing, 45 s cache, forceRefresh, and client cache', () => {
-  it('coalesces concurrent calls, serves 45 s cache, and reuses open sessionid on expiry/forceRefresh', async () => {
+describe('AdminOLT client - group 5: concurrent calls without cross-request promises, 45 s cache, forceRefresh, and parallel HUB ONUs', () => {
+  it('handles concurrent calls cleanly without sharing cross-request promises, serves 45 s cache, and reuses open sessionid on forceRefresh', async () => {
     let currentTime = 1_700_000_000_000;
+    let uuidSeq = 0;
     const mock = createAdminOltMock();
 
     const client = createAdminOltClient({
@@ -1014,36 +1019,93 @@ describe('AdminOLT client - group 5: coalescing, 45 s cache, forceRefresh, and c
       password: 'demo-secret-password',
       fetchImpl: mock.fetchImpl,
       webSocketFactory: mock.webSocketFactory,
-      uuidFactory: () => 'uuid-cache',
+      uuidFactory: () => `uuid-cache-${++uuidSeq}`,
       now: () => currentTime,
       cacheTtlMs: 45_000,
     });
 
-    // Concurrent calls coalesce into 1 upstream cycle
+    // Concurrent calls complete independently without cross-request promise sharing
     const [a, b] = await Promise.all([client.fetchMonitorSnapshot(), client.fetchMonitorSnapshot()]);
-    assert.equal(mock.getMaxConcurrent(), 1);
     assert.equal(a.fromCache, false);
     assert.equal(b.fromCache, false);
-    assert.equal(mock.calls.filter((c) => c.path === '/olt/list/json/').length, 1);
+    assert.equal(a.olts.length, 2);
+    assert.equal(b.olts.length, 2);
+    const listCallsAfterConcurrent = mock.calls.filter((c) => c.path === '/olt/list/json/').length;
+    const loginCallsAfterConcurrent = mock.calls.filter(
+      (c) => c.method === 'POST' && c.path === '/accounts/login/'
+    ).length;
 
     // Within 45 s -> fromCache: true, no new HTTP calls
     currentTime += 30_000;
     const c = await client.fetchMonitorSnapshot();
     assert.equal(c.fromCache, true);
-    assert.equal(mock.calls.filter((call) => call.path === '/olt/list/json/').length, 1);
+    assert.equal(mock.calls.filter((call) => call.path === '/olt/list/json/').length, listCallsAfterConcurrent);
 
-    // forceRefresh: true -> refreshes reusing open sessionid (still only 1 login!)
+    // forceRefresh: true -> refreshes reusing open sessionid (no new login)
     const d = await client.fetchMonitorSnapshot({ forceRefresh: true });
     assert.equal(d.fromCache, false);
-    assert.equal(mock.calls.filter((call) => call.path === '/olt/list/json/').length, 2);
-    assert.equal(mock.calls.filter((call) => call.method === 'POST' && call.path === '/accounts/login/').length, 1);
+    assert.equal(
+      mock.calls.filter((call) => call.path === '/olt/list/json/').length,
+      listCallsAfterConcurrent + 1
+    );
+    assert.equal(
+      mock.calls.filter((call) => call.method === 'POST' && call.path === '/accounts/login/').length,
+      loginCallsAfterConcurrent
+    );
 
     // Past 45 s -> refreshes reusing open sessionid
     currentTime += 46_000;
     const e = await client.fetchMonitorSnapshot();
     assert.equal(e.fromCache, false);
-    assert.equal(mock.calls.filter((call) => call.path === '/olt/list/json/').length, 3);
-    assert.equal(mock.calls.filter((call) => call.method === 'POST' && call.path === '/accounts/login/').length, 1);
+    assert.equal(
+      mock.calls.filter((call) => call.path === '/olt/list/json/').length,
+      listCallsAfterConcurrent + 2
+    );
+    assert.equal(
+      mock.calls.filter((call) => call.method === 'POST' && call.path === '/accounts/login/').length,
+      loginCallsAfterConcurrent
+    );
+  });
+
+  it('fetches the 4 HUB ONUs in parallel preserving order and performs only 1 re-login if all 4 receive 403 simultaneously', async () => {
+    let activeOnuCalls = 0;
+    let maxParallelOnuCalls = 0;
+    let firstRound403Count = 0;
+
+    const mock = createAdminOltMock({
+      onOnuSearch: async () => {
+        activeOnuCalls += 1;
+        if (activeOnuCalls > maxParallelOnuCalls) {
+          maxParallelOnuCalls = activeOnuCalls;
+        }
+        try {
+          await new Promise((r) => setTimeout(r, 15));
+          if (firstRound403Count < MONITORED_HUB_ONUS.length) {
+            firstRound403Count += 1;
+            return htmlResponse('<html>Forbidden CSRF</html>', { status: 403 });
+          }
+          return null;
+        } finally {
+          activeOnuCalls -= 1;
+        }
+      },
+    });
+
+    const client = createAdminOltClient({
+      user: 'demo-noc-user',
+      password: 'demo-secret-password',
+      fetchImpl: mock.fetchImpl,
+      webSocketFactory: mock.webSocketFactory,
+      uuidFactory: () => 'uuid-parallel-hub',
+    });
+
+    const snapshot = await client.fetchMonitorSnapshot();
+    assert.equal(maxParallelOnuCalls, MONITORED_HUB_ONUS.length);
+    assert.deepEqual(
+      snapshot.hubOnus.map((h) => h.key),
+      MONITORED_HUB_ONUS.map((h) => h.key)
+    );
+    assert.equal(mock.calls.filter((c) => c.method === 'POST' && c.path === '/accounts/login/').length, 2);
   });
 
   it('caches getAdminOltClient per (baseUrl, user.toLowerCase()) and clears via resetAdminOltClients', () => {

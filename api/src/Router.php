@@ -257,6 +257,7 @@ final class Router
                         'returnedCount' => (int) ($result['returnedCount'] ?? 0),
                         'truncated' => (bool) ($result['truncated'] ?? false),
                         'fetchedAt' => (string) ($result['fetchedAt'] ?? gmdate('c')),
+                        'queriedAt' => (string) ($result['queriedAt'] ?? $result['fetchedAt'] ?? gmdate('c')),
                         'fromCache' => (bool) ($result['fromCache'] ?? false),
                     ],
                 ];

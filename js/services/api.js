@@ -343,6 +343,7 @@ export async function fetchNocOrdenes(
     returnedCount: Number(body?.returnedCount ?? (Array.isArray(body?.data) ? body.data.length : 0)),
     truncated: Boolean(body?.truncated),
     fetchedAt: String(body?.fetchedAt ?? ''),
+    ...(body?.queriedAt ? { queriedAt: String(body.queriedAt) } : {}),
     fromCache: Boolean(body?.fromCache),
   };
 }

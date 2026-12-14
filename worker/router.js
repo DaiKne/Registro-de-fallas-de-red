@@ -41,6 +41,7 @@ import {
   verifySmartOltIngestToken,
 } from './smartOltRepository.js';
 import { getAdminOltClient } from './adminOltClient.js';
+import { getAdminOltSnapshot, saveAdminOltSnapshot } from './adminOltRepository.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
 
@@ -202,6 +203,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         returnedCount: result.returnedCount,
         truncated: result.truncated,
         fetchedAt: result.fetchedAt,
+        queriedAt: result.queriedAt || result.fetchedAt,
         fromCache: Boolean(result.fromCache),
       },
     };
@@ -210,13 +212,58 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   if (routePath === '/adminolt/status') {
     const refreshStr = readScalarString(query.refresh ?? null, 'refresh').toLowerCase();
     const forceRefresh = refreshStr === '1' || refreshStr === 'true';
+
+    if (!forceRefresh && env?.DB) {
+      try {
+        const stored = await getAdminOltSnapshot(env.DB);
+        if (stored && stored.isFresh) {
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              data: {
+                olts: stored.olts,
+                hubOnus: stored.hubOnus,
+              },
+              excludedCount: stored.excludedCount,
+              fetchedAt: stored.fetchedAt,
+              fromCache: true,
+            },
+          };
+        }
+      } catch (err) {
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            scope: 'adminolt',
+            action: 'snapshot.read',
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+    }
+
     const adminOltClient =
       env?.ADMINOLT_CLIENT && typeof env.ADMINOLT_CLIENT.fetchMonitorSnapshot === 'function'
         ? env.ADMINOLT_CLIENT
         : getAdminOltClient(env);
     const result = await adminOltClient.fetchMonitorSnapshot({ forceRefresh });
-    if (!result.fromCache && env?.DB && isPushEnabled(env)) {
-      await runBackgroundTask(ctx, processAdminOltStatusChangesForPush(env.DB, env, result));
+    if (!result.fromCache && env?.DB) {
+      try {
+        await saveAdminOltSnapshot(env.DB, result);
+      } catch (err) {
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            scope: 'adminolt',
+            action: 'snapshot.save',
+            error: err instanceof Error ? err.message : String(err),
+          })
+        );
+      }
+      if (isPushEnabled(env)) {
+        await runBackgroundTask(ctx, processAdminOltStatusChangesForPush(env.DB, env, result));
+      }
     }
     return {
       status: 200,

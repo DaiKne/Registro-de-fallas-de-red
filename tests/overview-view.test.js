@@ -568,11 +568,128 @@ describe('overviewView.js - rendering, reactivity, interactions, and XSS safety'
     assert.match(smartListHtml, /HUB-CARUPANO &lt;script&gt;/);
     assert.doesNotMatch(smartListHtml, /<script>/);
 
-    // Reportes prioritizes active EV-I-0000001 and escapes XSS
+    // Reportes shows ONLY open reports (EV-I-0000001) and excludes finalized (EV-F-0000002), escaping XSS
     const reportsListHtml = mockDoc.getElementById('overviewReportsList').innerHTML;
-    assert.ok(reportsListHtml.indexOf('EV-I-0000001') < reportsListHtml.indexOf('EV-F-0000002'));
+    assert.match(reportsListHtml, /EV-I-0000001/);
+    assert.doesNotMatch(reportsListHtml, /EV-F-0000002/);
     assert.doesNotMatch(reportsListHtml, /<script>alert\(1\)<\/script>/);
     assert.doesNotMatch(reportsListHtml, /<img src=x/);
+
+    // Reportes activos KPI uses green (is-ok) text for monthly summary even when active > 0
+    assert.match(
+      kpiHtml,
+      /data-overview-go="ticket"[\s\S]*?Reportes activos[\s\S]*?overview-kpi-meta is-ok/
+    );
+    assert.doesNotMatch(
+      kpiHtml,
+      /data-overview-go="ticket"[\s\S]*?overview-kpi-meta is-warn/
+    );
+  });
+
+  it('counts only LOS and LOS Parcial as SmartOLT alerts and hides closed reports in #overviewReportsList', async () => {
+    const currentMonth = getLocalMonthKey();
+    const todayDate = `${currentMonth}-10`;
+
+    applySyncedRows([
+      {
+        dbId: 10,
+        id: 'EV-F-0000010',
+        estado: 'FINALIZACION',
+        fecha: todayDate,
+        hora: '07:00',
+        tipoFalla: 'Avería de Red',
+        olt: 'OLT6-ZONA1',
+        observacion: 'Finalizado',
+        timestamp: `${todayDate}T08:00:00-04:00`,
+      },
+    ]);
+
+    initNocView({
+      fetchOrdersImpl: async () => ({
+        ok: true,
+        fetchedAt: '2026-12-13T15:00:00.000Z',
+        data: [],
+      }),
+    });
+    initAdminOltView({
+      fetchStatusImpl: async () => ({
+        ok: true,
+        fetchedAt: '2026-12-13T15:00:00.000Z',
+        olts: [{ id: 1, key: 'olt:1', name: 'OLT-1', statusCode: 'online', statusLabel: 'Online', totalOnus: 50, uptimeShort: '5d' }],
+        hubOnus: [],
+      }),
+    });
+    initSmartOltView({
+      fetchStatusImpl: async () => ({
+        ok: true,
+        hasData: true,
+        stale: false,
+        collectedAt: '2026-12-13T15:00:00.000Z',
+        agentHealth: { status: 'ok' },
+        data: {
+          olts: [{ key: 'olt:202', name: 'OLT-SMART', statusCode: 'online', statusLabel: 'Online', totalOnus: 100 }],
+          hubs: [{ key: 'hub-1', displayName: 'HUB-1', statusCode: 'online', statusLabel: 'Online' }],
+          sectoriales: [],
+          sections: {
+            fullLos: [],
+            partialLos: [],
+            vipAffected: [{ name: 'VIP 1' }],
+            powerFail: [{ oltName: 'OLT-SMART', board: '0', port: '2' }],
+            offline: [{ oltName: 'OLT-SMART', board: '0', port: '3' }],
+            signalVariations: [{ name: 'ONU 1' }],
+          },
+        },
+      }),
+    });
+
+    await loadNocOrders({ manual: false });
+    await loadAdminOltStatus({ manual: false });
+    await refreshSmartOltView({ manual: false });
+
+    initOverviewView();
+
+    assert.equal(mockDoc.getElementById('overviewHealthBadge').textContent, 'Operación estable');
+    assert.match(mockDoc.getElementById('overviewHealthBadge').className, /is-live/);
+
+    const smartMetricsHtml = mockDoc.getElementById('overviewSmartOltMetrics').innerHTML;
+    assert.match(smartMetricsHtml, /<div class="overview-metric-value">0<\/div>\s*<div class="overview-metric-label">Alertas<\/div>/);
+    const smartListHtml = mockDoc.getElementById('overviewSmartOltList').innerHTML;
+    assert.doesNotMatch(smartListHtml, /overview-alert-chip/);
+    assert.doesNotMatch(smartListHtml, /VIP|Fallo energía|Offline|Señal/);
+
+    const reportsListHtml = mockDoc.getElementById('overviewReportsList').innerHTML;
+    assert.match(reportsListHtml, /Sin reportes abiertos actualmente/);
+    assert.doesNotMatch(reportsListHtml, /EV-F-0000010/);
+
+    // Now test LOS Parcial triggers alert chip and count
+    initSmartOltView({
+      fetchStatusImpl: async () => ({
+        ok: true,
+        hasData: true,
+        stale: false,
+        collectedAt: '2026-12-13T15:05:00.000Z',
+        agentHealth: { status: 'ok' },
+        data: {
+          olts: [{ key: 'olt:202', name: 'OLT-SMART', statusCode: 'online', statusLabel: 'Online', totalOnus: 100 }],
+          hubs: [{ key: 'hub-1', displayName: 'HUB-1', statusCode: 'online', statusLabel: 'Online' }],
+          sectoriales: [],
+          sections: {
+            fullLos: [],
+            partialLos: [{ oltName: 'OLT-SMART', board: '0', port: '4' }],
+            vipAffected: [{ name: 'VIP 1' }],
+            powerFail: [],
+            offline: [],
+            signalVariations: [],
+          },
+        },
+      }),
+    });
+    await refreshSmartOltView({ manual: false });
+    renderOverviewView();
+
+    assert.match(mockDoc.getElementById('overviewSmartOltMetrics').innerHTML, /<div class="overview-metric-value">1<\/div>\s*<div class="overview-metric-label">Alertas<\/div>/);
+    assert.match(mockDoc.getElementById('overviewSmartOltList').innerHTML, /LOS Parcial/);
+    assert.doesNotMatch(mockDoc.getElementById('overviewSmartOltList').innerHTML, /VIP/);
   });
 
   it('shows Operación estable and positive SmartOLT banner when all systems are healthy', async () => {

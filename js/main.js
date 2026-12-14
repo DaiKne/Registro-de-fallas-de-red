@@ -84,6 +84,8 @@ const PAGE_TITLES = {
   gestion: 'Gestión de catálogos',
 };
 
+const REGISTROS_SYNC_PAGES = new Set(['live', 'ticket', 'cierre', 'export']);
+
 let activeSession = null;
 let sessionExpiryTimer = null;
 let initializedDoc = null;
@@ -192,7 +194,7 @@ function scheduleSessionExpiry(session) {
   }
 }
 
-function navigateTo(pageName) {
+function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
   if (activeSession && !ensureActiveSession()) {
     return;
   }
@@ -237,6 +239,11 @@ function navigateTo(pageName) {
     renderGestionView();
     loadCatalogsFromApi();
   }
+
+  if (!skipRegistrosSync && REGISTROS_SYNC_PAGES.has(pageName)) {
+    void sync(false);
+  }
+
   closeMobileMenu();
   window.scrollTo(0, 0);
 }
@@ -353,6 +360,9 @@ function initNavigation() {
   $('btnTopNew')?.addEventListener('click', () => {
     closeMobileMenu();
     openRegisterModal();
+    if (!activeSession || ensureActiveSession()) {
+      void sync(false);
+    }
   });
   $('btnQuickExport')?.addEventListener('click', () => navigateTo('export'));
 
@@ -532,7 +542,7 @@ function startAuthenticatedSession(session) {
   hideAuthGate();
   scheduleSessionExpiry(session);
   initAppViewsOnce();
-  navigateTo('live');
+  navigateTo('live', { skipRegistrosSync: true });
 
   populateCatalogSelects(store.catalogs);
   refreshAllViews();

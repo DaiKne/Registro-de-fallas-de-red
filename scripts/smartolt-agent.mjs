@@ -17,19 +17,28 @@ const MAX_LOG_BYTES = 512 * 1024;
 const LOCK_FILENAME = 'registro-noc-smartolt-agent.lock';
 const BASE_INTERVAL_MS = 60_000;
 const JITTER_MAX_MS = 15_000;
+const RESUME_DETECT_DRIFT_MS = 30_000;
+const RESUME_SETTLE_DELAY_MS = 15_000;
 
 let activeLogFilePath = '';
+let logWriteChain = Promise.resolve();
 
 function appendLogLine(line) {
   if (!activeLogFilePath) return;
-  fs.stat(activeLogFilePath)
-    .then((st) => {
-      if (st.size > MAX_LOG_BYTES) {
-        return fs.writeFile(activeLogFilePath, `${line}\n`, 'utf8');
+  const targetPath = activeLogFilePath;
+  logWriteChain = logWriteChain
+    .then(async () => {
+      try {
+        const st = await fs.stat(targetPath);
+        if (st.size > MAX_LOG_BYTES) {
+          await fs.writeFile(targetPath, `${line}\n`, 'utf8');
+          return;
+        }
+      } catch {
+        // File does not exist yet
       }
-      return fs.appendFile(activeLogFilePath, `${line}\n`, 'utf8');
+      await fs.appendFile(targetPath, `${line}\n`, 'utf8');
     })
-    .catch(() => fs.appendFile(activeLogFilePath, `${line}\n`, 'utf8'))
     .catch(() => {});
 }
 
@@ -285,6 +294,8 @@ export async function main(argv = process.argv.slice(2)) {
           durationMs: Date.now() - cycleStart,
           sentIngest: Boolean(result.sentIngest),
           ...(result.reason ? { reason: result.reason } : {}),
+          ...(result.cooldownUntil ? { cooldownUntil: result.cooldownUntil } : {}),
+          ...(result.networkCode ? { networkCode: result.networkCode } : {}),
           ...(result.collectedAt ? { collectedAt: result.collectedAt } : {}),
           ...(result.error ? { error: redactErrorMessage(result.error, secrets) } : {}),
         });
@@ -308,7 +319,20 @@ export async function main(argv = process.argv.slice(2)) {
         status: 'waiting',
         durationMs: delayMs,
       });
+      const sleepStartedAt = Date.now();
       await sleeper.sleep(delayMs);
+
+      if (!shuttingDown) {
+        const actualSleptMs = Date.now() - sleepStartedAt;
+        if (actualSleptMs > delayMs + RESUME_DETECT_DRIFT_MS) {
+          logEvent('info', 'resume_wait', {
+            status: 'waiting',
+            sleptMs: actualSleptMs,
+            durationMs: RESUME_SETTLE_DELAY_MS,
+          });
+          await sleeper.sleep(RESUME_SETTLE_DELAY_MS);
+        }
+      }
     }
   } finally {
     process.off('SIGINT', onSignal);

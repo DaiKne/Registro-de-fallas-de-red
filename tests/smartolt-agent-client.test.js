@@ -697,4 +697,139 @@ describe('smartoltAgentClient - anti-IPS circuit breaker & auth edge cases', () 
     await client.logout();
     assert.deepEqual(calls, ['/auth/login', '/']);
   });
+
+  it('treats local DNS/offline errors as SMARTOLT_LOCAL_OFFLINE without opening circuit or escalating IPS failures', async () => {
+    const now = 1_700_000_000_000;
+    const localErrors = [
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('getaddrinfo ENOTFOUND fibextelecom.smartolt.com'), { code: 'ENOTFOUND' }),
+      }),
+      Object.assign(new TypeError('fetch failed'), {
+        cause: Object.assign(new Error('getaddrinfo EAI_AGAIN'), { code: 'EAI_AGAIN' }),
+      }),
+      Object.assign(new TypeError('fetch failed'), {
+        cause: new AggregateError(
+          [
+            Object.assign(new Error('connect ENETUNREACH'), { code: 'ENETUNREACH' }),
+            Object.assign(new Error('connect EHOSTUNREACH'), { code: 'EHOSTUNREACH' }),
+          ],
+          'All local routes failed'
+        ),
+      }),
+    ];
+
+    let idx = 0;
+    let shouldSucceedWithIpsError = false;
+    const client = createSmartOltAgentClient({
+      identity: 'svc',
+      password: 'pw',
+      fetchImpl: async () => {
+        if (shouldSucceedWithIpsError) {
+          const err = new TypeError('fetch failed');
+          err.cause = Object.assign(new Error('Connect Timeout'), { code: 'UND_ERR_CONNECT_TIMEOUT' });
+          throw err;
+        }
+        throw localErrors[idx++];
+      },
+      sleepImpl: async () => {},
+      nowImpl: () => now,
+    });
+
+    const expectedCodes = ['ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH'];
+    for (const expectedCode of expectedCodes) {
+      await assert.rejects(
+        () => client.collectSnapshot(),
+        (err) =>
+          err instanceof SmartOltAgentError &&
+          err.code === 'SMARTOLT_LOCAL_OFFLINE' &&
+          err.reason === 'LOCAL_NETWORK_OFFLINE' &&
+          err.networkCode === expectedCode
+      );
+      assert.equal(client.getCircuitState().open, false);
+    }
+
+    // Subsequent real timeout/IPS error must still start at FIRST_NETWORK_COOLDOWN_MS (900s), not 1800s
+    shouldSucceedWithIpsError = true;
+    await assert.rejects(
+      () => client.collectSnapshot(),
+      (err) =>
+        err instanceof SmartOltAgentError &&
+        err.code === 'SMARTOLT_NETWORK_ERROR' &&
+        err.networkCode === 'UND_ERR_CONNECT_TIMEOUT'
+    );
+    assert.equal(client.getCircuitState().open, true);
+    assert.equal(client.getCircuitState().reason, 'NETWORK_OR_IPS_BLOCK');
+    assert.equal(client.getCircuitState().cooldownUntil, now + 900_000);
+  });
+
+  it('opens NETWORK_OR_IPS_BLOCK (900s -> 1800s) and exposes networkCode for UND_ERR_CONNECT_TIMEOUT, ECONNRESET, AbortError, and mixed AggregateError', async () => {
+    const cases = [
+      {
+        name: 'UND_ERR_CONNECT_TIMEOUT',
+        makeErr: () =>
+          Object.assign(new TypeError('fetch failed'), {
+            cause: Object.assign(new Error('Connect Timeout'), { code: 'UND_ERR_CONNECT_TIMEOUT' }),
+          }),
+        expectedNetworkCode: 'UND_ERR_CONNECT_TIMEOUT',
+      },
+      {
+        name: 'ECONNRESET',
+        makeErr: () =>
+          Object.assign(new TypeError('fetch failed'), {
+            cause: Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }),
+          }),
+        expectedNetworkCode: 'ECONNRESET',
+      },
+      {
+        name: 'AbortError',
+        makeErr: () => Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }),
+        expectedNetworkCode: 'AbortError',
+      },
+      {
+        name: 'mixed AggregateError (ENETUNREACH + ETIMEDOUT)',
+        makeErr: () =>
+          Object.assign(new TypeError('fetch failed'), {
+            cause: new AggregateError(
+              [
+                Object.assign(new Error('connect ENETUNREACH'), { code: 'ENETUNREACH' }),
+                Object.assign(new Error('connect ETIMEDOUT'), { code: 'ETIMEDOUT' }),
+              ],
+              'Mixed failure'
+            ),
+          }),
+        expectedNetworkCode: 'ETIMEDOUT',
+      },
+    ];
+
+    for (const tc of cases) {
+      let now = 1_700_000_000_000;
+      const client = createSmartOltAgentClient({
+        identity: 'svc',
+        password: 'pw',
+        fetchImpl: async () => {
+          throw tc.makeErr();
+        },
+        sleepImpl: async () => {},
+        nowImpl: () => now,
+      });
+
+      await assert.rejects(
+        () => client.collectSnapshot(),
+        (err) =>
+          err instanceof SmartOltAgentError &&
+          err.code === 'SMARTOLT_NETWORK_ERROR' &&
+          err.networkCode === tc.expectedNetworkCode
+      );
+      assert.equal(client.getCircuitState().open, true, tc.name);
+      assert.equal(client.getCircuitState().reason, 'NETWORK_OR_IPS_BLOCK', tc.name);
+      assert.equal(client.getCircuitState().cooldownUntil, now + 900_000, tc.name);
+
+      now += 900_001;
+      await assert.rejects(
+        () => client.collectSnapshot(),
+        (err) => err instanceof SmartOltAgentError && err.code === 'SMARTOLT_NETWORK_ERROR'
+      );
+      assert.equal(client.getCircuitState().cooldownUntil, now + 1_800_000, tc.name);
+    }
+  });
 });

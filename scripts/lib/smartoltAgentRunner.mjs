@@ -187,10 +187,15 @@ export async function runSmartOltAgentCycle({
 }) {
   const circuit = client.getCircuitState();
   if (circuit?.open === true) {
+    const cooldownUntil = circuit.cooldownUntil
+      ? new Date(circuit.cooldownUntil).toISOString()
+      : null;
+
     if (lastReportedCircuitAt === circuit.openedAt) {
       return {
         ok: false,
         status: 'circuit_open',
+        cooldownUntil,
         sentIngest: false,
         reportedCircuitAt: lastReportedCircuitAt,
       };
@@ -208,6 +213,7 @@ export async function runSmartOltAgentCycle({
       ok: false,
       status: 'circuit_open',
       reason: circuit.reason ?? null,
+      cooldownUntil,
       sentIngest,
       reportedCircuitAt: sentIngest ? circuit.openedAt : lastReportedCircuitAt,
     };
@@ -234,12 +240,17 @@ export async function runSmartOltAgentCycle({
         ok: false,
         status: 'circuit_open',
         reason: afterCircuit.reason ?? null,
+        cooldownUntil: afterCircuit.cooldownUntil
+          ? new Date(afterCircuit.cooldownUntil).toISOString()
+          : null,
         sentIngest,
-        reportedCircuitAt: afterCircuit.openedAt,
+        reportedCircuitAt: sentIngest ? afterCircuit.openedAt : lastReportedCircuitAt,
         error: err?.message || 'Circuit breaker opened',
+        ...(err?.networkCode ? { networkCode: err.networkCode } : {}),
       };
     }
 
+    const reason = err?.code || 'AGENT_ERROR';
     await trySendHealthReport({
       ingestUrl,
       ingestToken,
@@ -247,7 +258,7 @@ export async function runSmartOltAgentCycle({
       requestTimeoutMs,
       agentHealth: {
         status: 'error',
-        reason: err?.code || 'AGENT_ERROR',
+        reason,
         cooldownUntil: null,
       },
     });
@@ -255,7 +266,9 @@ export async function runSmartOltAgentCycle({
     return {
       ok: false,
       status: 'error',
+      reason,
       error: err?.message || 'Agent error',
+      ...(err?.networkCode ? { networkCode: err.networkCode } : {}),
     };
   }
 

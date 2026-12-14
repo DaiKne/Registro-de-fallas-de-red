@@ -10,7 +10,7 @@ import {
 const DEFAULT_BASE_URL = 'https://wave.adminolt.com';
 const DEFAULT_CACHE_TTL_MS = 45_000;
 const DEFAULT_TIMEOUT_MS = 15_000;
-const DEFAULT_WS_TIMEOUT_MS = 20_000;
+const DEFAULT_WS_TIMEOUT_MS = 12_000;
 const DEFAULT_SESSION_TTL_MS = 1800_000;
 
 const ALLOWED_ROUTES = new Set([
@@ -158,8 +158,8 @@ function logEvent(level, payload) {
 }
 
 /**
- * Creates a read-only, single-flight AdminOLT client with in-memory Django cookie jar,
- * Channels WebSocket live OLT resolution, HUB ONU querying, and snapshot cache.
+ * Creates a read-only AdminOLT client with request-scoped Django cookie jars,
+ * Channels WebSocket live OLT resolution, parallel HUB ONU querying, and snapshot cache.
  */
 export function createAdminOltClient(options = {}) {
   const baseUrl = cleanStr(options.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, '');
@@ -176,13 +176,11 @@ export function createAdminOltClient(options = {}) {
   const wsTimeoutMs = Number(options.wsTimeoutMs) || DEFAULT_WS_TIMEOUT_MS;
   const sessionTtlMs = Number(options.sessionTtlMs) || DEFAULT_SESSION_TTL_MS;
 
-  const jar = new Map();
+  const sharedCookies = new Map();
   let authenticatedAt = 0;
   let lastActivityAt = 0;
   let snapshotCache = null;
   let snapshotAt = 0;
-  let inFlightRefresh = null;
-  let mutexQueue = Promise.resolve();
 
   function assertConfigured() {
     if (!user || !password) {
@@ -194,27 +192,47 @@ export function createAdminOltClient(options = {}) {
     }
   }
 
-  function clearSession() {
-    jar.clear();
+  function createCallSession() {
+    return {
+      jar: new Map(sharedCookies),
+      authenticatedAt,
+      lastActivityAt,
+      loginGeneration: 0,
+      reloginUsed: false,
+      reloginPromise: null,
+    };
+  }
+
+  function clearCallSession(session) {
+    session.jar.clear();
+    session.authenticatedAt = 0;
+    session.lastActivityAt = 0;
+  }
+
+  function invalidateSharedSession() {
+    sharedCookies.clear();
     authenticatedAt = 0;
     lastActivityAt = 0;
   }
 
+  function commitCallSession(session) {
+    sharedCookies.clear();
+    for (const [k, v] of session.jar.entries()) {
+      sharedCookies.set(k, v);
+    }
+    authenticatedAt = session.authenticatedAt;
+    lastActivityAt = session.lastActivityAt;
+  }
+
   function clearState() {
-    clearSession();
+    invalidateSharedSession();
     snapshotCache = null;
     snapshotAt = 0;
   }
 
-  function runSerialized(fn) {
-    const next = mutexQueue.then(fn, fn);
-    mutexQueue = next.catch(() => {});
-    return next;
-  }
-
   async function rawRequest(
     pathWithQuery,
-    { method = 'GET', form = null, headers: extraHeaders = {}, signal: externalSignal = null } = {}
+    { method = 'GET', form = null, headers: extraHeaders = {}, signal: externalSignal = null, session } = {}
   ) {
     const upperMethod = String(method).toUpperCase();
     const targetUrl = new URL(pathWithQuery, `${baseUrl}/`);
@@ -236,7 +254,7 @@ export function createAdminOltClient(options = {}) {
     }
 
     const headers = { ...extraHeaders };
-    const cookieStr = serializeCookies(jar);
+    const cookieStr = serializeCookies(session.jar);
     if (cookieStr) {
       headers.Cookie = cookieStr;
     }
@@ -256,7 +274,7 @@ export function createAdminOltClient(options = {}) {
     try {
       const response = await fetchImpl(targetUrl.toString(), init);
       if (!controller?.signal?.aborted) {
-        absorbCookies(jar, response);
+        absorbCookies(session.jar, response);
       }
       return response;
     } catch (err) {
@@ -317,10 +335,11 @@ export function createAdminOltClient(options = {}) {
     return parsed;
   }
 
-  function classifyAuthOrExpiry(res, actionLabel, startedAt) {
+  function classifyAuthOrExpiry(res, actionLabel, startedAt, session) {
     const status = Number(res?.status ?? 0);
     if (status === 203) {
-      clearSession();
+      clearCallSession(session);
+      invalidateSharedSession();
       logEvent('error', {
         action: actionLabel,
         status,
@@ -336,11 +355,12 @@ export function createAdminOltClient(options = {}) {
     return 'ok';
   }
 
-  async function login() {
-    clearSession();
+  async function login(session) {
+    clearCallSession(session);
+    invalidateSharedSession();
     const startedAt = now();
 
-    const loginPageRes = await rawRequest('/accounts/login/', { method: 'GET' });
+    const loginPageRes = await rawRequest('/accounts/login/', { method: 'GET', session });
     if (loginPageRes.status === 203 || loginPageRes.status === 401) {
       throw new HttpError(502, 'AdminOLT rechazó la autenticación', 'ADMINOLT_AUTH_ERROR');
     }
@@ -366,10 +386,12 @@ export function createAdminOltClient(options = {}) {
         password,
         remember: 'on',
       },
+      session,
     });
 
-    if (loginPostRes.status === 203 || loginPostRes.status === 401 || !jar.has('sessionid')) {
-      clearSession();
+    if (loginPostRes.status === 203 || loginPostRes.status === 401 || !session.jar.has('sessionid')) {
+      clearCallSession(session);
+      invalidateSharedSession();
       logEvent('error', {
         action: 'accounts.login',
         status: Number(loginPostRes?.status ?? 0),
@@ -387,7 +409,8 @@ export function createAdminOltClient(options = {}) {
     const rawLocation = cleanStr(loginPostRes.headers?.get?.('location')) || '/profile/validation-permission/';
     const resolvedLocation = resolveSameOriginNonLoginRedirect(rawLocation, baseUrl, baseOrigin);
     if (!resolvedLocation) {
-      clearSession();
+      clearCallSession(session);
+      invalidateSharedSession();
       throw new HttpError(
         502,
         'No se pudo autenticar en AdminOLT con las credenciales configuradas',
@@ -400,10 +423,12 @@ export function createAdminOltClient(options = {}) {
       headers: {
         Referer: `${baseUrl}/accounts/login/`,
       },
+      session,
     });
     const validationStatus = Number(validationRes?.status ?? 0);
     if (validationStatus === 203 || validationStatus === 401 || validationStatus === 403) {
-      clearSession();
+      clearCallSession(session);
+      invalidateSharedSession();
       throw new HttpError(
         502,
         'No se pudo validar la sesión en AdminOLT',
@@ -413,7 +438,8 @@ export function createAdminOltClient(options = {}) {
     if (validationStatus >= 300 && validationStatus < 400) {
       const validationLocation = validationRes.headers?.get?.('location');
       if (!resolveSameOriginNonLoginRedirect(validationLocation, baseUrl, baseOrigin)) {
-        clearSession();
+        clearCallSession(session);
+        invalidateSharedSession();
         throw new HttpError(
           502,
           'No se pudo validar la sesión en AdminOLT',
@@ -421,12 +447,15 @@ export function createAdminOltClient(options = {}) {
         );
       }
     } else if (!validationRes.ok) {
-      clearSession();
+      clearCallSession(session);
+      invalidateSharedSession();
       throw new HttpError(502, 'Error al validar la sesión en AdminOLT', 'ADMINOLT_UPSTREAM_ERROR');
     }
 
-    authenticatedAt = now();
-    lastActivityAt = authenticatedAt;
+    session.authenticatedAt = now();
+    session.lastActivityAt = session.authenticatedAt;
+    session.loginGeneration += 1;
+    commitCallSession(session);
     logEvent('info', {
       action: 'accounts.login',
       status: Number(validationRes.status ?? 200),
@@ -435,42 +464,79 @@ export function createAdminOltClient(options = {}) {
     });
   }
 
-  function hasActiveSession() {
-    const latestActivity = Math.max(authenticatedAt, lastActivityAt);
-    return authenticatedAt > 0 && jar.has('sessionid') && now() - latestActivity < sessionTtlMs;
+  function hasActiveSession(session) {
+    const latestActivity = Math.max(session.authenticatedAt, session.lastActivityAt);
+    return (
+      session.authenticatedAt > 0 &&
+      session.jar.has('sessionid') &&
+      now() - latestActivity < sessionTtlMs
+    );
   }
 
-  async function ensureSession() {
-    if (!hasActiveSession()) {
-      await login();
+  async function ensureSession(session) {
+    if (hasActiveSession(session)) {
+      return;
+    }
+    if (session.reloginPromise) {
+      await session.reloginPromise;
+      return;
+    }
+    const pending = login(session);
+    session.reloginPromise = pending;
+    try {
+      await pending;
+    } finally {
+      if (session.reloginPromise === pending) {
+        session.reloginPromise = null;
+      }
     }
   }
 
-  async function withSessionRetry(operation, reloginState = { used: false }) {
-    await ensureSession();
+  async function withSessionRetry(operation, session) {
+    await ensureSession(session);
+    const genBefore = session.loginGeneration;
     const first = await operation();
     if (!first.expired) {
+      commitCallSession(session);
       return first.value;
     }
 
-    if (reloginState.used) {
-      clearSession();
+    if (session.loginGeneration > genBefore && session.jar.has('sessionid')) {
+      // Another parallel call in this same request already refreshed the session.
+    } else if (session.reloginPromise) {
+      await session.reloginPromise;
+    } else if (session.reloginUsed) {
+      clearCallSession(session);
+      invalidateSharedSession();
       throw new HttpError(502, 'La sesión de AdminOLT expiró', 'ADMINOLT_AUTH_ERROR');
+    } else {
+      session.reloginUsed = true;
+      const pending = (async () => {
+        clearCallSession(session);
+        invalidateSharedSession();
+        await login(session);
+      })();
+      session.reloginPromise = pending;
+      try {
+        await pending;
+      } finally {
+        if (session.reloginPromise === pending) {
+          session.reloginPromise = null;
+        }
+      }
     }
-
-    reloginState.used = true;
-    clearSession();
-    await login();
 
     const second = await operation();
     if (second.expired) {
-      clearSession();
+      clearCallSession(session);
+      invalidateSharedSession();
       throw new HttpError(502, 'La sesión de AdminOLT expiró', 'ADMINOLT_AUTH_ERROR');
     }
+    commitCallSession(session);
     return second.value;
   }
 
-  async function fetchOltCatalog(reloginState) {
+  async function fetchOltCatalog(session) {
     return withSessionRetry(async () => {
       const startedAt = now();
       const res = await rawRequest('/olt/list/json/', {
@@ -479,9 +545,10 @@ export function createAdminOltClient(options = {}) {
           Referer: `${baseUrl}/olt/list/`,
           'X-Requested-With': 'XMLHttpRequest',
         },
+        session,
       });
 
-      if (classifyAuthOrExpiry(res, 'olt.list.json', startedAt) === 'expired') {
+      if (classifyAuthOrExpiry(res, 'olt.list.json', startedAt, session) === 'expired') {
         return { expired: true, value: null };
       }
 
@@ -505,7 +572,7 @@ export function createAdminOltClient(options = {}) {
         (entry) => entry && typeof entry === 'object' && isExcludedOltName(entry.name)
       ).length;
       const monitoredCatalog = filterMonitoredOlts(rawList);
-      lastActivityAt = now();
+      session.lastActivityAt = now();
       logEvent('info', {
         action: 'olt.list.json',
         status: Number(res.status ?? 200),
@@ -518,7 +585,7 @@ export function createAdminOltClient(options = {}) {
         expired: false,
         value: { monitoredCatalog, excludedCount },
       };
-    }, reloginState);
+    }, session);
   }
 
   function absorbCachedStatuses(liveStatusById, cached, monitoredIds) {
@@ -536,7 +603,7 @@ export function createAdminOltClient(options = {}) {
     }
   }
 
-  async function fetchLiveOltStatusesOnce(monitoredIds) {
+  async function fetchLiveOltStatusesOnce(monitoredIds, session) {
     const startedAt = now();
     const room = `olt-list-${uuidFactory()}`;
     const wsUrl = `${wsBase}/ws/channel/${room}/`;
@@ -685,12 +752,13 @@ export function createAdminOltClient(options = {}) {
                 'X-Requested-With': 'XMLHttpRequest',
               },
               signal: refreshController?.signal ?? null,
+              session,
             }
           );
 
           if (settled || refreshController?.signal?.aborted) return;
 
-          if (classifyAuthOrExpiry(res, 'olt.list-v2.refresh', refreshStartedAt) === 'expired') {
+          if (classifyAuthOrExpiry(res, 'olt.list-v2.refresh', refreshStartedAt, session) === 'expired') {
             settleExpired();
             return;
           }
@@ -700,7 +768,7 @@ export function createAdminOltClient(options = {}) {
             throw new HttpError(502, 'AdminOLT devolvió una respuesta inesperada', 'ADMINOLT_CONTRACT_ERROR');
           }
           absorbCachedStatuses(liveStatusById, body?.cached, monitoredIds);
-          lastActivityAt = now();
+          session.lastActivityAt = now();
 
           if (liveStatusById.size >= monitoredIds.size) {
             settleSuccess();
@@ -718,20 +786,20 @@ export function createAdminOltClient(options = {}) {
     });
   }
 
-  async function fetchLiveOltStatuses(monitoredIds, reloginState) {
+  async function fetchLiveOltStatuses(monitoredIds, session) {
     if (monitoredIds.size === 0) {
       return new Map();
     }
-    return withSessionRetry(() => fetchLiveOltStatusesOnce(monitoredIds), reloginState);
+    return withSessionRetry(() => fetchLiveOltStatusesOnce(monitoredIds, session), session);
   }
 
-  async function fetchHubOnu(target, reloginState) {
+  async function fetchHubOnu(target, session) {
     return withSessionRetry(async () => {
       const startedAt = now();
       const res = await rawRequest('/onu/list/authorized-columns-v2/', {
         method: 'POST',
         headers: {
-          'X-CSRFToken': jar.get('csrftoken') || '',
+          'X-CSRFToken': session.jar.get('csrftoken') || '',
           Referer: `${baseUrl}/onu/list/authorized/`,
           Origin: baseUrl,
           'X-Requested-With': 'XMLHttpRequest',
@@ -743,9 +811,10 @@ export function createAdminOltClient(options = {}) {
           'search[value]': target.sourceName,
           'search[regex]': 'false',
         },
+        session,
       });
 
-      if (classifyAuthOrExpiry(res, 'onu.authorized-columns-v2', startedAt) === 'expired') {
+      if (classifyAuthOrExpiry(res, 'onu.authorized-columns-v2', startedAt, session) === 'expired') {
         return { expired: true, value: null };
       }
 
@@ -756,7 +825,7 @@ export function createAdminOltClient(options = {}) {
 
       const matched = findExactHubOnuRow(body.data, target.sourceName);
 
-      lastActivityAt = now();
+      session.lastActivityAt = now();
       logEvent('info', {
         action: 'onu.authorized-columns-v2',
         status: Number(res.status ?? 200),
@@ -769,24 +838,22 @@ export function createAdminOltClient(options = {}) {
         expired: false,
         value: normalizeHubOnuEntry(target, matched),
       };
-    }, reloginState);
+    }, session);
   }
 
-  async function fetchFreshSnapshot() {
-    const reloginState = { used: false };
-    const { monitoredCatalog, excludedCount } = await fetchOltCatalog(reloginState);
+  async function fetchFreshSnapshot(session) {
+    const { monitoredCatalog, excludedCount } = await fetchOltCatalog(session);
     const monitoredIds = new Set(
       monitoredCatalog.map((olt) => Number(olt.id)).filter((id) => Number.isFinite(id) && id > 0)
     );
-    const liveStatusById = await fetchLiveOltStatuses(monitoredIds, reloginState);
+    const liveStatusById = await fetchLiveOltStatuses(monitoredIds, session);
     const olts = monitoredCatalog.map((rawOlt) =>
       normalizeOltEntry(rawOlt, liveStatusById.get(Number(rawOlt.id)) || null)
     );
 
-    const hubOnus = [];
-    for (const target of MONITORED_HUB_ONUS) {
-      hubOnus.push(await fetchHubOnu(target, reloginState));
-    }
+    const hubOnus = await Promise.all(
+      MONITORED_HUB_ONUS.map((target) => fetchHubOnu(target, session))
+    );
 
     const snapshot = {
       olts,
@@ -807,66 +874,49 @@ export function createAdminOltClient(options = {}) {
       return { ...snapshotCache, fromCache: true };
     }
 
-    if (inFlightRefresh) {
-      return inFlightRefresh;
-    }
-
-    const promise = runSerialized(async () => {
-      if (!forceRefresh && snapshotCache && now() - snapshotAt < cacheTtlMs) {
-        return { ...snapshotCache, fromCache: true };
-      }
-      return fetchFreshSnapshot();
-    });
-
-    inFlightRefresh = promise;
-    try {
-      return await promise;
-    } finally {
-      if (inFlightRefresh === promise) {
-        inFlightRefresh = null;
-      }
-    }
+    const session = createCallSession();
+    return fetchFreshSnapshot(session);
   }
 
   async function keepAlive() {
     assertConfigured();
 
-    return runSerialized(async () =>
-      withSessionRetry(async () => {
-        const startedAt = now();
-        const res = await rawRequest('/api/onu/get-onu-dashboard-stats/', {
-          method: 'GET',
-          headers: {
-            Referer: `${baseUrl}/`,
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-        });
+    const session = createCallSession();
+    return withSessionRetry(async () => {
+      const startedAt = now();
+      const res = await rawRequest('/api/onu/get-onu-dashboard-stats/', {
+        method: 'GET',
+        headers: {
+          Referer: `${baseUrl}/`,
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        session,
+      });
 
-        if (classifyAuthOrExpiry(res, 'api.onu.dashboard-stats', startedAt) === 'expired') {
-          return { expired: true, value: null };
-        }
+      if (classifyAuthOrExpiry(res, 'api.onu.dashboard-stats', startedAt, session) === 'expired') {
+        return { expired: true, value: null };
+      }
 
-        await parseJsonBody(res, 'api.onu.dashboard-stats', startedAt);
-        if (!res.ok) {
-          throw new HttpError(502, 'AdminOLT devolvió una respuesta inesperada', 'ADMINOLT_CONTRACT_ERROR');
-        }
-        lastActivityAt = now();
-        logEvent('info', {
-          action: 'api.onu.dashboard-stats',
-          status: Number(res.status ?? 200),
+      await parseJsonBody(res, 'api.onu.dashboard-stats', startedAt);
+      if (!res.ok) {
+        throw new HttpError(502, 'AdminOLT devolvió una respuesta inesperada', 'ADMINOLT_CONTRACT_ERROR');
+      }
+      session.lastActivityAt = now();
+      logEvent('info', {
+        action: 'api.onu.dashboard-stats',
+        status: Number(res.status ?? 200),
+        ok: true,
+        durationMs: Math.max(0, now() - startedAt),
+      });
+
+      return {
+        expired: false,
+        value: {
           ok: true,
-          durationMs: Math.max(0, now() - startedAt),
-        });
-
-        return {
-          expired: false,
-          value: {
-            ok: true,
-            checkedAt: new Date(now()).toISOString(),
-          },
-        };
-      })
-    );
+          checkedAt: new Date(now()).toISOString(),
+        },
+      };
+    }, session);
   }
 
   return {

@@ -481,4 +481,62 @@ describe('AdminOLT status route, D1 state tracking, Web Push broadcast, and 1-mi
       close();
     }
   });
+
+  it('serves GET /api/adminolt/status from D1 after scheduled() saves a fresh snapshot and bypasses D1 on ?refresh=1', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const fetchCalls = [];
+    const freshSnapshot = () => ({
+      ...makeSnapshot(),
+      fetchedAt: new Date().toISOString(),
+      fromCache: false,
+    });
+
+    const env = {
+      DB: db,
+      CORS_ALLOWED_ORIGINS: '*',
+      PUSH_SENDER: async () => ({ ok: true, status: 201, expired: false }),
+      ADMINOLT_CLIENT: {
+        async fetchMonitorSnapshot(opts = {}) {
+          fetchCalls.push(Boolean(opts.forceRefresh));
+          return freshSnapshot();
+        },
+        async keepAlive() {
+          return { ok: true };
+        },
+      },
+      SAE_CLIENT: {
+        async keepAlive() {
+          return { ok: true };
+        },
+      },
+    };
+
+    try {
+      const waited = [];
+      await worker.scheduled(
+        { cron: '*/1 * * * *', scheduledTime: 3 * 60_000 },
+        env,
+        { waitUntil: (p) => waited.push(p) }
+      );
+      await Promise.all(waited);
+      assert.deepEqual(fetchCalls, [true]);
+
+      // GET /api/adminolt/status should read directly from D1 without calling ADMINOLT_CLIENT
+      const cachedRes = await worker.fetch(makeRequest('/api/adminolt/status'), env);
+      assert.equal(cachedRes.status, 200);
+      const cachedBody = await cachedRes.json();
+      assert.equal(cachedBody.fromCache, true);
+      assert.equal(cachedBody.data.olts.length, 2);
+      assert.deepEqual(fetchCalls, [true]);
+
+      // GET /api/adminolt/status?refresh=1 bypasses D1 and refreshes live
+      const liveRes = await worker.fetch(makeRequest('/api/adminolt/status?refresh=1'), env);
+      assert.equal(liveRes.status, 200);
+      const liveBody = await liveRes.json();
+      assert.equal(liveBody.fromCache, false);
+      assert.deepEqual(fetchCalls, [true, true]);
+    } finally {
+      close();
+    }
+  });
 });

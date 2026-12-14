@@ -296,6 +296,7 @@ describe('worker/router and worker/index integration', () => {
     assert.equal(body.returnedCount, 1);
     assert.equal(body.truncated, false);
     assert.equal(body.fromCache, false);
+    assert.equal(body.queriedAt, '2026-12-11T18:00:00.000Z');
     assert.equal(body.data.length, 1);
     assert.equal(body.data[0].nroOrden, 'WM1001');
     assert.deepEqual(calls[0], { forceRefresh: false });

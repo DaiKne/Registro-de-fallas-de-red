@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { HttpError } from './errors.js';
+import { isNocRelevantOrder } from '../js/domain/nocOrders.js';
 
 const DEFAULT_BASE_URL = 'https://fibextelecom.saeplus.com';
 const DEFAULT_EMPRESA = 'wave';
@@ -8,6 +9,9 @@ const DEFAULT_CAMPOS_TTL_MS = 600_000;
 const DEFAULT_CACHE_TTL_MS = 45_000;
 const DEFAULT_TIMEOUT_MS = 20_000;
 const DEFAULT_MAX_LENGTH = 500;
+const DEFAULT_MAX_ENRICH_PER_FETCH = 25;
+const CREATION_CACHE_MAX_SIZE = 500;
+const FUTURE_CLOCK_SKEW_TOLERANCE_MS = 5 * 60_000;
 
 const ALLOWED_PATHS = new Set([
   '/',
@@ -20,6 +24,7 @@ const ALLOWED_CONTROLADOR_ACTIONS = new Set([
   'Seguridad.iniciar_sesion',
   'Seguridad.session_activa',
   'ordenes_tecnicos.cargar_campos_listado',
+  'ordenes_tecnicos.buscar_id_ordenes_tecnicos',
 ]);
 
 const ALLOWED_DATATABLE_ACTIONS = new Set([
@@ -140,100 +145,152 @@ function parseElapsedMinutesFromText(raw) {
   return null;
 }
 
-function hasExplicitMinutes(raw) {
-  const clean = normalizeElapsedText(raw);
-  if (!clean) return false;
-  if (/^\d{1,3}:\d{2}(?::\d{2})?$/.test(clean)) return true;
-  return /\d\s*(?:min|seg|m(?![a-z]))/.test(clean);
-}
+function parseTimeParts(rawTime) {
+  const clean = cleanStr(rawTime);
+  if (!clean) return null;
+  const match = clean.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?(?:\s*([AaPp])\.?\s*[Mm]\.?)?$/);
+  if (!match) return null;
 
-function computeElapsedMinutesFromCreation(fechaOrden, horaOrden, nowMs) {
-  const dateRaw = cleanStr(fechaOrden);
-  if (!dateRaw) return null;
+  let hour = Number(match[1]);
+  const minute = Number(match[2]);
+  const second = match[3] !== undefined ? Number(match[3]) : 0;
+  const meridiem = match[4] ? match[4].toUpperCase() : '';
 
-  let year;
-  let month;
-  let day;
-  let hour;
-  let minute;
-  let second = 0;
-
-  const fullDmy = dateRaw.match(/^(\d{2})\/(\d{2})\/(\d{4})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-  const fullYmd = dateRaw.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-
-  if (fullDmy) {
-    day = Number(fullDmy[1]);
-    month = Number(fullDmy[2]);
-    year = Number(fullDmy[3]);
-    hour = Number(fullDmy[4]);
-    minute = Number(fullDmy[5]);
-    second = fullDmy[6] !== undefined ? Number(fullDmy[6]) : 0;
-  } else if (fullYmd) {
-    year = Number(fullYmd[1]);
-    month = Number(fullYmd[2]);
-    day = Number(fullYmd[3]);
-    hour = Number(fullYmd[4]);
-    minute = Number(fullYmd[5]);
-    second = fullYmd[6] !== undefined ? Number(fullYmd[6]) : 0;
-  } else {
-    const horaRaw = cleanStr(horaOrden);
-    const timeMatch = horaRaw.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
-    if (!timeMatch) return null;
-    hour = Number(timeMatch[1]);
-    minute = Number(timeMatch[2]);
-    second = timeMatch[3] !== undefined ? Number(timeMatch[3]) : 0;
-
-    const dmy = dateRaw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-    const ymd = dateRaw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-    if (dmy) {
-      day = Number(dmy[1]);
-      month = Number(dmy[2]);
-      year = Number(dmy[3]);
-    } else if (ymd) {
-      year = Number(ymd[1]);
-      month = Number(ymd[2]);
-      day = Number(ymd[3]);
+  if (meridiem) {
+    if (hour < 1 || hour > 12) return null;
+    if (meridiem === 'A') {
+      hour = hour === 12 ? 0 : hour;
     } else {
-      return null;
+      hour = hour === 12 ? 12 : hour + 12;
     }
-  }
-
-  if (
-    month < 1 ||
-    month > 12 ||
-    day < 1 ||
-    day > 31 ||
-    hour < 0 ||
-    hour > 23 ||
-    minute < 0 ||
-    minute > 59 ||
-    second < 0 ||
-    second > 59
-  ) {
+  } else if (hour < 0 || hour > 23) {
     return null;
   }
 
-  const createdMs = Date.UTC(year, month - 1, day, hour, minute, second) + 4 * 3600 * 1000;
-  if (!Number.isFinite(createdMs)) return null;
-  const diffMin = Math.floor((nowMs - createdMs) / 60000);
-  return diffMin >= 0 ? diffMin : null;
+  if (minute < 0 || minute > 59 || second < 0 || second > 59) {
+    return null;
+  }
+
+  return { hour, minute, second };
+}
+
+function parseDateParts(rawDate) {
+  const clean = cleanStr(rawDate);
+  if (!clean) return null;
+  const dmy = clean.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  const ymd = clean.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  let year;
+  let month;
+  let day;
+  if (dmy) {
+    day = Number(dmy[1]);
+    month = Number(dmy[2]);
+    year = Number(dmy[3]);
+  } else if (ymd) {
+    year = Number(ymd[1]);
+    month = Number(ymd[2]);
+    day = Number(ymd[3]);
+  } else {
+    return null;
+  }
+
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return { year, month, day };
+}
+
+function pad2(value) {
+  return String(value).padStart(2, '0');
+}
+
+/**
+ * Parses an order's creation date and time (America/Caracas, UTC-4) into epoch ms, ISO UTC, and 24h HH:MM:SS.
+ */
+export function parseOrderCreationTimestamp(fechaOrden, horaOrden = '') {
+  const dateRaw = cleanStr(fechaOrden);
+  if (!dateRaw) return null;
+
+  let dateParts = null;
+  let timeParts = null;
+
+  const fullDmy = dateRaw.match(/^(\d{2}\/\d{2}\/\d{4})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/);
+  const fullYmd = dateRaw.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp]\.?\s*[Mm]\.?)?)$/);
+
+  if (fullDmy) {
+    dateParts = parseDateParts(fullDmy[1]);
+    timeParts = parseTimeParts(fullDmy[2]);
+  } else if (fullYmd) {
+    dateParts = parseDateParts(fullYmd[1]);
+    timeParts = parseTimeParts(fullYmd[2]);
+  } else {
+    dateParts = parseDateParts(dateRaw);
+    timeParts = parseTimeParts(horaOrden);
+  }
+
+  if (!dateParts || !timeParts) return null;
+
+  const createdAtMs =
+    Date.UTC(
+      dateParts.year,
+      dateParts.month - 1,
+      dateParts.day,
+      timeParts.hour,
+      timeParts.minute,
+      timeParts.second
+    ) +
+    4 * 3600 * 1000;
+
+  if (!Number.isFinite(createdAtMs)) return null;
+
+  return {
+    createdAtMs,
+    createdAtIso: new Date(createdAtMs).toISOString(),
+    horaOrden: `${pad2(timeParts.hour)}:${pad2(timeParts.minute)}:${pad2(timeParts.second)}`,
+  };
+}
+
+function computeElapsedMinutesFromTimestamp(createdAtMs, nowMs) {
+  if (!Number.isFinite(createdAtMs) || !Number.isFinite(nowMs)) return null;
+  const diffMs = nowMs - createdAtMs;
+  if (diffMs >= 0) {
+    return Math.floor(diffMs / 60000);
+  }
+  if (diffMs >= -FUTURE_CLOCK_SKEW_TOLERANCE_MS) {
+    return 0;
+  }
+  return null;
 }
 
 function resolveElapsedAndSla(rawRow, colorSla, nowMs = Date.now()) {
   const rawElapsed = cleanStr(rawRow.tiempo_transcurrido);
-  let parsed = parseElapsedMinutesFromText(rawElapsed);
+  const rawHora = cleanStr(rawRow.hora_emi || rawRow.hora_orden || rawRow.hora_creacion);
+  const creation = parseOrderCreationTimestamp(rawRow.fecha_orden, rawHora);
+  const fromCreation = creation
+    ? computeElapsedMinutesFromTimestamp(creation.createdAtMs, nowMs)
+    : null;
 
-  if (parsed === null || (!hasExplicitMinutes(rawElapsed) && parsed === 0)) {
-    const fromCreation = computeElapsedMinutesFromCreation(
-      cleanStr(rawRow.fecha_orden),
-      cleanStr(rawRow.hora_orden),
-      nowMs
-    );
-    if (fromCreation !== null) {
-      parsed = fromCreation;
-    }
+  if (fromCreation !== null) {
+    const slaInfo =
+      fromCreation >= SAE_EXPIRED_THRESHOLD_MINUTES
+        ? { code: 'danger', label: 'Vencida' }
+        : { code: 'ok', label: 'Con tiempo' };
+    return {
+      tiempoTranscurrido: `${fromCreation} min`,
+      sla: slaInfo.code,
+      slaLabel: slaInfo.label,
+      horaOrden: creation.horaOrden,
+      createdAt: creation.createdAtIso,
+    };
   }
 
+  const parsed = parseElapsedMinutesFromText(rawElapsed);
   if (parsed !== null) {
     const wholeMinutes = Math.max(0, Math.floor(parsed));
     const slaInfo =
@@ -244,6 +301,8 @@ function resolveElapsedAndSla(rawRow, colorSla, nowMs = Date.now()) {
       tiempoTranscurrido: `${wholeMinutes} min`,
       sla: slaInfo.code,
       slaLabel: slaInfo.label,
+      horaOrden: creation?.horaOrden || '',
+      createdAt: creation?.createdAtIso || '',
     };
   }
 
@@ -251,6 +310,35 @@ function resolveElapsedAndSla(rawRow, colorSla, nowMs = Date.now()) {
     tiempoTranscurrido: rawElapsed,
     sla: colorSla.code,
     slaLabel: colorSla.label,
+    horaOrden: creation?.horaOrden || '',
+    createdAt: creation?.createdAtIso || '',
+  };
+}
+
+function recalculateOrderElapsed(order, nowMs) {
+  if (!order || typeof order !== 'object' || !order.createdAt) return order;
+  const createdAtMs = Date.parse(order.createdAt);
+  const minutes = computeElapsedMinutesFromTimestamp(createdAtMs, nowMs);
+  if (minutes === null) return order;
+
+  const isExpired = minutes >= SAE_EXPIRED_THRESHOLD_MINUTES;
+  return {
+    ...order,
+    tiempoTranscurrido: `${minutes} min`,
+    sla: isExpired ? 'danger' : 'ok',
+    slaLabel: isExpired ? 'Vencida' : 'Con tiempo',
+  };
+}
+
+function recalculateSnapshotAt(snapshot, nowMs) {
+  if (!snapshot || typeof snapshot !== 'object') return snapshot;
+  const orders = Array.isArray(snapshot.orders)
+    ? snapshot.orders.map((order) => recalculateOrderElapsed(order, nowMs))
+    : [];
+  return {
+    ...snapshot,
+    orders,
+    queriedAt: new Date(nowMs).toISOString(),
   };
 }
 
@@ -260,7 +348,11 @@ function resolveElapsedAndSla(rawRow, colorSla, nowMs = Date.now()) {
 export function normalizeSaeOrder(raw, nowMs = Date.now()) {
   const row = raw && typeof raw === 'object' ? raw : {};
   const colorSla = parseSlaFromColor(row.color);
-  const { tiempoTranscurrido, sla, slaLabel } = resolveElapsedAndSla(row, colorSla, nowMs);
+  const { tiempoTranscurrido, sla, slaLabel, horaOrden, createdAt } = resolveElapsedAndSla(
+    row,
+    colorSla,
+    nowMs
+  );
 
   return {
     idOrden: cleanStr(row.id_orden),
@@ -271,6 +363,8 @@ export function normalizeSaeOrder(raw, nowMs = Date.now()) {
     tipoOrden: cleanStr(row.nombre_tipo_orden),
     detalleTipoOrden: cleanStr(row.nombre_det_orden),
     fechaOrden: cleanStr(row.fecha_orden),
+    horaOrden,
+    createdAt,
     fechaCompromiso: cleanStr(row.fecha_compromiso),
     observacion: cleanStr(row.detalle_orden),
     franquicia: cleanStr(row.nombre_franq),
@@ -310,38 +404,59 @@ export function createSaePlusClient(options = {}) {
   const cacheTtlMs = Number(options.cacheTtlMs) || DEFAULT_CACHE_TTL_MS;
   const timeoutMs = Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS;
   const maxLength = Number(options.maxLength) || DEFAULT_MAX_LENGTH;
+  const maxEnrichPerFetch =
+    options.maxEnrichPerFetch !== undefined
+      ? Math.max(0, Number(options.maxEnrichPerFetch) || 0)
+      : DEFAULT_MAX_ENRICH_PER_FETCH;
 
-  const jar = new Map();
+  const sharedCookies = new Map();
+  const creationCache = new Map();
   let authenticatedAt = 0;
   let lastActivityAt = 0;
   let cachedCampos = null;
   let cachedCamposAt = 0;
   let snapshotCache = null;
   let snapshotAt = 0;
-  let inFlightRefresh = null;
-  let mutexQueue = Promise.resolve();
 
-  function clearSession() {
-    jar.clear();
+  function createCallSession() {
+    return {
+      jar: new Map(sharedCookies),
+      authenticatedAt,
+      lastActivityAt,
+    };
+  }
+
+  function clearCallSession(session) {
+    session.jar.clear();
+    session.authenticatedAt = 0;
+    session.lastActivityAt = 0;
+  }
+
+  function invalidateSharedSession() {
+    sharedCookies.clear();
     authenticatedAt = 0;
     lastActivityAt = 0;
   }
 
+  function commitCallSession(session) {
+    sharedCookies.clear();
+    for (const [k, v] of session.jar.entries()) {
+      sharedCookies.set(k, v);
+    }
+    authenticatedAt = session.authenticatedAt;
+    lastActivityAt = session.lastActivityAt;
+  }
+
   function clearState() {
-    clearSession();
+    invalidateSharedSession();
+    creationCache.clear();
     cachedCampos = null;
     cachedCamposAt = 0;
     snapshotCache = null;
     snapshotAt = 0;
   }
 
-  function runSerialized(fn) {
-    const next = mutexQueue.then(fn, fn);
-    mutexQueue = next.catch(() => {});
-    return next;
-  }
-
-  async function rawRequest(path, { method = 'GET', form = null } = {}) {
+  async function rawRequest(path, { method = 'GET', form = null, session } = {}) {
     if (!ALLOWED_PATHS.has(path)) {
       throw new HttpError(500, 'Ruta SaePlus no autorizada', 'SAE_ALLOWLIST_ERROR');
     }
@@ -351,7 +466,7 @@ export function createSaePlusClient(options = {}) {
     const headers = {
       Referer: `${baseUrl}/`,
     };
-    const cookieStr = serializeCookies(jar);
+    const cookieStr = serializeCookies(session.jar);
     if (cookieStr) {
       headers.Cookie = cookieStr;
     }
@@ -365,15 +480,15 @@ export function createSaePlusClient(options = {}) {
     if (method === 'POST') {
       headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
       headers['X-Requested-With'] = 'XMLHttpRequest';
-      if (jar.has('XSRF-TOKEN')) {
-        headers['X-CSRF-Token'] = jar.get('XSRF-TOKEN');
+      if (session.jar.has('XSRF-TOKEN')) {
+        headers['X-CSRF-Token'] = session.jar.get('XSRF-TOKEN');
       }
       init.body = new URLSearchParams(form || {}).toString();
     }
 
     try {
       const response = await fetchImpl(`${baseUrl}${path}`, init);
-      absorbCookies(jar, response);
+      absorbCookies(session.jar, response);
       return response;
     } catch (err) {
       if (err?.name === 'AbortError') {
@@ -429,7 +544,7 @@ export function createSaePlusClient(options = {}) {
     );
   }
 
-  async function callControladorWithStatus(clase, accion, datos) {
+  async function callControladorWithStatus(clase, accion, datos, session) {
     const key = `${clase}.${accion}`;
     if (!ALLOWED_CONTROLADOR_ACTIONS.has(key)) {
       throw new HttpError(500, 'Acción SaePlus no autorizada', 'SAE_ALLOWLIST_ERROR');
@@ -440,6 +555,7 @@ export function createSaePlusClient(options = {}) {
       form: {
         parametros: JSON.stringify([{ clase, accion, datos }]),
       },
+      session,
     });
     const status = Number(res?.status ?? 200);
     const ok = Boolean(res?.ok);
@@ -451,17 +567,17 @@ export function createSaePlusClient(options = {}) {
       durationMs: Math.max(0, now() - startedAt),
     });
     if (ok && key !== 'Seguridad.iniciar_sesion' && body.success && body.retorno !== false) {
-      lastActivityAt = now();
+      session.lastActivityAt = now();
     }
     return { status, ok, body };
   }
 
-  async function callControlador(clase, accion, datos) {
-    const { body } = await callControladorWithStatus(clase, accion, datos);
+  async function callControlador(clase, accion, datos, session) {
+    const { body } = await callControladorWithStatus(clase, accion, datos, session);
     return body;
   }
 
-  async function callDatatableWithStatus(clase, accion, payload) {
+  async function callDatatableWithStatus(clase, accion, payload, session) {
     const key = `${clase}.${accion}`;
     if (!ALLOWED_DATATABLE_ACTIONS.has(key)) {
       throw new HttpError(500, 'Acción datatable SaePlus no autorizada', 'SAE_ALLOWLIST_ERROR');
@@ -472,6 +588,7 @@ export function createSaePlusClient(options = {}) {
       form: {
         datos: JSON.stringify({ clase, accion, ...payload }),
       },
+      session,
     });
     const status = Number(res?.status ?? 200);
     const ok = Boolean(res?.ok);
@@ -485,18 +602,19 @@ export function createSaePlusClient(options = {}) {
       durationMs: Math.max(0, now() - startedAt),
     });
     if (validData) {
-      lastActivityAt = now();
+      session.lastActivityAt = now();
     }
     return { status, ok, body };
   }
 
-  async function login() {
-    clearSession();
-    const resInit = await rawRequest('/', { method: 'GET' });
+  async function login(session) {
+    clearCallSession(session);
+    invalidateSharedSession();
+    const resInit = await rawRequest('/', { method: 'GET', session });
     if (!resInit?.ok) {
       throw new HttpError(502, 'SaePlus no está disponible en este momento', 'SAE_UPSTREAM_ERROR');
     }
-    if (!jar.has('PHPSESSID')) {
+    if (!session.jar.has('PHPSESSID')) {
       throw new HttpError(502, 'SaePlus no devolvió cookie de sesión', 'SAE_CONTRACT_ERROR');
     }
 
@@ -506,6 +624,7 @@ export function createSaePlusClient(options = {}) {
         'data[accion]': 'cargar_formulario',
         'data[form]': 'login',
       },
+      session,
     });
     if (!resCargador?.ok) {
       throw new HttpError(502, 'Error al cargar formulario de acceso en SaePlus', 'SAE_UPSTREAM_ERROR');
@@ -514,22 +633,28 @@ export function createSaePlusClient(options = {}) {
     const md5Pass = md5Hex(password);
     const sha1Md5Pass = sha1Hex(md5Pass);
 
-    const loginRes = await callControlador('Seguridad', 'iniciar_sesion', {
-      login: user.toUpperCase(),
-      remember_usuario: 'NO',
-      remember_password: 'NO',
-      empresa,
-      pass_key: sha1Md5Pass,
-      v_key: '',
-      hab_dos_pasos: false,
-      code_pass: '',
-      key_to_sms: md5Pass,
-      pass_key2: '',
-      csrf_token: jar.get('XSRF-TOKEN') || '',
-    });
+    const loginRes = await callControlador(
+      'Seguridad',
+      'iniciar_sesion',
+      {
+        login: user.toUpperCase(),
+        remember_usuario: 'NO',
+        remember_password: 'NO',
+        empresa,
+        pass_key: sha1Md5Pass,
+        v_key: '',
+        hab_dos_pasos: false,
+        code_pass: '',
+        key_to_sms: md5Pass,
+        pass_key2: '',
+        csrf_token: session.jar.get('XSRF-TOKEN') || '',
+      },
+      session
+    );
 
-    if (!loginRes.success || !jar.has('id_dispositivo')) {
-      clearSession();
+    if (!loginRes.success || !session.jar.has('id_dispositivo')) {
+      clearCallSession(session);
+      invalidateSharedSession();
       throw new HttpError(
         502,
         'No se pudo autenticar en SaePlus con las credenciales configuradas',
@@ -537,56 +662,65 @@ export function createSaePlusClient(options = {}) {
       );
     }
 
-    authenticatedAt = now();
-    lastActivityAt = authenticatedAt;
+    session.authenticatedAt = now();
+    session.lastActivityAt = session.authenticatedAt;
+    commitCallSession(session);
   }
 
-  function hasActiveSession() {
-    const latestActivity = Math.max(authenticatedAt, lastActivityAt);
+  function hasActiveSession(session) {
+    const latestActivity = Math.max(session.authenticatedAt, session.lastActivityAt);
     return (
-      authenticatedAt > 0 &&
-      jar.has('PHPSESSID') &&
-      jar.has('id_dispositivo') &&
+      session.authenticatedAt > 0 &&
+      session.jar.has('PHPSESSID') &&
+      session.jar.has('id_dispositivo') &&
       now() - latestActivity < sessionTtlMs
     );
   }
 
-  async function ensureSession() {
-    if (!hasActiveSession()) {
-      await login();
+  async function ensureSession(session) {
+    if (!hasActiveSession(session)) {
+      await login(session);
     }
   }
 
-  async function withSessionRetry(operation) {
-    await ensureSession();
+  async function withSessionRetry(operation, session) {
+    await ensureSession(session);
     const first = await operation();
     if (first.expired) {
-      clearSession();
+      clearCallSession(session);
+      invalidateSharedSession();
       cachedCampos = null;
       cachedCamposAt = 0;
-      await login();
+      await login(session);
       const second = await operation();
       if (second.expired) {
-        clearSession();
+        clearCallSession(session);
+        invalidateSharedSession();
         cachedCampos = null;
         cachedCamposAt = 0;
         throw new HttpError(502, 'La sesión de SaePlus expiró', 'SAE_AUTH_ERROR');
       }
+      commitCallSession(session);
       return second.value;
     }
+    commitCallSession(session);
     return first.value;
   }
 
-  async function fetchColumnDefsFromApi() {
+  async function fetchColumnDefsFromApi(session) {
     const cols = await withSessionRetry(async () => {
-      const { status, body } = await callControladorWithStatus('ordenes_tecnicos', 'cargar_campos_listado', {
-        reporte: 'ASIGNAR_IMPRIMIR_ORDEN',
-      });
+      const { status, body } = await callControladorWithStatus(
+        'ordenes_tecnicos',
+        'cargar_campos_listado',
+        { reporte: 'ASIGNAR_IMPRIMIR_ORDEN' },
+        session
+      );
       if (isSessionRejected(status, body)) {
         return { expired: true, value: null };
       }
       if (!body.success || !Array.isArray(body.retorno)) {
-        clearSession();
+        clearCallSession(session);
+        invalidateSharedSession();
         throw new HttpError(502, 'Error al consultar columnas de SaePlus', 'SAE_CONTRACT_ERROR');
       }
       return {
@@ -599,7 +733,7 @@ export function createSaePlusClient(options = {}) {
             tabla: c.tabla_campo ?? c.tabla ?? undefined,
           })),
       };
-    });
+    }, session);
 
     if (cols.length > 0) {
       cachedCampos = cols;
@@ -608,50 +742,165 @@ export function createSaePlusClient(options = {}) {
     return cols;
   }
 
-  async function loadColumnDefs() {
+  async function loadColumnDefs(session) {
     if (cachedCampos && cachedCampos.length > 0 && now() - cachedCamposAt < camposTtlMs) {
       return cachedCampos;
     }
-    return fetchColumnDefsFromApi();
+    return fetchColumnDefsFromApi(session);
   }
 
-  async function fetchFreshOrders() {
-    const dtBody = await withSessionRetry(async () => {
-      const datosTablaC = await loadColumnDefs();
-      const { status, body } = await callDatatableWithStatus('ordenes_tecnicos', 'LitsdoAsiganrImprimirOrden_new', {
-        tipo_fecha: 'ORDEN',
-        desde: '',
-        hasta: '',
-        id_tipo_orden: '',
-        id_det_orden: '',
-        id_gt: '',
-        id_franq: '',
-        id_ciudad: '',
-        id_sector: '',
-        observacion: '',
-        nro_orden: '',
-        id_contrato: '',
-        datos_tabla_c: datosTablaC,
-        draw: 1,
-        start: 0,
-        length: maxLength,
-        search: { value: '', regex: false },
-        order: [],
-        columns: [],
+  function pruneCreationCache(activeIds) {
+    if (creationCache.size <= CREATION_CACHE_MAX_SIZE) return;
+    for (const key of creationCache.keys()) {
+      if (!activeIds.has(key)) {
+        creationCache.delete(key);
+        if (creationCache.size <= CREATION_CACHE_MAX_SIZE) return;
+      }
+    }
+    while (creationCache.size > CREATION_CACHE_MAX_SIZE) {
+      const oldestKey = creationCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      creationCache.delete(oldestKey);
+    }
+  }
+
+  async function enrichRowsWithCreationTime(rows, session) {
+    const list = Array.isArray(rows) ? rows : [];
+    const activeIds = new Set();
+    const enriched = list.map((row) => {
+      if (!row || typeof row !== 'object') return row;
+      const idOrden = cleanStr(row.id_orden);
+      if (idOrden) activeIds.add(idOrden);
+      return { ...row };
+    });
+
+    const candidates = [];
+    for (let idx = 0; idx < enriched.length; idx += 1) {
+      const row = enriched[idx];
+      if (!row || typeof row !== 'object') continue;
+      const inlineHora = cleanStr(row.hora_emi || row.hora_orden || row.hora_creacion);
+      if (parseOrderCreationTimestamp(row.fecha_orden, inlineHora) !== null) {
+        continue;
+      }
+
+      const idOrden = cleanStr(row.id_orden);
+      if (!idOrden) continue;
+
+      const cached = creationCache.get(idOrden);
+      if (cached) {
+        row.hora_emi = cached.horaEmi;
+        if (!cleanStr(row.fecha_orden) && cached.fechaOrden) {
+          row.fecha_orden = cached.fechaOrden;
+        }
+        continue;
+      }
+
+      if (
+        isNocRelevantOrder({
+          grupoTrabajo: row.nombre_grupo,
+          observacion: row.detalle_orden,
+          tipoOrden: row.nombre_tipo_orden,
+          detalleTipoOrden: row.nombre_det_orden,
+        })
+      ) {
+        candidates.push(row);
+      }
+    }
+
+    if (candidates.length > 0 && maxEnrichPerFetch > 0) {
+      candidates.sort((a, b) => {
+        const da = parseDateParts(a.fecha_orden);
+        const db = parseDateParts(b.fecha_orden);
+        const ma = da ? Date.UTC(da.year, da.month - 1, da.day) : -Infinity;
+        const mb = db ? Date.UTC(db.year, db.month - 1, db.day) : -Infinity;
+        return mb - ma;
       });
+
+      const toEnrich = candidates.slice(0, maxEnrichPerFetch);
+      for (const row of toEnrich) {
+        const idOrden = cleanStr(row.id_orden);
+        if (!idOrden) continue;
+        try {
+          const { status, ok, body } = await callControladorWithStatus(
+            'ordenes_tecnicos',
+            'buscar_id_ordenes_tecnicos',
+            { id_orden: idOrden },
+            session
+          );
+          if (isSessionRejected(status, body)) {
+            break;
+          }
+          if (ok && body?.success && Array.isArray(body.retorno) && body.retorno[0]) {
+            const detail = body.retorno[0];
+            const horaEmi = cleanStr(detail.hora_emi || detail.hora_orden);
+            const fechaOrd = cleanStr(detail.fecha_orden || row.fecha_orden);
+            if (horaEmi) {
+              creationCache.set(idOrden, { fechaOrden: fechaOrd, horaEmi });
+              row.hora_emi = horaEmi;
+              if (!cleanStr(row.fecha_orden) && fechaOrd) {
+                row.fecha_orden = fechaOrd;
+              }
+            }
+          }
+        } catch (err) {
+          logEvent('warn', {
+            action: 'ordenes_tecnicos.buscar_id_ordenes_tecnicos',
+            ok: false,
+            code: err?.code || 'SAE_ENRICH_ERROR',
+          });
+        }
+      }
+    }
+
+    pruneCreationCache(activeIds);
+    return enriched;
+  }
+
+  async function fetchFreshOrders(session) {
+    const dtBody = await withSessionRetry(async () => {
+      const datosTablaC = await loadColumnDefs(session);
+      const { status, body } = await callDatatableWithStatus(
+        'ordenes_tecnicos',
+        'LitsdoAsiganrImprimirOrden_new',
+        {
+          tipo_fecha: 'ORDEN',
+          desde: '',
+          hasta: '',
+          id_tipo_orden: '',
+          id_det_orden: '',
+          id_gt: '',
+          id_franq: '',
+          id_ciudad: '',
+          id_sector: '',
+          observacion: '',
+          nro_orden: '',
+          id_contrato: '',
+          datos_tabla_c: datosTablaC,
+          draw: 1,
+          start: 0,
+          length: maxLength,
+          search: { value: '', regex: false },
+          order: [],
+          columns: [],
+        },
+        session
+      );
 
       if (isDatatableError(status, body)) {
         return { expired: true, value: null };
       }
       if (!Array.isArray(body.data)) {
-        clearSession();
+        clearCallSession(session);
+        invalidateSharedSession();
         throw new HttpError(502, 'SaePlus devolvió un listado inválido de órdenes', 'SAE_CONTRACT_ERROR');
       }
       return { expired: false, value: body };
-    });
+    }, session);
 
-    const snapshotNow = now();
-    const orders = dtBody.data.map((row) => normalizeSaeOrder(row, snapshotNow));
+    const enrichedRows = await enrichRowsWithCreationTime(dtBody.data, session);
+    commitCallSession(session);
+    const queryNow = now();
+    const orders = enrichedRows.map((row) => normalizeSaeOrder(row, queryNow));
     const parsedTotal = Number(dtBody.recordsTotal);
     const parsedFiltered = Number(dtBody.recordsFiltered);
     const totalCount = Math.max(
@@ -659,16 +908,18 @@ export function createSaePlusClient(options = {}) {
       Number.isFinite(parsedTotal) ? parsedTotal : 0,
       Number.isFinite(parsedFiltered) ? parsedFiltered : 0
     );
+    const queryIso = new Date(queryNow).toISOString();
     const snapshot = {
       orders,
       totalCount,
       returnedCount: orders.length,
       truncated: totalCount > orders.length,
-      fetchedAt: new Date(now()).toISOString(),
+      fetchedAt: queryIso,
+      queriedAt: queryIso,
     };
 
     snapshotCache = snapshot;
-    snapshotAt = now();
+    snapshotAt = queryNow;
     return { ...snapshot, fromCache: false };
   }
 
@@ -681,29 +932,13 @@ export function createSaePlusClient(options = {}) {
       );
     }
 
-    if (!forceRefresh && snapshotCache && now() - snapshotAt < cacheTtlMs) {
-      return { ...snapshotCache, fromCache: true };
+    const requestNow = now();
+    if (!forceRefresh && snapshotCache && requestNow - snapshotAt < cacheTtlMs) {
+      return { ...recalculateSnapshotAt(snapshotCache, requestNow), fromCache: true };
     }
 
-    if (inFlightRefresh) {
-      return inFlightRefresh;
-    }
-
-    const promise = runSerialized(async () => {
-      if (!forceRefresh && snapshotCache && now() - snapshotAt < cacheTtlMs) {
-        return { ...snapshotCache, fromCache: true };
-      }
-      return fetchFreshOrders();
-    });
-
-    inFlightRefresh = promise;
-    try {
-      return await promise;
-    } finally {
-      if (inFlightRefresh === promise) {
-        inFlightRefresh = null;
-      }
-    }
+    const session = createCallSession();
+    return fetchFreshOrders(session);
   }
 
   async function keepAlive() {
@@ -715,37 +950,36 @@ export function createSaePlusClient(options = {}) {
       );
     }
 
-    return runSerialized(async () => {
-      const result = await withSessionRetry(async () => {
-        const { status, body } = await callControladorWithStatus('Seguridad', 'session_activa', {});
-        if (body?.retorno === false || status === 401 || Number(body?.code) === 401) {
-          return { expired: true, value: null };
-        }
-        if (status === 403 || Number(body?.code) === 403) {
-          return { expired: false, value: { forbidden: true } };
-        }
-        if (!body?.success) {
-          throw new HttpError(502, 'Error al mantener sesión activa en SaePlus', 'SAE_CONTRACT_ERROR');
-        }
-        return {
-          expired: false,
-          value: {
-            ok: true,
-            serverTime: cleanStr(body.retorno),
-          },
-        };
-      });
-
-      if (result?.forbidden) {
-        await fetchColumnDefsFromApi();
-        return {
-          ok: true,
-          serverTime: '',
-          fallback: 'cargar_campos_listado',
-        };
+    const session = createCallSession();
+    const result = await withSessionRetry(async () => {
+      const { status, body } = await callControladorWithStatus('Seguridad', 'session_activa', {}, session);
+      if (body?.retorno === false || status === 401 || Number(body?.code) === 401) {
+        return { expired: true, value: null };
       }
-      return result;
-    });
+      if (status === 403 || Number(body?.code) === 403) {
+        return { expired: false, value: { forbidden: true } };
+      }
+      if (!body?.success) {
+        throw new HttpError(502, 'Error al mantener sesión activa en SaePlus', 'SAE_CONTRACT_ERROR');
+      }
+      return {
+        expired: false,
+        value: {
+          ok: true,
+          serverTime: cleanStr(body.retorno),
+        },
+      };
+    }, session);
+
+    if (result?.forbidden) {
+      await fetchColumnDefsFromApi(session);
+      return {
+        ok: true,
+        serverTime: '',
+        fallback: 'cargar_campos_listado',
+      };
+    }
+    return result;
   }
 
   return {

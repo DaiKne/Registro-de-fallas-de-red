@@ -22,6 +22,46 @@ const DEFAULT_RETRY_AFTER_SEC = 60;
 const MIN_RETRY_AFTER_SEC = 10;
 const MAX_RETRY_AFTER_SEC = 1800;
 
+const LOCAL_OFFLINE_ERROR_CODES = new Set([
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EAI_NONAME',
+  'ENETUNREACH',
+  'ENETDOWN',
+  'EHOSTUNREACH',
+  'EADDRNOTAVAIL',
+  'ERR_NETWORK_IO_SUSPENDED',
+]);
+
+function extractNetworkErrorInfo(err) {
+  const codes = [];
+  const visited = new Set();
+  const stack = [err];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object' || visited.has(current)) continue;
+    visited.add(current);
+    if (typeof current.code === 'string' && current.code.trim()) {
+      codes.push(current.code.trim().toUpperCase());
+    }
+    if (current.cause) {
+      stack.push(current.cause);
+    }
+    if (Array.isArray(current.errors)) {
+      for (let i = current.errors.length - 1; i >= 0; i -= 1) {
+        stack.push(current.errors[i]);
+      }
+    }
+  }
+  const isLocalOffline =
+    codes.length > 0 && codes.every((code) => LOCAL_OFFLINE_ERROR_CODES.has(code));
+  const nonLocalCode = codes.find((code) => !LOCAL_OFFLINE_ERROR_CODES.has(code));
+  const primaryCode =
+    (isLocalOffline ? codes[0] : nonLocalCode || codes[0]) ||
+    (typeof err?.name === 'string' && err.name !== 'Error' ? err.name : null);
+  return { primaryCode, isLocalOffline };
+}
+
 function createFrozenRouteSet(routes) {
   const set = new Set(routes);
   const rejectMutation = () => {
@@ -69,6 +109,7 @@ export class SmartOltAgentError extends Error {
     if (details.cooldownUntil !== undefined) this.cooldownUntil = details.cooldownUntil;
     if (details.retryAfterSec !== undefined) this.retryAfterSec = details.retryAfterSec;
     if (details.reason !== undefined) this.reason = details.reason;
+    if (details.networkCode !== undefined) this.networkCode = details.networkCode;
     if (details.cause !== undefined) this.cause = details.cause;
   }
 }
@@ -389,16 +430,29 @@ export function createSmartOltAgentClient(options = {}) {
         ...(controller ? { signal: controller.signal } : {}),
       });
     } catch (err) {
+      const { primaryCode, isLocalOffline } = extractNetworkErrorInfo(err);
+      clearSession();
+      if (isLocalOffline) {
+        throw new SmartOltAgentError(
+          'Sin conectividad local o DNS al conectar con SmartOLT',
+          'SMARTOLT_LOCAL_OFFLINE',
+          {
+            reason: 'LOCAL_NETWORK_OFFLINE',
+            networkCode: primaryCode,
+            cause: err,
+          }
+        );
+      }
       consecutiveNetworkFailures += 1;
       const cooldownMs =
         consecutiveNetworkFailures >= 2 ? ipsCooldownMs : FIRST_NETWORK_COOLDOWN_MS;
-      clearSession();
       openCircuit('NETWORK_OR_IPS_BLOCK', cooldownMs);
       throw new SmartOltAgentError(
         'Error de red o timeout al conectar con SmartOLT',
         'SMARTOLT_NETWORK_ERROR',
         {
           reason: 'NETWORK_OR_IPS_BLOCK',
+          networkCode: primaryCode,
           cooldownUntil: circuitCooldownUntil,
           cause: err,
         }

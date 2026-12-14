@@ -4,6 +4,7 @@ import {
   processNewNocOrdersForPush,
 } from './pushRepository.js';
 import { getAdminOltClient } from './adminOltClient.js';
+import { saveAdminOltSnapshot } from './adminOltRepository.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
 
@@ -48,6 +49,7 @@ export default {
           typeof adminOltClient.fetchMonitorSnapshot === 'function'
         ) {
           const res = await adminOltClient.fetchMonitorSnapshot({ forceRefresh: true });
+          await saveAdminOltSnapshot(env.DB, res);
           await processAdminOltStatusChangesForPush(env.DB, env, res);
         } else if (typeof adminOltClient.keepAlive === 'function') {
           await adminOltClient.keepAlive();

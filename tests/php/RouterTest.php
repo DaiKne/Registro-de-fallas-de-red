@@ -657,11 +657,28 @@ test('SaePlusClient::parseSlaFromColor and normalizeOrder sanitize and normalize
 
     assertSame('WM1234', $normalized['nroOrden']);
     assertSame('240 min', $normalized['tiempoTranscurrido']);
+    assertSame('', $normalized['horaOrden']);
+    assertSame('', $normalized['createdAt']);
     assertSame('danger', $normalized['sla']);
     assertSame('Vencida', $normalized['slaLabel']);
     assertSame(true, $normalized['hasRejections']);
     assertSame('', $normalized['grupoTrabajo']);
     assertSame(false, array_key_exists('color', $normalized));
+
+    $queryNowMs = strtotime('2026-12-14T13:47:25Z') * 1000;
+    $withCreation = SaePlusClient::normalizeOrder([
+        'id_orden' => 'ORD_2',
+        'nro_orden' => 'WM1235',
+        'fecha_orden' => '14/12/2026',
+        'hora_emi' => '09:05:25 AM',
+        'tiempo_transcurrido' => '0 horas',
+        'color' => "<i style='color:#FCB322;'></i>",
+    ], $queryNowMs);
+    assertSame('09:05:25', $withCreation['horaOrden']);
+    assertSame('2026-12-14T13:05:25.000Z', $withCreation['createdAt']);
+    assertSame('42 min', $withCreation['tiempoTranscurrido']);
+    assertSame('danger', $withCreation['sla']);
+    assertSame('Vencida', $withCreation['slaLabel']);
 });
 
 test('Router::dispatch handles GET /noc/ordenes, 405, and 503 SAE_NOT_CONFIGURED', function (): void {

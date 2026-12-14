@@ -561,6 +561,22 @@ describe('fetchNocOrdenes', () => {
 
     await fetchNocOrdenes('/api', { refresh: true }, mockFetch);
     assert.match(calls[1].url, /^\/api\/noc\/ordenes\?refresh=1&t=\d+$/);
+
+    const withQueriedAt = await fetchNocOrdenes('api', {}, async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        data: [],
+        totalCount: 0,
+        returnedCount: 0,
+        truncated: false,
+        fetchedAt: '2026-12-14T13:00:00.000Z',
+        queriedAt: '2026-12-14T13:00:30.000Z',
+        fromCache: true,
+      }),
+    }));
+    assert.equal(withQueriedAt.queriedAt, '2026-12-14T13:00:30.000Z');
   });
 
   it('propagates ApiError on 503 SAE_NOT_CONFIGURED and 502 SAE_CONTRACT_ERROR', async () => {

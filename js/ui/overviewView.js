@@ -195,20 +195,10 @@ function buildSmartOltSummary(smart) {
     }
   }
 
-  const vip = Array.isArray(sections.vipAffected) ? sections.vipAffected : [];
-  const signalVariations = Array.isArray(sections.signalVariations) ? sections.signalVariations : [];
   const partialLos = Array.isArray(sections.partialLos) ? sections.partialLos : [];
   const fullLos = Array.isArray(sections.fullLos) ? sections.fullLos : [];
-  const powerFail = Array.isArray(sections.powerFail) ? sections.powerFail : [];
-  const offline = Array.isArray(sections.offline) ? sections.offline : [];
 
-  const totalAlerts =
-    vip.length +
-    signalVariations.length +
-    partialLos.length +
-    fullLos.length +
-    powerFail.length +
-    offline.length;
+  const totalAlerts = fullLos.length + partialLos.length;
 
   return {
     olts,
@@ -222,12 +212,8 @@ function buildSmartOltSummary(smart) {
     equiposOnline,
     degradedItems,
     alerts: {
-      vip,
-      signalVariations,
       partialLos,
       fullLos,
-      powerFail,
-      offline,
     },
     totalAlerts,
   };
@@ -260,17 +246,13 @@ function renderTopStatusBar({ sae, saeStats, admin, adminStats, smart, smartSumm
       adminStats.hubsOffline > 0 ||
       smartSummary.degradedItems.length > 0 ||
       saeStats.danger > 0 ||
-      smartSummary.alerts.fullLos.length > 0 ||
-      smartSummary.alerts.vip.length > 0 ||
-      smartSummary.alerts.offline.length > 0
+      smartSummary.alerts.fullLos.length > 0
     ) {
       cls = 'is-danger';
       text = 'Requiere atención';
     } else if (
       reportStats.active > 0 ||
       smartSummary.alerts.partialLos.length > 0 ||
-      smartSummary.alerts.powerFail.length > 0 ||
-      smartSummary.alerts.signalVariations.length > 0 ||
       (smart.hasData && smart.stale)
     ) {
       cls = 'is-warn';
@@ -346,11 +328,9 @@ function renderOverviewKpis({ sae, saeStats, admin, adminStats, smart, smartSumm
         ? `${smartSummary.degradedItems.length} con novedad · ${smartSummary.totalAlerts} alerta(s)`
         : 'Esperando agente local',
       metaTone:
-        smartSummary.degradedItems.length > 0 ||
-        smartSummary.alerts.fullLos.length > 0 ||
-        smartSummary.alerts.vip.length > 0
+        smartSummary.degradedItems.length > 0 || smartSummary.alerts.fullLos.length > 0
           ? 'is-danger'
-          : smartSummary.totalAlerts > 0
+          : smartSummary.alerts.partialLos.length > 0
             ? 'is-warn'
             : smart.hasData
               ? 'is-ok'
@@ -363,7 +343,7 @@ function renderOverviewKpis({ sae, saeStats, admin, adminStats, smart, smartSumm
       value: String(reportStats.active),
       label: 'Reportes activos',
       meta: `${reportStats.total} en ${formatMonthLabel(currentMonth)} · ${reportStats.finalizacion} fin.`,
-      metaTone: reportStats.active > 0 ? 'is-warn' : 'is-ok',
+      metaTone: 'is-ok',
     },
   ];
 
@@ -574,10 +554,6 @@ function renderSmartOltAlertChips(alerts) {
   const entries = [
     { label: 'LOS Total', count: alerts.fullLos.length, tone: 'is-danger' },
     { label: 'LOS Parcial', count: alerts.partialLos.length, tone: 'is-warn' },
-    { label: 'VIP', count: alerts.vip.length, tone: 'is-danger' },
-    { label: 'Fallo energía', count: alerts.powerFail.length, tone: 'is-warn' },
-    { label: 'Offline', count: alerts.offline.length, tone: 'is-danger' },
-    { label: 'Señal', count: alerts.signalVariations.length, tone: 'is-warn' },
   ].filter((entry) => entry.count > 0);
 
   if (!entries.length) return '';
@@ -605,10 +581,12 @@ function renderSmartOltCard(smart, summary) {
 
   const metricsEl = $('overviewSmartOltMetrics');
   if (metricsEl) {
-    const hasCriticalAlerts =
-      summary.alerts.fullLos.length > 0 ||
-      summary.alerts.vip.length > 0 ||
-      summary.alerts.offline.length > 0;
+    const alertTone =
+      summary.alerts.fullLos.length > 0
+        ? 'is-danger'
+        : summary.alerts.partialLos.length > 0
+          ? 'is-warn'
+          : '';
     metricsEl.innerHTML = renderMetricsRow([
       {
         label: 'OLTs',
@@ -628,7 +606,7 @@ function renderSmartOltCard(smart, summary) {
       {
         label: 'Alertas',
         value: smart.hasData ? summary.totalAlerts : '—',
-        tone: hasCriticalAlerts ? 'is-danger' : summary.totalAlerts > 0 ? 'is-warn' : '',
+        tone: alertTone,
       },
     ]);
   }
@@ -703,7 +681,7 @@ function renderSmartOltCard(smart, summary) {
   listEl.innerHTML = `${chipsHtml}${okBanner}${onlineOltsHtml ? `<div class="overview-list">${onlineOltsHtml}</div>` : ''}`;
 }
 
-function renderReportsCard(monthlyReports, reportStats, currentMonth) {
+function renderReportsCard(openReports, reportStats, currentMonth) {
   const monthLabel = formatMonthLabel(currentMonth);
   const subtitleEl = $('overviewReportsSubtitle');
   if (subtitleEl) {
@@ -723,19 +701,12 @@ function renderReportsCard(monthlyReports, reportStats, currentMonth) {
   const listEl = $('overviewReportsList');
   if (!listEl) return;
 
-  if (!monthlyReports.length) {
-    listEl.innerHTML = `<div class="empty">Sin reportes registrados en ${escapeHtml(monthLabel)}.</div>`;
+  if (!openReports.length) {
+    listEl.innerHTML = '<div class="empty">Sin reportes abiertos actualmente.</div>';
     return;
   }
 
-  const activeReports = monthlyReports
-    .filter((r) => r.estado !== 'FINALIZACION')
-    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-  const closedReports = monthlyReports
-    .filter((r) => r.estado === 'FINALIZACION')
-    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
-
-  const visible = [...activeReports, ...closedReports].slice(0, MAX_REPORT_ROWS);
+  const visible = openReports.slice(0, MAX_REPORT_ROWS);
 
   const rowsHtml = visible
     .map((r) => {
@@ -778,8 +749,20 @@ export function renderOverviewView() {
   const smartSummary = buildSmartOltSummary(smart);
 
   const currentMonth = getLocalMonthKey();
-  const monthlyReports = filterRecordsByMonth(getConsolidated(), currentMonth);
-  const reportStats = computeEventStats(monthlyReports);
+  const allReports = getConsolidated();
+  const openReports = allReports
+    .filter((r) => r.estado !== 'FINALIZACION')
+    .sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  const openStats = computeEventStats(openReports);
+  const monthlyReports = filterRecordsByMonth(allReports, currentMonth);
+  const monthlyStats = computeEventStats(monthlyReports);
+  const reportStats = {
+    ...monthlyStats,
+    active: openStats.active,
+    inicio: openStats.inicio,
+    actualizacion: openStats.actualizacion,
+    seguimiento: openStats.seguimiento,
+  };
 
   renderTopStatusBar({
     sae,
@@ -805,7 +788,7 @@ export function renderOverviewView() {
   renderSaeCard(sae, saeStats);
   renderAdminOltCard(admin, adminStats);
   renderSmartOltCard(smart, smartSummary);
-  renderReportsCard(monthlyReports, reportStats, currentMonth);
+  renderReportsCard(openReports, reportStats, currentMonth);
 }
 
 /**
