@@ -292,4 +292,45 @@ describe('worker Push endpoints and automatic notifications', () => {
       close();
     }
   });
+
+  it('normalizes standard Base64 (+/) keys on POST /api/push/subscribe to canonical base64url in D1', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const env = {
+      DB: db,
+      CORS_ALLOWED_ORIGINS: '*',
+    };
+
+    try {
+      const p256dh = new Uint8Array(65).fill(0xff);
+      p256dh[0] = 0x04;
+      const auth = new Uint8Array(16).fill(0xfe);
+
+      const stdSub = {
+        endpoint: 'https://web.push.apple.com/sub/ios-1',
+        keys: {
+          p256dh: Buffer.from(p256dh).toString('base64'),
+          auth: Buffer.from(auth).toString('base64'),
+        },
+      };
+      assert.match(stdSub.keys.p256dh, /[+/=]/);
+
+      const subRes = await worker.fetch(
+        makeRequest('/api/push/subscribe', { method: 'POST', body: stdSub }),
+        env
+      );
+      assert.equal(subRes.status, 201);
+
+      const stored = await db
+        .prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE endpoint = ?')
+        .bind(stdSub.endpoint)
+        .first();
+      assert.equal(stored.endpoint, stdSub.endpoint);
+      assert.equal(stored.p256dh, base64UrlEncode(p256dh));
+      assert.equal(stored.auth, base64UrlEncode(auth));
+      assert.doesNotMatch(stored.p256dh, /[+/=]/);
+      assert.doesNotMatch(stored.auth, /[+/=]/);
+    } finally {
+      close();
+    }
+  });
 });

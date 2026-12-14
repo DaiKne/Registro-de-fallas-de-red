@@ -215,4 +215,37 @@ describe('worker/webPush VAPID and RFC 8291 encryption', () => {
     assert.equal(goneRes.status, 410);
     assert.equal(goneRes.expired, true);
   });
+
+  it('accepts standard Base64 (+/) in base64UrlDecode and rejects .local/.localhost VAPID_SUBJECT for Apple APNs compatibility', () => {
+    const raw = new Uint8Array([0xfb, 0xff, 0x00, 0x3e, 0x3f]);
+    const stdB64 = Buffer.from(raw).toString('base64');
+    assert.match(stdB64, /[+/]/);
+    assert.deepEqual(base64UrlDecode(stdB64), raw);
+
+    const keys = {
+      publicKey: base64UrlEncode(new Uint8Array(65).fill(0x04)),
+      privateKey: base64UrlEncode(new Uint8Array(32).fill(0x11)),
+    };
+
+    const localMailConfig = getVapidConfig({
+      VAPID_PUBLIC_KEY: keys.publicKey,
+      VAPID_PRIVATE_KEY: keys.privateKey,
+      VAPID_SUBJECT: 'mailto:noc@registro-noc.local',
+    });
+    assert.equal(localMailConfig.subject, 'https://registro-noc.workers.dev');
+
+    const localhostHttpsConfig = getVapidConfig({
+      VAPID_PUBLIC_KEY: keys.publicKey,
+      VAPID_PRIVATE_KEY: keys.privateKey,
+      VAPID_SUBJECT: 'https://localhost:8787',
+    });
+    assert.equal(localhostHttpsConfig.subject, 'https://registro-noc.workers.dev');
+
+    const publicHttpsConfig = getVapidConfig({
+      VAPID_PUBLIC_KEY: keys.publicKey,
+      VAPID_PRIVATE_KEY: keys.privateKey,
+      VAPID_SUBJECT: 'https://noc.example.com',
+    });
+    assert.equal(publicHttpsConfig.subject, 'https://noc.example.com');
+  });
 });

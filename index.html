@@ -5,15 +5,22 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#112236">
   <link rel="manifest" href="manifest.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Registro-NOC">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
   <title>Registro-NOC</title>
   <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
   <meta http-equiv="Pragma" content="no-cache">
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=71">
-  <link rel="stylesheet" href="css/layout.css?v=71">
-  <link rel="stylesheet" href="css/components.css?v=71">
+  <link rel="stylesheet" href="css/variables.css?v=72">
+  <link rel="stylesheet" href="css/layout.css?v=72">
+  <link rel="stylesheet" href="css/components.css?v=72">
 </head>
 <body class="auth-locked">
   <svg class="svg-sprite" aria-hidden="true">
@@ -201,7 +208,7 @@
     <div class="auth-card">
       <div class="auth-brand">
         <div class="brand-mark">
-          <svg class="icon icon-lg" aria-hidden="true"><use href="#icon-activity"></use></svg>
+          <img class="brand-logo" src="icons/icon-192.png" alt="Logo Wave" width="38" height="38">
         </div>
         <div class="auth-brand-text">
           <span class="auth-brand-title">NOC Wave</span>
@@ -249,7 +256,7 @@
     <div class="sidebar-top">
       <div class="brand">
         <div class="brand-mark">
-          <svg class="icon icon-lg" aria-hidden="true"><use href="#icon-activity"></use></svg>
+          <img class="brand-logo" src="icons/icon-192.png" alt="Logo Wave" width="38" height="38">
         </div>
         <div class="brand-text">
           <span class="brand-title">NOC Wave</span>
@@ -350,6 +357,7 @@
               </div>
               <button type="button" class="btn-chip" id="btnPushToggle" aria-pressed="false">Activar</button>
             </div>
+            <div class="notif-push-hint is-hidden" id="pushMobileHint"></div>
             <div class="notif-panel-list" id="nocNotifList">
               <div class="notif-empty">Sin órdenes nuevas por ahora.</div>
             </div>
@@ -358,7 +366,7 @@
             </div>
           </div>
         </div>
-        <button type="button" class="btn topbar-cta" id="btnTopNew">
+        <button type="button" class="btn topbar-cta" id="btnTopNew" aria-label="Nuevo reporte">
           <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-plus"></use></svg>
           <span>Nuevo reporte</span>
         </button>
@@ -1305,6 +1313,6 @@
 
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=71"></script>
+  <script type="module" src="js/main.js?v=72"></script>
 </body>
 </html>

@@ -1,14 +1,20 @@
 import { after, beforeEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { ADMINOLT_POLL_INTERVAL_MS, APP_VERSION } from '../js/config.js';
 import { buildAdminOltChangeFingerprint } from '../js/domain/adminOlt.js';
 import { buildSmartOltChangeFingerprint } from '../js/domain/smartOlt.js';
 import {
   enablePushNotifications,
+  getActivePushEndpoint,
+  getPushState,
   initPushNotifications,
   notifyAdminOltChangesPush,
+  notifyPush,
   notifySmartOltChangesPush,
   resetPushNotificationsState,
+  serializePushSubscription,
 } from '../js/ui/pushNotifications.js';
 import {
   addAdminOltAlerts,
@@ -81,6 +87,7 @@ function createMockDom() {
     ['nocNotifList', createMockElement('nocNotifList')],
     ['pushStatusText', createMockElement('pushStatusText')],
     ['btnPushToggle', createMockElement('btnPushToggle')],
+    ['pushMobileHint', createMockElement('pushMobileHint')],
     ['toast', createMockElement('toast')],
   ]);
 
@@ -126,9 +133,9 @@ after(() => {
 });
 
 describe('AdminOLT frontend config constants', () => {
-  it('defines ADMINOLT_POLL_INTERVAL_MS = 60000 and APP_VERSION = 71', () => {
+  it('defines ADMINOLT_POLL_INTERVAL_MS = 60000 and APP_VERSION = 72', () => {
     assert.equal(ADMINOLT_POLL_INTERVAL_MS, 60000);
-    assert.equal(APP_VERSION, '71');
+    assert.equal(APP_VERSION, '72');
   });
 });
 
@@ -494,5 +501,186 @@ describe('Unified notificationCenter', () => {
     clearAllUnreadNotifications();
     assert.equal(getSmartOltUnreadAlerts().length, 0);
     assert.equal(mockDoc.getElementById('nocNotifBadge').classList.contains('is-hidden'), true);
+  });
+});
+
+describe('Mobile Web Push & responsive PWA readiness', () => {
+  beforeEach(resetEnv);
+
+  it('awaits navigator.serviceWorker.ready, serializes getKey() buffers, and rotates mismatched VAPID keys', async () => {
+    const fetchCalls = [];
+    const oldKeyBytes = new Uint8Array(65).fill(0x01);
+    oldKeyBytes[0] = 0x04;
+    const newKeyBytes = new Uint8Array(65).fill(0x09);
+    newKeyBytes[0] = 0x04;
+    const newKeyB64 = Buffer.from(newKeyBytes)
+      .toString('base64')
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=+$/g, '');
+
+    const p256dhBuf = new Uint8Array(65).fill(0xab);
+    p256dhBuf[0] = 0x04;
+    const authBuf = new Uint8Array(16).fill(0xcd);
+
+    let unsubscribedOld = false;
+    const oldSub = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/old',
+      options: { applicationServerKey: oldKeyBytes.buffer },
+      unsubscribe: async () => {
+        unsubscribedOld = true;
+        return true;
+      },
+    };
+    const newSub = {
+      endpoint: 'https://fcm.googleapis.com/fcm/send/mobile-1',
+      getKey: (name) => (name === 'p256dh' ? p256dhBuf.buffer : authBuf.buffer),
+    };
+
+    const serialized = serializePushSubscription(newSub);
+    assert.ok(serialized);
+    assert.doesNotMatch(serialized.keys.p256dh, /[+/=]/);
+    assert.doesNotMatch(serialized.keys.auth, /[+/=]/);
+
+    const shownSw = [];
+    const activeReg = {
+      installing: null,
+      waiting: null,
+      active: { state: 'activated' },
+      pushManager: {
+        getSubscription: async () => oldSub,
+        subscribe: async () => newSub,
+      },
+      showNotification: async (title, opts) => {
+        shownSw.push({ title, opts });
+      },
+    };
+
+    class MobileNotification {
+      static permission = 'granted';
+    }
+
+    initPushNotifications({
+      envOverrides: {
+        Notification: MobileNotification,
+        navigator: {
+          serviceWorker: {
+            register: async () => ({
+              installing: { state: 'installing' },
+              waiting: null,
+              active: null,
+            }),
+            ready: Promise.resolve(activeReg),
+            addEventListener: () => {},
+          },
+        },
+        fetchImpl: async (url, opts) => {
+          fetchCalls.push({ url, opts });
+          if (url.startsWith('api/push/public-key')) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ ok: true, configured: true, publicKey: newKeyB64 }),
+            };
+          }
+          if (url === 'api/push/subscribe') {
+            return { ok: true, status: 201, json: async () => ({ ok: true, subscribed: true }) };
+          }
+          throw new Error(`Unexpected fetch: ${url}`);
+        },
+      },
+    });
+
+    const state = await enablePushNotifications({ silent: true });
+    assert.equal(unsubscribedOld, true);
+    assert.equal(state.mode, 'web-push');
+    assert.equal(getActivePushEndpoint(), 'https://fcm.googleapis.com/fcm/send/mobile-1');
+    assert.ok(fetchCalls.some((c) => c.url === 'api/push/subscribe'));
+
+    // On Android Chrome, new Notification() throws Illegal constructor; notifyPush uses SW showNotification
+    assert.equal(await notifyPush({ title: 'NOC', body: 'Test móvil', tag: 'm1' }), true);
+    assert.equal(shownSw.length, 1);
+    assert.equal(shownSw[0].opts.icon, './icons/icon-192.png');
+    assert.equal(shownSw[0].opts.badge, './icons/badge-96.png');
+  });
+
+  it('shows iOS Home Screen PWA guidance when Notification API is unavailable on iOS Safari tab, and HTTPS warning on insecure context', () => {
+    initPushNotifications({
+      envOverrides: {
+        Notification: null,
+        navigator: {
+          userAgent:
+            'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1',
+          platform: 'iPhone',
+          maxTouchPoints: 5,
+        },
+        window: {
+          isSecureContext: true,
+          matchMedia: () => ({ matches: false }),
+        },
+      },
+    });
+
+    const iosState = getPushState();
+    assert.equal(iosState.requiresIosPwa, true);
+    assert.equal(mockDoc.getElementById('pushStatusText').textContent, 'Instalar en Inicio (iOS)');
+    assert.equal(mockDoc.getElementById('pushMobileHint').classList.contains('is-hidden'), false);
+    assert.match(mockDoc.getElementById('pushMobileHint').textContent, /Añadir a pantalla de inicio/);
+
+    resetEnv();
+    initPushNotifications({
+      envOverrides: {
+        Notification: null,
+        navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14) Chrome/126.0 Mobile' },
+        window: { isSecureContext: false },
+      },
+    });
+
+    const httpState = getPushState();
+    assert.equal(httpState.requiresHttps, true);
+    assert.equal(mockDoc.getElementById('pushStatusText').textContent, 'Requiere HTTPS');
+    assert.equal(mockDoc.getElementById('pushMobileHint').classList.contains('is-hidden'), false);
+  });
+
+  it('verifies PWA icons, manifest, Service Worker pushsubscriptionchange, and mobile responsive CSS rules', () => {
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(process.cwd(), 'manifest.webmanifest'), 'utf8')
+    );
+    assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
+    for (const iconRel of [
+      'icons/favicon-32.png',
+      'icons/icon-192.png',
+      'icons/icon-512.png',
+      'icons/apple-touch-icon.png',
+      'icons/badge-96.png',
+    ]) {
+      const fullPath = path.join(process.cwd(), iconRel);
+      assert.equal(fs.existsSync(fullPath), true, `Missing ${iconRel}`);
+      const header = fs.readFileSync(fullPath).subarray(0, 4);
+      assert.deepEqual([...header], [0x89, 0x50, 0x4e, 0x47]);
+    }
+
+    const swSource = fs.readFileSync(path.join(process.cwd(), 'sw.js'), 'utf8');
+    assert.match(swSource, /pushsubscriptionchange/);
+    assert.match(swSource, /icons\/icon-192\.png/);
+    assert.match(swSource, /icons\/badge-96\.png/);
+    assert.match(swSource, /vibrate/);
+
+    const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+    assert.match(html, /apple-mobile-web-app-capable/);
+    assert.match(html, /apple-touch-icon/);
+    assert.match(html, /icons\/favicon-32\.png/);
+    assert.match(html, /class="brand-logo" src="icons\/icon-192\.png"/);
+    assert.doesNotMatch(html, /id="btnPushTest"/);
+    assert.match(html, /id="pushMobileHint"/);
+
+    const layoutCss = fs.readFileSync(path.join(process.cwd(), 'css/layout.css'), 'utf8');
+    const componentsCss = fs.readFileSync(path.join(process.cwd(), 'css/components.css'), 'utf8');
+    assert.match(layoutCss, /overflow-x:\s*clip/);
+    assert.match(layoutCss, /100dvh/);
+    assert.match(layoutCss, /env\(safe-area-inset-top/);
+    assert.match(componentsCss, /\.notif-panel[\s\S]*position:\s*fixed/);
+    assert.match(componentsCss, /font-size:\s*16px/);
+    assert.match(componentsCss, /border-radius:\s*18px 18px 0 0/);
   });
 });

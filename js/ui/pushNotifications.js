@@ -1,11 +1,16 @@
 import { STORAGE_KEY } from '../config.js';
 import { buildAdminOltChangeFingerprint } from '../domain/adminOlt.js';
 import { buildSmartOltChangeFingerprint } from '../domain/smartOlt.js';
-import { fetchPushPublicKey, subscribePush, unsubscribePush } from '../services/api.js';
+import {
+  fetchPushPublicKey,
+  subscribePush,
+  unsubscribePush,
+} from '../services/api.js';
 import { store } from '../state/store.js';
 import { $, showToast } from './dom.js';
 
 const PUSH_STORAGE_KEY = `${STORAGE_KEY}_push_enabled`;
+const SW_READY_TIMEOUT_MS = 8000;
 
 let enabledPreference = false;
 let activeMode = 'off';
@@ -14,6 +19,8 @@ let swRegistration = null;
 let onNotificationClickFn = null;
 let onPushReceivedFn = null;
 let docMessageBound = false;
+let docLifecycleBound = false;
+let winOnlineBound = false;
 let envOverride = {};
 
 function getNotificationApi() {
@@ -60,6 +67,32 @@ function writeStoredPreference(enabled) {
   }
 }
 
+export function isIosMobileDevice() {
+  const nav = getNavigatorApi();
+  if (!nav) return false;
+  const ua = String(nav.userAgent || '');
+  if (/iPhone|iPad|iPod/i.test(ua)) return true;
+  const platform = String(nav.platform || '');
+  const maxTouchPoints = Number(nav.maxTouchPoints || 0);
+  return platform === 'MacIntel' && maxTouchPoints > 1;
+}
+
+export function isStandaloneDisplayMode() {
+  const nav = getNavigatorApi();
+  const win = getWindowApi();
+  if (nav?.standalone === true) return true;
+  try {
+    return Boolean(win?.matchMedia?.('(display-mode: standalone)')?.matches);
+  } catch {
+    return false;
+  }
+}
+
+function isInsecureContext() {
+  const win = getWindowApi();
+  return win?.isSecureContext === false;
+}
+
 export function urlBase64ToUint8Array(base64String) {
   const clean = String(base64String ?? '').trim();
   const padding = '='.repeat((4 - (clean.length % 4)) % 4);
@@ -72,6 +105,64 @@ export function urlBase64ToUint8Array(base64String) {
   return outputArray;
 }
 
+function uint8ArrayToBase64Url(input) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function normalizeBase64Url(value) {
+  return String(value ?? '').trim().replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+export function serializePushSubscription(sub) {
+  if (!sub) return null;
+  const endpoint = String(sub.endpoint ?? '').trim();
+  if (!endpoint) return null;
+
+  let p256dh = '';
+  let auth = '';
+  if (typeof sub.getKey === 'function') {
+    try {
+      const p256dhBuf = sub.getKey('p256dh');
+      const authBuf = sub.getKey('auth');
+      if (p256dhBuf) p256dh = uint8ArrayToBase64Url(p256dhBuf);
+      if (authBuf) auth = uint8ArrayToBase64Url(authBuf);
+    } catch {
+      // Fallback to toJSON
+    }
+  }
+
+  if ((!p256dh || !auth) && typeof sub.toJSON === 'function') {
+    const json = sub.toJSON();
+    if (!p256dh && json?.keys?.p256dh) p256dh = normalizeBase64Url(json.keys.p256dh);
+    if (!auth && json?.keys?.auth) auth = normalizeBase64Url(json.keys.auth);
+  } else if ((!p256dh || !auth) && sub?.keys) {
+    if (!p256dh && sub.keys.p256dh) p256dh = normalizeBase64Url(sub.keys.p256dh);
+    if (!auth && sub.keys.auth) auth = normalizeBase64Url(sub.keys.auth);
+  }
+
+  if (!p256dh || !auth) return null;
+  return {
+    endpoint,
+    keys: { p256dh, auth },
+  };
+}
+
+function isSameApplicationServerKey(sub, expectedKeyBytes) {
+  const rawExisting = sub?.options?.applicationServerKey;
+  if (!rawExisting || !expectedKeyBytes) return true;
+  const existing = rawExisting instanceof Uint8Array ? rawExisting : new Uint8Array(rawExisting);
+  if (existing.length !== expectedKeyBytes.length) return false;
+  for (let i = 0; i < existing.length; i += 1) {
+    if (existing[i] !== expectedKeyBytes[i]) return false;
+  }
+  return true;
+}
+
 export function getActivePushEndpoint() {
   return activeEndpoint;
 }
@@ -80,6 +171,8 @@ export function getPushState() {
   const NotificationApi = getNotificationApi();
   const supported = Boolean(NotificationApi);
   const permission = supported ? String(NotificationApi.permission || 'default') : 'unsupported';
+  const requiresIosPwa = Boolean(!supported && isIosMobileDevice() && !isStandaloneDisplayMode());
+  const requiresHttps = Boolean(!supported && !requiresIosPwa && isInsecureContext());
 
   let mode = activeMode;
   if (!supported) {
@@ -98,17 +191,26 @@ export function getPushState() {
     enabled: Boolean(supported && enabledPreference && permission === 'granted'),
     mode,
     endpoint: activeEndpoint,
+    requiresIosPwa,
+    requiresHttps,
   };
 }
 
 export function renderPushStatus() {
   const statusEl = $('pushStatusText');
   const btnEl = $('btnPushToggle');
+  const hintEl = $('pushMobileHint');
   const state = getPushState();
 
   if (statusEl) {
     if (!state.supported) {
-      statusEl.textContent = 'No compatible';
+      if (state.requiresIosPwa) {
+        statusEl.textContent = 'Instalar en Inicio (iOS)';
+      } else if (state.requiresHttps) {
+        statusEl.textContent = 'Requiere HTTPS';
+      } else {
+        statusEl.textContent = 'No compatible';
+      }
     } else if (state.permission === 'denied') {
       statusEl.textContent = 'Bloqueadas en navegador';
     } else if (!state.enabled) {
@@ -120,11 +222,63 @@ export function renderPushStatus() {
     }
   }
 
+  if (hintEl) {
+    if (state.requiresIosPwa) {
+      hintEl.textContent =
+        'En iPhone/iPad: toca Compartir → "Añadir a pantalla de inicio" y abre la app desde el ícono para recibir notificaciones Push.';
+      hintEl.classList.remove('is-hidden');
+    } else if (state.requiresHttps) {
+      hintEl.textContent =
+        'Las notificaciones Push en móvil requieren abrir el panel mediante HTTPS.';
+      hintEl.classList.remove('is-hidden');
+    } else {
+      hintEl.textContent = '';
+      hintEl.classList.add('is-hidden');
+    }
+  }
+
   if (btnEl) {
     btnEl.disabled = !state.supported || state.permission === 'denied';
     btnEl.textContent = state.enabled ? 'Desactivar' : 'Activar';
     btnEl.setAttribute('aria-pressed', String(state.enabled));
     btnEl.classList.toggle('active', state.enabled);
+  }
+}
+
+function isRegistrationStale(reg) {
+  if (!reg) return true;
+  const hasLifecycleProps =
+    'installing' in reg && 'waiting' in reg && 'active' in reg;
+  if (!hasLifecycleProps) return false;
+  return reg.installing === null && reg.waiting === null && reg.active === null;
+}
+
+async function waitForActiveServiceWorker(swContainer, registered) {
+  if (!registered || registered.active) {
+    return registered;
+  }
+  const readyPromise = swContainer?.ready;
+  if (!readyPromise || typeof readyPromise.then !== 'function') {
+    return registered;
+  }
+  let timerId = null;
+  try {
+    const activeReg = await Promise.race([
+      readyPromise,
+      new Promise((resolve) => {
+        timerId = setTimeout(() => resolve(registered), SW_READY_TIMEOUT_MS);
+        if (typeof timerId?.unref === 'function') {
+          timerId.unref();
+        }
+      }),
+    ]);
+    return activeReg || registered;
+  } catch {
+    return registered;
+  } finally {
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
   }
 }
 
@@ -134,14 +288,15 @@ async function ensureServiceWorkerRegistration() {
     return null;
   }
 
-  if (swRegistration) {
+  if (swRegistration && !isRegistrationStale(swRegistration)) {
     return swRegistration;
   }
 
   try {
     const reg = await nav.serviceWorker.register('./sw.js');
-    swRegistration = reg;
-    return reg;
+    const resolved = await waitForActiveServiceWorker(nav.serviceWorker, reg);
+    swRegistration = resolved || reg;
+    return swRegistration;
   } catch {
     return null;
   }
@@ -171,19 +326,25 @@ async function syncWebPushSubscription() {
   }
 
   try {
+    const expectedKey = urlBase64ToUint8Array(keyInfo.publicKey);
     let sub =
       typeof reg.pushManager.getSubscription === 'function'
         ? await reg.pushManager.getSubscription()
         : null;
 
+    if (sub && !isSameApplicationServerKey(sub, expectedKey)) {
+      await sub.unsubscribe?.().catch(() => {});
+      sub = null;
+    }
+
     if (!sub) {
       sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(keyInfo.publicKey),
+        applicationServerKey: expectedKey,
       });
     }
 
-    const subJson = typeof sub?.toJSON === 'function' ? sub.toJSON() : sub;
+    const subJson = serializePushSubscription(sub);
     if (!subJson?.endpoint || !subJson?.keys?.p256dh || !subJson?.keys?.auth) {
       activeMode = 'local';
       activeEndpoint = '';
@@ -205,7 +366,14 @@ export async function enablePushNotifications({ silent = false } = {}) {
   const NotificationApi = getNotificationApi();
   if (!NotificationApi) {
     if (!silent) {
-      showToast('Este navegador no soporta notificaciones Push', 'alert-triangle');
+      const state = getPushState();
+      if (state.requiresIosPwa) {
+        showToast('En iOS añade la app a tu pantalla de inicio para activar Push', 'alert-triangle');
+      } else if (state.requiresHttps) {
+        showToast('Las notificaciones Push requieren HTTPS', 'alert-triangle');
+      } else {
+        showToast('Este navegador no soporta notificaciones Push', 'alert-triangle');
+      }
     }
     renderPushStatus();
     return getPushState();
@@ -293,15 +461,25 @@ export async function notifyPush({ title, body, tag, data = {} } = {}) {
 
   const cleanTitle = String(title || 'NOC Wave');
   const cleanBody = String(body || '');
-  const options = {
+  const baseOptions = {
     body: cleanBody,
     tag: tag ? String(tag) : undefined,
     data,
   };
 
-  if (swRegistration && typeof swRegistration.showNotification === 'function') {
+  let reg = swRegistration;
+  if (!reg || typeof reg.showNotification !== 'function') {
+    reg = await ensureServiceWorkerRegistration();
+  }
+
+  if (reg && typeof reg.showNotification === 'function') {
     try {
-      await swRegistration.showNotification(cleanTitle, options);
+      await reg.showNotification(cleanTitle, {
+        ...baseOptions,
+        icon: './icons/icon-192.png',
+        badge: './icons/badge-96.png',
+        vibrate: [200, 100, 200],
+      });
       return true;
     } catch {
       // Fall back to window Notification constructor
@@ -309,7 +487,7 @@ export async function notifyPush({ title, body, tag, data = {} } = {}) {
   }
 
   try {
-    const instance = new NotificationApi(cleanTitle, options);
+    const instance = new NotificationApi(cleanTitle, baseOptions);
     instance.onclick = () => {
       try {
         getWindowApi()?.focus?.();
@@ -487,6 +665,38 @@ function bindServiceWorkerMessages() {
   });
 }
 
+function tryHealWebPushSubscription() {
+  const NotificationApi = getNotificationApi();
+  if (
+    enabledPreference &&
+    NotificationApi?.permission === 'granted' &&
+    activeMode !== 'web-push'
+  ) {
+    void syncWebPushSubscription().then(() => {
+      renderPushStatus();
+    });
+  }
+}
+
+function bindHealListeners() {
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && !docLifecycleBound) {
+    docLifecycleBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'hidden') {
+        tryHealWebPushSubscription();
+      }
+    });
+  }
+
+  const win = getWindowApi();
+  if (win && typeof win.addEventListener === 'function' && !winOnlineBound && !envOverride.window) {
+    winOnlineBound = true;
+    win.addEventListener('online', () => {
+      tryHealWebPushSubscription();
+    });
+  }
+}
+
 export function initPushNotifications({
   onNotificationClick = null,
   onPushReceived = null,
@@ -505,6 +715,7 @@ export function initPushNotifications({
   });
 
   bindServiceWorkerMessages();
+  bindHealListeners();
   renderPushStatus();
 
   const nav = getNavigatorApi();

@@ -40,7 +40,7 @@ export function base64UrlEncode(input) {
 
 export function base64UrlDecode(str) {
   const clean = String(str ?? '').trim();
-  if (!clean || /[^A-Za-z0-9\-_=]/.test(clean)) {
+  if (!clean || /[^A-Za-z0-9\-_+/=]/.test(clean)) {
     throw new Error('Base64url inválido');
   }
   const base64 = clean.replace(/-/g, '+').replace(/_/g, '/');
@@ -53,11 +53,30 @@ export function base64UrlDecode(str) {
   return bytes;
 }
 
+const DEFAULT_VAPID_SUBJECT = 'https://registro-noc.workers.dev';
+
+function isForbiddenVapidHost(host) {
+  const clean = String(host ?? '').trim().toLowerCase();
+  return !clean || clean === 'localhost' || clean.endsWith('.localhost') || clean.endsWith('.local');
+}
+
 function validateVapidSubject(rawSubject) {
   const clean = String(rawSubject ?? '').trim();
-  if (!clean) return 'mailto:noc@registro-noc.local';
-  if (/^(mailto:|https:\/\/)/i.test(clean)) return clean;
-  return 'mailto:noc@registro-noc.local';
+  if (!clean) return DEFAULT_VAPID_SUBJECT;
+  if (/^mailto:/i.test(clean)) {
+    const atIndex = clean.indexOf('@');
+    const domain = atIndex >= 0 ? clean.slice(atIndex + 1) : '';
+    return isForbiddenVapidHost(domain) ? DEFAULT_VAPID_SUBJECT : clean;
+  }
+  if (/^https:\/\//i.test(clean)) {
+    try {
+      const parsed = new URL(clean);
+      return isForbiddenVapidHost(parsed.hostname) ? DEFAULT_VAPID_SUBJECT : clean;
+    } catch {
+      return DEFAULT_VAPID_SUBJECT;
+    }
+  }
+  return DEFAULT_VAPID_SUBJECT;
 }
 
 export async function generateVapidKeyPair() {
@@ -146,7 +165,7 @@ export async function createVapidAuthHeader(
       JSON.stringify({
         aud: origin,
         exp: Math.floor(nowSec) + 12 * 3600,
-        sub: vapidConfig.subject || 'mailto:noc@registro-noc.local',
+        sub: vapidConfig.subject || DEFAULT_VAPID_SUBJECT,
       })
     )
   );
@@ -301,9 +320,19 @@ export async function sendWebPushMessage(
   });
 
   const status = Number(response?.status ?? 0);
+  const ok = Boolean(response?.ok);
+  let errorBody = '';
+  if (!ok && typeof response?.text === 'function') {
+    try {
+      errorBody = String((await response.text()) ?? '').slice(0, 200);
+    } catch {
+      errorBody = '';
+    }
+  }
   return {
-    ok: Boolean(response?.ok),
+    ok,
     status,
     expired: status === 404 || status === 410,
+    ...(errorBody ? { errorBody } : {}),
   };
 }

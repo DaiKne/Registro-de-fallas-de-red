@@ -50,6 +50,23 @@ function nocStaticCompatibilityPlugin() {
           source: fs.readFileSync(manifestPath, 'utf8'),
         });
       }
+      const iconFiles = [
+        'icons/favicon-32.png',
+        'icons/icon-192.png',
+        'icons/icon-512.png',
+        'icons/apple-touch-icon.png',
+        'icons/badge-96.png',
+      ];
+      for (const relPath of iconFiles) {
+        const iconPath = path.resolve(process.cwd(), relPath);
+        if (fs.existsSync(iconPath)) {
+          this.emitFile({
+            type: 'asset',
+            fileName: relPath,
+            source: fs.readFileSync(iconPath),
+          });
+        }
+      }
     },
   };
 }

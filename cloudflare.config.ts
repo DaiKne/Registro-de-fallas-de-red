@@ -37,7 +37,7 @@ export default defineConfig(({ mode }) => {
         ADMINOLT_PASSWORD: bindings.secret(),
         VAPID_PUBLIC_KEY: bindings.secret(),
         VAPID_PRIVATE_KEY: bindings.secret(),
-        VAPID_SUBJECT: bindings.text('mailto:noc@registro-noc.local'),
+        VAPID_SUBJECT: bindings.text('https://registro-noc.workers.dev'),
         SMARTOLT_INGEST_TOKEN: bindings.secret(),
         SMARTOLT_STALE_AFTER_SECONDS: bindings.text('180'),
       },

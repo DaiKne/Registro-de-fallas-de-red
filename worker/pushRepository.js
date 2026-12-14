@@ -17,6 +17,7 @@ import {
 } from '../js/domain/smartOlt.js';
 import {
   base64UrlDecode,
+  base64UrlEncode,
   getVapidConfig,
   sendWebPushMessage,
 } from './webPush.js';
@@ -100,12 +101,16 @@ export function validatePushSubscriptionInput(body) {
     );
   }
 
+  let canonicalP256dh = '';
+  let canonicalAuth = '';
   try {
     const p256dhBytes = base64UrlDecode(p256dh);
     const authBytes = base64UrlDecode(auth);
     if (p256dhBytes.length !== 65 || p256dhBytes[0] !== 0x04 || authBytes.length !== 16) {
       throw new Error('Invalid key sizes');
     }
+    canonicalP256dh = base64UrlEncode(p256dhBytes);
+    canonicalAuth = base64UrlEncode(authBytes);
   } catch {
     throw new HttpError(
       400,
@@ -114,7 +119,7 @@ export function validatePushSubscriptionInput(body) {
     );
   }
 
-  return { endpoint, p256dh, auth };
+  return { endpoint, p256dh: canonicalP256dh, auth: canonicalAuth };
 }
 
 export async function upsertPushSubscription(db, body, userAgent = '') {
@@ -278,6 +283,12 @@ export async function broadcastWebPush(
 
   results.forEach((res, idx) => {
     const endpoint = targets[idx].endpoint;
+    let endpointHost = '';
+    try {
+      endpointHost = new URL(endpoint).host;
+    } catch {
+      endpointHost = '';
+    }
     if (res.status === 'fulfilled') {
       if (res.value?.ok) {
         sent += 1;
@@ -286,9 +297,31 @@ export async function broadcastWebPush(
         if (res.value?.expired) {
           expiredEndpoints.push(endpoint);
         }
+        console.warn(
+          JSON.stringify({
+            level: 'warn',
+            scope: 'push',
+            action: 'delivery_failed',
+            endpointHost,
+            status: Number(res.value?.status ?? 0),
+            expired: Boolean(res.value?.expired),
+            error: res.value?.errorBody || '',
+          })
+        );
       }
     } else {
       failed += 1;
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          scope: 'push',
+          action: 'delivery_failed',
+          endpointHost,
+          status: 0,
+          expired: false,
+          error: res.reason instanceof Error ? res.reason.message : String(res.reason || ''),
+        })
+      );
     }
   });
 
