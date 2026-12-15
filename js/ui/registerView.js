@@ -488,13 +488,6 @@ export function initRegisterView({ onEventRegistered, onConfigSaved }) {
   $('btnCloseRegisterModal')?.addEventListener('click', closeRegisterModal);
   $('btnCancelRegisterModal')?.addEventListener('click', closeRegisterModal);
 
-  const modal = $('registerModal');
-  modal?.addEventListener('click', (event) => {
-    if (event.target === modal) {
-      closeRegisterModal();
-    }
-  });
-
   document.addEventListener('keydown', (event) => {
     const activeModal = $('registerModal');
     if (event.key !== 'Escape' || !activeModal?.classList.contains('show')) return;

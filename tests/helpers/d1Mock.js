@@ -93,6 +93,21 @@ export function createD1Mock({ applyMigrations = true, applySeeds = true } = {})
       'utf8'
     );
     sqlite.exec(cierresSql);
+    const usuariosDerivacionesSql = fs.readFileSync(
+      path.join(rootDir, 'migrations', '0009_usuarios_derivaciones.sql'),
+      'utf8'
+    );
+    sqlite.exec(usuariosDerivacionesSql);
+    const derivVistoRecibidoSql = fs.readFileSync(
+      path.join(rootDir, 'migrations', '0010_derivaciones_visto_recibido.sql'),
+      'utf8'
+    );
+    sqlite.exec(derivVistoRecibidoSql);
+    const derivOcultoSql = fs.readFileSync(
+      path.join(rootDir, 'migrations', '0011_derivaciones_oculto.sql'),
+      'utf8'
+    );
+    sqlite.exec(derivOcultoSql);
   }
   if (applySeeds) {
     const seedSql = fs.readFileSync(path.join(rootDir, 'migrations', '0002_seed_catalogs.sql'), 'utf8');

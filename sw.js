@@ -50,17 +50,77 @@ function serializeSubscription(sub) {
   };
 }
 
+const PUSH_SCOPE_CACHE_NAME = 'noc-push-meta-v1';
+const PUSH_SCOPE_CACHE_KEY = 'https://noc-push-meta.local/scope';
+
+function getRegistrationScope() {
+  return self.registration?.scope || self.location.origin + '/';
+}
+
 function resolveNotificationTargetUrl(rawUrl) {
   const clean = String(rawUrl || './').trim();
-  const scope = self.registration?.scope || self.location.origin + '/';
-  if (clean.startsWith('/#')) {
-    return new URL(clean.slice(1), scope).href;
+  const scope = getRegistrationScope();
+  if (!clean || clean === '/') {
+    return new URL('./', scope).href;
   }
-  if (clean.startsWith('#')) {
-    return new URL(clean, scope).href;
+  if (clean.startsWith('/')) {
+    return new URL(clean.replace(/^\/+/, '') || './', scope).href;
   }
-  return new URL(clean || './', scope).href;
+  return new URL(clean, scope).href;
 }
+
+function isTecnicosClientUrl(rawUrl) {
+  try {
+    const pathname = new URL(String(rawUrl || ''), getRegistrationScope()).pathname.replace(/\/+$/, '');
+    return /\/tecnicos(\.html)?$/i.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+function isDerivacionPush(data, payloadUrl = '') {
+  return data?.type === 'derivacion' || isTecnicosClientUrl(payloadUrl || data?.url || '');
+}
+
+async function readStoredPushScope() {
+  try {
+    if (typeof caches === 'undefined' || typeof caches?.open !== 'function') {
+      return '';
+    }
+    const cache = await caches.open(PUSH_SCOPE_CACHE_NAME);
+    const res = await cache.match(PUSH_SCOPE_CACHE_KEY);
+    if (!res) return '';
+    const val = String(await res.text()).trim().toLowerCase();
+    return val === 'tecnico' || val === 'noc' ? val : '';
+  } catch {
+    return '';
+  }
+}
+
+async function writeStoredPushScope(pushScope) {
+  const normalized = String(pushScope ?? '').trim().toLowerCase();
+  if (normalized !== 'tecnico' && normalized !== 'noc') return;
+  try {
+    if (typeof caches === 'undefined' || typeof caches?.open !== 'function' || typeof Response === 'undefined') {
+      return;
+    }
+    const cache = await caches.open(PUSH_SCOPE_CACHE_NAME);
+    await cache.put(PUSH_SCOPE_CACHE_KEY, new Response(normalized));
+  } catch {
+    // Ignore CacheStorage errors in restricted environments
+  }
+}
+
+self.addEventListener('message', (event) => {
+  const msg = event?.data;
+  if (!msg || typeof msg !== 'object') return;
+  if (msg.type === 'NOC_PUSH_SET_SCOPE') {
+    const task = writeStoredPushScope(msg.scope);
+    if (typeof event.waitUntil === 'function') {
+      event.waitUntil(task);
+    }
+  }
+});
 
 self.addEventListener('install', () => {
   self.skipWaiting();
@@ -88,9 +148,12 @@ self.addEventListener('push', (event) => {
   const body = String(payload?.body || 'Tienes una nueva notificación del NOC');
   const tag = payload?.tag ? String(payload.tag) : undefined;
   const data = payload?.data && typeof payload.data === 'object' ? payload.data : {};
+  const payloadUrl = payload?.url || data?.url || '';
+  const isDerivacion = isDerivacionPush(data, payloadUrl);
+  const scope = getRegistrationScope();
 
-  const iconUrl = new URL('icons/icon-192.png', self.registration?.scope || self.location.origin + '/').href;
-  const badgeUrl = new URL('icons/badge-96.png', self.registration?.scope || self.location.origin + '/').href;
+  const iconUrl = new URL('icons/icon-192.png', scope).href;
+  const badgeUrl = new URL('icons/badge-96.png', scope).href;
 
   event.waitUntil(
     Promise.all([
@@ -104,12 +167,17 @@ self.addEventListener('push', (event) => {
         timestamp: Date.now(),
         renotify: Boolean(tag),
       }),
-      Promise.resolve(self.navigator?.setAppBadge?.()).catch(() => {}),
+      Promise.resolve().then(() => self.navigator?.setAppBadge?.()).catch(() => {}),
       self.clients
         .matchAll({ type: 'window', includeUncontrolled: true })
         .then((clientsList) => {
           for (const client of clientsList) {
-            client.postMessage({ type: 'NOC_PUSH_RECEIVED', data });
+            const matchesScope = isDerivacion
+              ? isTecnicosClientUrl(client.url)
+              : !isTecnicosClientUrl(client.url);
+            if (matchesScope) {
+              client.postMessage({ type: 'NOC_PUSH_RECEIVED', data });
+            }
           }
         })
         .catch(() => {}),
@@ -123,8 +191,9 @@ self.addEventListener('notificationclick', (event) => {
     event.notification?.data && typeof event.notification.data === 'object'
       ? event.notification.data
       : {};
-  const targetUrl = resolveNotificationTargetUrl(data.url || './');
-  const scope = self.registration?.scope || self.location.origin + '/';
+  const rawUrl = data.url || (data?.type === 'derivacion' ? '/tecnicos' : './');
+  const targetUrl = resolveNotificationTargetUrl(rawUrl);
+  const scope = getRegistrationScope();
 
   event.waitUntil(
     (async () => {
@@ -139,8 +208,19 @@ self.addEventListener('notificationclick', (event) => {
         includeUncontrolled: true,
       });
 
-      const scopedClient =
-        clientsList.find((c) => String(c.url || '').startsWith(scope)) || clientsList[0] || null;
+      const isDerivacionNotification = isDerivacionPush(data, targetUrl);
+
+      const scopedClient = isDerivacionNotification
+        ? clientsList.find(
+            (c) => String(c.url || '').startsWith(scope) && isTecnicosClientUrl(c.url)
+          ) ||
+          clientsList.find((c) => isTecnicosClientUrl(c.url)) ||
+          null
+        : clientsList.find(
+            (c) => String(c.url || '').startsWith(scope) && !isTecnicosClientUrl(c.url)
+          ) ||
+          clientsList.find((c) => !isTecnicosClientUrl(c.url)) ||
+          null;
 
       if (scopedClient && 'focus' in scopedClient) {
         try {
@@ -165,7 +245,30 @@ self.addEventListener('notificationclick', (event) => {
 self.addEventListener('pushsubscriptionchange', (event) => {
   event.waitUntil(
     (async () => {
-      const scope = self.registration?.scope || self.location.origin + '/';
+      const scope = getRegistrationScope();
+      const storedScope = await readStoredPushScope();
+      let clientsList = [];
+      try {
+        clientsList = await self.clients.matchAll({
+          type: 'window',
+          includeUncontrolled: true,
+        });
+      } catch {
+        clientsList = [];
+      }
+
+      const techClients = clientsList.filter((c) => isTecnicosClientUrl(c.url));
+      const nocClients = clientsList.filter((c) => !isTecnicosClientUrl(c.url));
+      const isTechnicianMode =
+        storedScope === 'tecnico' || (techClients.length > 0 && nocClients.length === 0);
+
+      if (isTechnicianMode) {
+        for (const client of techClients) {
+          client.postMessage?.({ type: 'NOC_PUSH_SUBSCRIPTION_CHANGED' });
+        }
+        return;
+      }
+
       let applicationServerKey = event.oldSubscription?.options?.applicationServerKey || null;
 
       if (!applicationServerKey) {
@@ -186,11 +289,12 @@ self.addEventListener('pushsubscriptionchange', (event) => {
       if (!payload) return;
 
       const subscribeUrl = new URL('api/push/subscribe', scope).href;
-      await fetch(subscribeUrl, {
+      const subRes = await fetch(subscribeUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(payload),
       });
+      if (!subRes || !subRes.ok) return;
 
       const oldEndpoint = String(event.oldSubscription?.endpoint || '').trim();
       if (oldEndpoint && oldEndpoint !== payload.endpoint) {

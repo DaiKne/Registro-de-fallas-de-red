@@ -1,22 +1,30 @@
-export const APP_VERSION = '73';
+export const APP_VERSION = '74';
 export const STORAGE_KEY = 'nocMovil';
 export const DB_SCHEMA_ID = 'mysql_registros_noc_v1';
 export const DEFAULT_API_BASE = 'api';
 
 export const AUTH_SESSION_TTL_MS = 6 * 60 * 60 * 1000;
 export const AUTH_STORAGE_KEY = `${STORAGE_KEY}_auth_session`;
+export const TECNICO_AUTH_STORAGE_KEY = `${STORAGE_KEY}_tecnico_session`;
+export const TECNICO_POLL_INTERVAL_MS = 60000;
 export const AUTH_ROLES = Object.freeze({
-  ANALISTA: 'analista',
+  SUPERADMIN: 'superadmin',
   ADMIN: 'admin',
+  ANALISTA: 'analista',
+  TECNICO: 'tecnico',
 });
 export const ROLE_ALLOWED_PAGES = Object.freeze({
-  [AUTH_ROLES.ANALISTA]: Object.freeze([
+  [AUTH_ROLES.SUPERADMIN]: Object.freeze([
     'live',
     'noc',
     'adminolt',
     'smartolt',
     'ticket',
+    'remitidos',
     'cierre',
+    'ordenesSae',
+    'export',
+    'gestion',
   ]),
   [AUTH_ROLES.ADMIN]: Object.freeze([
     'live',
@@ -24,11 +32,22 @@ export const ROLE_ALLOWED_PAGES = Object.freeze({
     'adminolt',
     'smartolt',
     'ticket',
+    'remitidos',
     'cierre',
     'ordenesSae',
     'export',
     'gestion',
   ]),
+  [AUTH_ROLES.ANALISTA]: Object.freeze([
+    'live',
+    'noc',
+    'adminolt',
+    'smartolt',
+    'ticket',
+    'remitidos',
+    'cierre',
+  ]),
+  [AUTH_ROLES.TECNICO]: Object.freeze([]),
 });
 
 export const POLL_INTERVAL_MS = 300000;

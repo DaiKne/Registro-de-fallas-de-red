@@ -14,6 +14,8 @@ import {
   ROLE_ALLOWED_PAGES,
   SMARTOLT_POLL_INTERVAL_MS,
   STORAGE_KEY,
+  TECNICO_AUTH_STORAGE_KEY,
+  TECNICO_POLL_INTERVAL_MS,
 } from '../js/config.js';
 import {
   authenticatePin,
@@ -22,10 +24,20 @@ import {
   getAllowedPages,
   getRoleLabel,
   getSessionRemainingMs,
+  getSessionToken,
   isPageAllowed,
   loadSession,
+  loginWithClaveApi,
   loginWithPin,
 } from '../js/services/auth.js';
+import {
+  createUsuario,
+  deleteUsuario,
+  fetchAuthMe,
+  fetchUsuarios,
+  loginAuth,
+  updateUsuario,
+} from '../js/services/api.js';
 
 function createMemoryStorage(initial = {}) {
   const data = new Map(Object.entries(initial));
@@ -89,6 +101,11 @@ function createMockElement(tagName = 'div', id = '') {
     },
     set value(v) {
       _value = String(v ?? '');
+      if (el.tagName === 'SELECT') {
+        for (const opt of el.options) {
+          opt.selected = opt.value === _value;
+        }
+      }
     },
     get textContent() {
       return _textContent;
@@ -173,6 +190,8 @@ function matchesSimpleSelector(el, sel) {
   if (sel === '[data-tcount]') return el.dataset?.tcount !== undefined;
   if (sel === '[data-gcount]') return el.dataset?.gcount !== undefined;
   if (sel === '[data-g-tab]') return el.dataset?.gTab !== undefined;
+  if (sel === '[data-user-edit]') return el.dataset?.userEdit !== undefined;
+  if (sel === '[data-user-delete]') return el.dataset?.userDelete !== undefined;
   if (sel === '[data-noc-count]') return el.dataset?.nocCount !== undefined;
   if (sel === '[data-noc-sla]') return el.dataset?.nocSla !== undefined;
   return el.tagName === sel.toUpperCase();
@@ -223,8 +242,6 @@ function createAuthMockDocument() {
     ['btnAuthTogglePin', 'button'],
     ['authError', 'div'],
     ['btnAuthSubmit', 'button'],
-    ['authRoleBadge', 'div'],
-    ['authRoleLabel', 'span'],
     ['btnLogout', 'button'],
     ['sidebar', 'aside'],
     ['sidebarBackdrop', 'div'],
@@ -240,6 +257,7 @@ function createAuthMockDocument() {
     ['pAdminolt', 'section'],
     ['pSmartolt', 'section'],
     ['pTicket', 'section'],
+    ['pRemitidos', 'section'],
     ['pCierre', 'section'],
     ['pOrdenesSae', 'section'],
     ['pExport', 'section'],
@@ -398,6 +416,19 @@ function createAuthMockDocument() {
     ['gmValue', 'input'],
     ['btnGuardarGestion', 'button'],
     ['btnCancelarGestion', 'button'],
+    ['userModal', 'div'],
+    ['userModalTitle', 'h3'],
+    ['userModalSubtitle', 'div'],
+    ['btnCloseUserModal', 'button'],
+    ['uNombre', 'input'],
+    ['uRol', 'select'],
+    ['uArea', 'input'],
+    ['uClave', 'input'],
+    ['btnToggleUserClave', 'button'],
+    ['uClaveHint', 'div'],
+    ['uActivo', 'input'],
+    ['btnGuardarUsuario', 'button'],
+    ['btnCancelarUsuario', 'button'],
     ['nocBanner', 'div'],
     ['nocFranq', 'select'],
     ['nocTipo', 'select'],
@@ -440,17 +471,34 @@ function createAuthMockDocument() {
   elements.get('authPinInput').type = 'password';
   elements.get('authError').classList.add('is-hidden');
 
-  for (const sheetId of ['sheet', 'registerModal', 'ticketModal', 'nocDetailModal', 'osDetailModal']) {
+  for (const sheetId of ['sheet', 'registerModal', 'ticketModal', 'nocDetailModal', 'osDetailModal', 'userModal']) {
     elements.get(sheetId).classList.add('sheet');
   }
+  elements.get('uClave').type = 'password';
+  elements.get('uActivo').type = 'checkbox';
+  elements.get('uActivo').checked = true;
 
-  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pSmartolt', 'pTicket', 'pCierre', 'pOrdenesSae', 'pExport', 'pGestion']) {
+  const gTabsEl = elements.get('gTabs');
+  for (const key of ['analistas', 'equipos', 'tipos-falla', 'usuarios']) {
+    const tabBtn = createMockElement('button');
+    tabBtn.classList.add('filter-btn');
+    if (key === 'analistas') tabBtn.classList.add('active');
+    tabBtn.dataset.gTab = key;
+    const countSpan = createMockElement('span');
+    countSpan.classList.add('tab-count');
+    countSpan.dataset.gcount = key;
+    countSpan.textContent = '0';
+    tabBtn.appendChild(countSpan);
+    gTabsEl.appendChild(tabBtn);
+  }
+
+  for (const id of ['pLive', 'pNoc', 'pAdminolt', 'pSmartolt', 'pTicket', 'pRemitidos', 'pCierre', 'pOrdenesSae', 'pExport', 'pGestion']) {
     elements.get(id).classList.add('page');
   }
   elements.get('pLive').classList.add('on');
 
   const sidebarEl = elements.get('sidebar');
-  for (const go of ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre', 'ordenesSae', 'export', 'gestion']) {
+  for (const go of ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'remitidos', 'cierre', 'ordenesSae', 'export', 'gestion']) {
     const navBtn = createMockElement('button');
     navBtn.classList.add('nav-item');
     if (go === 'live') navBtn.classList.add('active');
@@ -583,12 +631,102 @@ const { resetNocViewState, stopNocPolling } = await import('../js/ui/nocView.js'
 const { resetAdminOltViewState, stopAdminOltPolling } = await import('../js/ui/adminOltView.js');
 const { resetSmartOltViewState, stopSmartOltPolling } = await import('../js/ui/smartOltView.js');
 const { resetPushNotificationsState } = await import('../js/ui/pushNotifications.js');
+const {
+  closeUsuarioModal,
+  getUsuariosList,
+  initUsuariosGestion,
+  loadUsuariosGestion,
+  openUsuarioCreateModal,
+  openUsuarioEditModal,
+  renderUsuariosGestion,
+  setUsuariosList,
+} = await import('../js/ui/usuariosGestion.js');
 const { bootstrap, getActiveSession, logout } = await import('../js/main.js');
 
 function stubApiSuccess() {
   const calls = [];
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, opts = {}) => {
     calls.push(String(url));
+    if (String(url).startsWith('api/auth/login')) {
+      const payload = opts?.body ? JSON.parse(opts.body) : {};
+      const clave = String(payload?.clave || '').trim();
+      if (clave === 'wave123') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            token: 'tok-analista',
+            user: { id: 3, nombre: 'Analista', rol: 'analista', area: null },
+            createdAt: '2026-12-15T12:00:00.000Z',
+            expiresAt: '2026-12-15T18:00:00.000Z',
+          }),
+        };
+      }
+      if (clave === 'wave2026') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            token: 'tok-admin',
+            user: { id: 2, nombre: 'Administrador', rol: 'admin', area: null },
+            createdAt: '2026-12-15T12:00:00.000Z',
+            expiresAt: '2026-12-15T18:00:00.000Z',
+          }),
+        };
+      }
+      if (clave === '31241') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            token: 'tok-super',
+            user: { id: 1, nombre: 'Superadmin', rol: 'superadmin', area: null },
+            createdAt: '2026-12-15T12:00:00.000Z',
+            expiresAt: '2026-12-15T18:00:00.000Z',
+          }),
+        };
+      }
+      if (clave === 'tech01') {
+        return {
+          ok: false,
+          status: 403,
+          json: async () => ({
+            ok: false,
+            code: 'INVALID_PORTAL_ROLE',
+            error: 'Los usuarios técnicos deben iniciar sesión en el portal de técnicos',
+          }),
+        };
+      }
+      return {
+        ok: false,
+        status: 401,
+        json: async () => ({
+          ok: false,
+          code: 'INVALID_CREDENTIALS',
+          error: 'Clave de acceso inválida o usuario inactivo',
+        }),
+      };
+    }
+    if (String(url).startsWith('api/auth/me')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          user: { id: 2, nombre: 'Administrador', rol: 'admin', area: null },
+        }),
+      };
+    }
+    if (String(url).startsWith('api/usuarios')) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, data: [] }),
+      };
+    }
     if (String(url).startsWith('api/catalogs')) {
       return {
         ok: true,
@@ -773,7 +911,7 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
 
     sStorage.setItem(
       AUTH_STORAGE_KEY,
-      JSON.stringify({ role: 'superadmin', createdAt: t0, expiresAt: t0 + 1000 })
+      JSON.stringify({ role: 'rogue-role', createdAt: t0, expiresAt: t0 + 1000 })
     );
     assert.equal(loadSession({ storage: sStorage, now: t0 }), null);
 
@@ -793,12 +931,18 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
   });
 
   it('enforces exact allowed pages and labels per role', () => {
+    assert.equal(AUTH_ROLES.SUPERADMIN, 'superadmin');
+    assert.equal(AUTH_ROLES.TECNICO, 'tecnico');
+    assert.equal(TECNICO_AUTH_STORAGE_KEY, `${STORAGE_KEY}_tecnico_session`);
+    assert.equal(TECNICO_POLL_INTERVAL_MS, 60000);
+
     assert.deepEqual(getAllowedPages(AUTH_ROLES.ANALISTA), [
       'live',
       'noc',
       'adminolt',
       'smartolt',
       'ticket',
+      'remitidos',
       'cierre',
     ]);
     assert.deepEqual(getAllowedPages(AUTH_ROLES.ADMIN), [
@@ -807,11 +951,25 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
       'adminolt',
       'smartolt',
       'ticket',
+      'remitidos',
       'cierre',
       'ordenesSae',
       'export',
       'gestion',
     ]);
+    assert.deepEqual(getAllowedPages(AUTH_ROLES.SUPERADMIN), [
+      'live',
+      'noc',
+      'adminolt',
+      'smartolt',
+      'ticket',
+      'remitidos',
+      'cierre',
+      'ordenesSae',
+      'export',
+      'gestion',
+    ]);
+    assert.deepEqual(getAllowedPages(AUTH_ROLES.TECNICO), []);
     assert.deepEqual(getAllowedPages('unknown'), []);
     assert.equal(ROLE_ALLOWED_PAGES.analista.includes('ordenesSae'), false);
     assert.equal(ROLE_ALLOWED_PAGES.analista.includes('export'), false);
@@ -822,6 +980,7 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'adminolt'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'smartolt'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'ticket'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'remitidos'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'cierre'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'ordenesSae'), false);
     assert.equal(isPageAllowed(AUTH_ROLES.ANALISTA, 'export'), false);
@@ -830,9 +989,155 @@ describe('auth service (PIN validation, sessionStorage, 6h TTL, role permissions
     assert.equal(isPageAllowed(AUTH_ROLES.ADMIN, 'ordenesSae'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ADMIN, 'export'), true);
     assert.equal(isPageAllowed(AUTH_ROLES.ADMIN, 'gestion'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.SUPERADMIN, 'gestion'), true);
+    assert.equal(isPageAllowed(AUTH_ROLES.TECNICO, 'live'), false);
+    assert.equal(isPageAllowed(AUTH_ROLES.TECNICO, 'gestion'), false);
+
+    assert.equal(getRoleLabel(AUTH_ROLES.SUPERADMIN), 'Superadmin');
     assert.equal(getRoleLabel(AUTH_ROLES.ANALISTA), 'Analista');
     assert.equal(getRoleLabel(AUTH_ROLES.ADMIN), 'Administrador');
+    assert.equal(getRoleLabel(AUTH_ROLES.TECNICO), 'Técnico');
     assert.equal(getRoleLabel('unknown'), '');
+  });
+
+  it('persists token, userId, nombre, and area in session and authenticates against /api/auth/login', async () => {
+    const sStorage = createMemoryStorage();
+    const t0 = Date.now();
+    const created = createSession(AUTH_ROLES.SUPERADMIN, {
+      storage: sStorage,
+      now: t0,
+      token: 'jwt-super',
+      userId: 1,
+      nombre: 'Root NOC',
+      area: 'Gerencia',
+    });
+    assert.equal(created.role, AUTH_ROLES.SUPERADMIN);
+    assert.equal(created.token, 'jwt-super');
+    assert.equal(created.userId, 1);
+    assert.equal(created.nombre, 'Root NOC');
+    assert.equal(created.area, 'Gerencia');
+    assert.equal(getSessionToken({ storage: sStorage }), 'jwt-super');
+
+    const loaded = loadSession({ storage: sStorage, now: t0 + 1000 });
+    assert.deepEqual(loaded, {
+      role: AUTH_ROLES.SUPERADMIN,
+      token: 'jwt-super',
+      userId: 1,
+      nombre: 'Root NOC',
+      area: 'Gerencia',
+      createdAt: t0,
+      expiresAt: t0 + AUTH_SESSION_TTL_MS,
+    });
+
+    // Empty clave skips fetch
+    let fetchCount = 0;
+    const emptyRes = await loginWithClaveApi('api', '   ', {
+      storage: sStorage,
+      fetchImpl: async () => {
+        fetchCount += 1;
+        return { ok: true, status: 200, json: async () => ({}) };
+      },
+    });
+    assert.equal(emptyRes.ok, false);
+    assert.equal(emptyRes.code, 'MISSING_CLAVE');
+    assert.equal(fetchCount, 0);
+
+    // Valid server login
+    const okRes = await loginWithClaveApi('api', '31241', {
+      storage: sStorage,
+      fetchImpl: async (url, opts) => {
+        assert.equal(url, 'api/auth/login');
+        assert.equal(opts.method, 'POST');
+        assert.equal(opts.headers.Authorization, undefined);
+        assert.deepEqual(JSON.parse(opts.body), { clave: '31241', scope: 'noc' });
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            token: 'srv-token-1',
+            user: { id: 1, nombre: 'Superadmin', rol: 'superadmin', area: null },
+          }),
+        };
+      },
+    });
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.session.role, 'superadmin');
+    assert.equal(okRes.session.token, 'srv-token-1');
+    assert.equal(getSessionToken({ storage: sStorage }), 'srv-token-1');
+
+    // Portal scope mismatch (403 INVALID_PORTAL_ROLE)
+    const portalErr = await loginWithClaveApi('api', 'tech01', {
+      storage: sStorage,
+      fetchImpl: async () => ({
+        ok: false,
+        status: 403,
+        json: async () => ({
+          ok: false,
+          code: 'INVALID_PORTAL_ROLE',
+          error: 'Los usuarios técnicos deben iniciar sesión en el portal de técnicos',
+        }),
+      }),
+    });
+    assert.equal(portalErr.ok, false);
+    assert.equal(portalErr.status, 403);
+    assert.equal(portalErr.code, 'INVALID_PORTAL_ROLE');
+
+    // Network failure
+    const netErr = await loginWithClaveApi('api', 'wave123', {
+      storage: sStorage,
+      fetchImpl: async () => {
+        throw new TypeError('Failed to fetch');
+      },
+    });
+    assert.equal(netErr.ok, false);
+    assert.equal(netErr.status, 0);
+    assert.equal(netErr.code, 'NETWORK_ERROR');
+  });
+
+  it('injects Authorization Bearer token from active session into api.js requests except loginAuth', async () => {
+    clearSession({ storage: memorySessionStorage });
+    createSession(AUTH_ROLES.ADMIN, {
+      storage: memorySessionStorage,
+      token: 'bearer-xyz',
+      userId: 2,
+      nombre: 'Admin',
+    });
+
+    const captured = [];
+    const mockFetch = async (url, opts) => {
+      captured.push({ url: String(url), headers: opts?.headers || {}, method: opts?.method });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          token: 'new-tok',
+          user: { id: 2, nombre: 'Admin', rol: 'admin', area: null },
+          data: [],
+        }),
+      };
+    };
+
+    await loginAuth('api', { clave: 'wave2026', scope: 'noc' }, mockFetch);
+    assert.equal(captured[0].headers.Authorization, undefined);
+
+    await fetchAuthMe('api', mockFetch);
+    assert.equal(captured[1].headers.Authorization, 'Bearer bearer-xyz');
+
+    await fetchUsuarios('api', mockFetch);
+    assert.equal(captured[2].headers.Authorization, 'Bearer bearer-xyz');
+
+    await createUsuario('api', { nombre: 'Ana', rol: 'analista', clave: 'ana123' }, mockFetch);
+    assert.equal(captured[3].headers.Authorization, 'Bearer bearer-xyz');
+
+    await updateUsuario('api', 5, { nombre: 'Ana B' }, mockFetch);
+    assert.equal(captured[4].headers.Authorization, 'Bearer bearer-xyz');
+
+    await deleteUsuario('api', 5, mockFetch);
+    assert.equal(captured[5].headers.Authorization, 'Bearer bearer-xyz');
+
+    clearSession({ storage: memorySessionStorage });
   });
 });
 
@@ -875,7 +1180,23 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(pinInput.value, '');
     assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
     assert.equal(intervalCalls.length, 0);
-    assert.equal(fetchCalls.length, 0);
+    assert.deepEqual(fetchCalls, ['api/auth/login']);
+
+    // Tecnico clave rejected on NOC portal with generic error message
+    pinInput.value = 'tech01';
+    await form.dispatchEvent({ type: 'submit' });
+    assert.match(mockDoc.getElementById('authError').textContent, /Clave invalida/);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+
+    // Network error handled cleanly
+    globalThis.fetch = async () => {
+      throw new TypeError('Network down');
+    };
+    pinInput.value = 'wave123';
+    await form.dispatchEvent({ type: 'submit' });
+    assert.match(mockDoc.getElementById('authError').textContent, /No se pudo validar el acceso con el servidor/);
+    assert.equal(mockDoc.getElementById('btnAuthSubmit').disabled, false);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
   });
 
   it('unlocks as Analista (wave123) with only the 5 allowed tabs and blocks export/gestion', async () => {
@@ -889,8 +1210,6 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(getActiveSession()?.role, AUTH_ROLES.ANALISTA);
     assert.equal(mockDoc.body.classList.contains('auth-locked'), false);
     assert.equal(mockDoc.getElementById('authGate').classList.contains('is-hidden'), true);
-    assert.equal(mockDoc.getElementById('authRoleLabel').textContent, 'Analista');
-    assert.equal(mockDoc.getElementById('authRoleBadge').getAttribute('data-role'), 'analista');
     assert.equal(memoryLocalStorage.getItem(AUTH_STORAGE_KEY), null);
     assert.notEqual(memorySessionStorage.getItem(AUTH_STORAGE_KEY), null);
 
@@ -903,7 +1222,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
       .filter((btn) => btn.classList.contains('is-hidden'))
       .map((btn) => btn.dataset.go);
 
-    assert.deepEqual(visibleTabs, ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'cierre']);
+    assert.deepEqual(visibleTabs, ['live', 'noc', 'adminolt', 'smartolt', 'ticket', 'remitidos', 'cierre']);
     assert.deepEqual(hiddenTabs, ['ordenesSae', 'export', 'gestion']);
     assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), true);
     assert.equal(mockDoc.getElementById('pOrdenesSae').classList.contains('is-hidden'), true);
@@ -929,6 +1248,35 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.ok(fetchCalls.length > 0);
   });
 
+  it('unlocks as Superadmin (31241) and locks session on 401 from /api/auth/me during bootstrap', async () => {
+    stubApiSuccess();
+    bootstrap();
+
+    mockDoc.getElementById('authPinInput').value = '31241';
+    await mockDoc.getElementById('authForm').dispatchEvent({ type: 'submit' });
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+
+    assert.equal(getActiveSession()?.role, AUTH_ROLES.SUPERADMIN);
+    assert.equal(getActiveSession()?.token, 'tok-super');
+    assert.equal(mockDoc.getElementById('pGestion').classList.contains('is-hidden'), false);
+
+    // Re-bootstrap with persisted token when server returns 401 -> revokes and locks app
+    globalThis.fetch = async (url) => {
+      if (String(url).startsWith('api/auth/me')) {
+        return {
+          ok: false,
+          status: 401,
+          json: async () => ({ ok: false, code: 'UNAUTHORIZED', error: 'Sesión revocada' }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, data: [] }) };
+    };
+    bootstrap();
+    await new Promise((resolve) => realSetTimeout(resolve, 20));
+    assert.equal(getActiveSession(), null);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+  });
+
   it('unlocks as Admin (wave2026) with full access to all 7 tabs, logout, and role switch without duplicate listeners', async () => {
     stubApiSuccess();
     bootstrap();
@@ -938,8 +1286,6 @@ describe('auth UI & bootstrap session lifecycle', () => {
     await new Promise((resolve) => realSetTimeout(resolve, 20));
 
     assert.equal(getActiveSession()?.role, AUTH_ROLES.ADMIN);
-    assert.equal(mockDoc.getElementById('authRoleLabel').textContent, 'Administrador');
-    assert.equal(mockDoc.getElementById('authRoleBadge').getAttribute('data-role'), 'admin');
 
     const navButtons = mockDoc.querySelectorAll('[data-go]');
     assert.equal(navButtons.every((btn) => !btn.classList.contains('is-hidden')), true);
@@ -1034,8 +1380,8 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.match(html, /id="btnAuthTogglePin"/);
     assert.match(html, /id="authError"/);
     assert.match(html, /id="btnAuthSubmit"/);
-    assert.match(html, /id="authRoleBadge"/);
-    assert.match(html, /id="authRoleLabel"/);
+    assert.doesNotMatch(html, /id="authRoleBadge"/);
+    assert.doesNotMatch(html, /id="authRoleLabel"/);
     assert.match(html, /id="btnLogout"/);
     assert.match(html, /id="icon-lock"/);
     assert.match(html, /id="icon-eye"/);
@@ -1046,16 +1392,178 @@ describe('auth UI & bootstrap session lifecycle', () => {
     // PIN values must never be exposed in HTML
     assert.doesNotMatch(html, /wave123/);
     assert.doesNotMatch(html, /wave2026/);
+    assert.doesNotMatch(html, /31241/);
+
+    assert.match(html, /data-g-tab="usuarios"/);
+    assert.match(html, /data-gcount="usuarios"/);
+    assert.match(html, /id="userModal"/);
+    assert.match(html, /id="uNombre"/);
+    assert.match(html, /id="uRol"/);
+    assert.match(html, /id="uArea"/);
+    assert.match(html, /id="uClave"/);
+    assert.match(html, /id="btnToggleUserClave"/);
+    assert.match(html, /id="uClaveHint"/);
+    assert.match(html, /id="uActivo"/);
+    assert.match(html, /id="btnGuardarUsuario"/);
 
     assert.match(layoutCss, /body\.auth-locked\s+\.sidebar/);
     assert.match(layoutCss, /\.sidebar-session\b/);
-    assert.match(layoutCss, /\.sidebar-role-badge\b/);
+    assert.doesNotMatch(layoutCss, /\.sidebar-role-badge\b/);
     assert.match(layoutCss, /\.sidebar-logout-btn\b/);
 
     assert.match(componentsCss, /\.auth-gate\b/);
     assert.match(componentsCss, /\.auth-card\b/);
     assert.match(componentsCss, /\.auth-input\b/);
     assert.match(componentsCss, /\.auth-error\b/);
+    assert.match(componentsCss, /\.usuario-role-pill\b/);
+    assert.match(componentsCss, /\.usuario-status-pill\b/);
     assert.match(componentsCss, /\.is-hidden\s*\{\s*display:\s*none\s*!important;/);
+  });
+
+  it('usuariosGestion enforces superadmin visibility, role options, clave creation/rotation, and deletion', async () => {
+    const sampleUsers = [
+      { id: 1, nombre: 'Root User', rol: 'superadmin', area: 'Gerencia', activo: true },
+      { id: 2, nombre: 'Admin User', rol: 'admin', area: 'Operaciones', activo: true },
+      { id: 3, nombre: 'Carlos Técnico', rol: 'tecnico', area: 'Planta Externa', activo: true },
+      { id: 4, nombre: 'Ana Inactiva', rol: 'analista', area: null, activo: false },
+    ];
+
+    initUsuariosGestion({ getRole: () => 'admin' });
+    setUsuariosList(sampleUsers);
+    assert.equal(getUsuariosList().length, 4);
+
+    // Admin does NOT see superadmin in list or #uRol options
+    renderUsuariosGestion('admin');
+    const listHtmlAdmin = mockDoc.getElementById('gList').innerHTML;
+    assert.doesNotMatch(listHtmlAdmin, /Root User/);
+    assert.match(listHtmlAdmin, /Admin User/);
+    assert.match(listHtmlAdmin, /Carlos Técnico/);
+    assert.match(listHtmlAdmin, /Inactivo/);
+
+    openUsuarioCreateModal('admin');
+    const adminRoleValues = mockDoc.getElementById('uRol').options.map((o) => o.value);
+    assert.equal(adminRoleValues.includes('superadmin'), false);
+    assert.deepEqual(adminRoleValues.sort(), ['admin', 'analista', 'tecnico']);
+    closeUsuarioModal();
+
+    // Superadmin DOES see superadmin in list and #uRol options
+    renderUsuariosGestion('superadmin');
+    assert.match(mockDoc.getElementById('gList').innerHTML, /Root User/);
+    openUsuarioCreateModal('superadmin');
+    const superRoleValues = mockDoc.getElementById('uRol').options.map((o) => o.value);
+    assert.equal(superRoleValues.includes('superadmin'), true);
+
+    // Toggle password visibility
+    assert.equal(mockDoc.getElementById('uClave').type, 'password');
+    await mockDoc.getElementById('btnToggleUserClave').click();
+    assert.equal(mockDoc.getElementById('uClave').type, 'text');
+    await mockDoc.getElementById('btnToggleUserClave').click();
+    assert.equal(mockDoc.getElementById('uClave').type, 'password');
+
+    // Create user sends POST /api/usuarios
+    const calls = [];
+    globalThis.fetch = async (url, opts) => {
+      calls.push({ url: String(url), method: opts?.method, body: opts?.body ? JSON.parse(opts.body) : null });
+      if (opts?.method === 'POST') {
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            ok: true,
+            data: { id: 10, nombre: 'Luis Fibra', rol: 'tecnico', area: 'Fibra', activo: true },
+          }),
+        };
+      }
+      if (opts?.method === 'PUT') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            ok: true,
+            data: { id: 3, nombre: 'Carlos Editado', rol: 'tecnico', area: 'NOC', activo: true },
+          }),
+        };
+      }
+      if (opts?.method === 'DELETE') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ ok: true, id: 4, deleted: true }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true, data: sampleUsers }) };
+    };
+
+    mockDoc.getElementById('uNombre').value = 'Luis Fibra';
+    mockDoc.getElementById('uRol').value = 'tecnico';
+    mockDoc.getElementById('uArea').value = 'Fibra';
+    mockDoc.getElementById('uClave').value = 'fibra2026';
+    mockDoc.getElementById('uActivo').checked = true;
+    await mockDoc.getElementById('btnGuardarUsuario').click();
+
+    assert.equal(calls[0].url, 'api/usuarios');
+    assert.equal(calls[0].method, 'POST');
+    assert.deepEqual(calls[0].body, {
+      nombre: 'Luis Fibra',
+      rol: 'tecnico',
+      area: 'Fibra',
+      clave: 'fibra2026',
+      activo: true,
+    });
+    assert.equal(mockDoc.getElementById('userModal').classList.contains('show'), false);
+
+    // Edit user WITHOUT clave omits clave from PUT payload
+    openUsuarioEditModal(3, 'admin');
+    mockDoc.getElementById('uNombre').value = 'Carlos Editado';
+    mockDoc.getElementById('uArea').value = 'NOC';
+    mockDoc.getElementById('uClave').value = '';
+    await mockDoc.getElementById('btnGuardarUsuario').click();
+    assert.equal(calls[1].url, 'api/usuarios/3');
+    assert.equal(calls[1].method, 'PUT');
+    assert.equal('clave' in calls[1].body, false);
+
+    // Edit user WITH clave includes new clave (key rotation)
+    openUsuarioEditModal(3, 'admin');
+    mockDoc.getElementById('uClave').value = 'nueva999';
+    await mockDoc.getElementById('btnGuardarUsuario').click();
+    assert.equal(calls[2].url, 'api/usuarios/3');
+    assert.equal(calls[2].method, 'PUT');
+    assert.equal(calls[2].body.clave, 'nueva999');
+
+    // loadUsuariosGestion fetches GET /api/usuarios
+    await loadUsuariosGestion();
+    assert.equal(calls[3].url.startsWith('api/usuarios'), true);
+    assert.equal(calls[3].method, 'GET');
+
+    // Delete user via #gList delegated [data-user-delete] click
+    renderUsuariosGestion('superadmin');
+    const delBtn = createMockElement('button');
+    delBtn.dataset.userDelete = '4';
+    mockDoc.getElementById('gList').appendChild(delBtn);
+    globalThis.confirm = () => true;
+    await mockDoc.getElementById('gList').dispatchEvent({ type: 'click', target: delBtn });
+    assert.equal(calls[4].url, 'api/usuarios/4');
+    assert.equal(calls[4].method, 'DELETE');
+  });
+
+  it('locks active NOC session immediately when a runtime API request returns 401 UNAUTHORIZED', async () => {
+    const { sync } = await import('../js/main.js');
+    stubApiSuccess();
+    await bootstrap();
+    mockDoc.getElementById('authPinInput').value = 'wave123';
+    await mockDoc.getElementById('authForm').dispatchEvent({ type: 'submit' });
+    await new Promise((resolve) => realSetTimeout(resolve, 25));
+    assert.equal(getActiveSession()?.role, AUTH_ROLES.ANALISTA);
+
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({ ok: false, error: 'Sesión revocada', code: 'UNAUTHORIZED' }),
+    });
+
+    await sync(true);
+    assert.equal(getActiveSession(), null);
+    assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
+    assert.equal(memorySessionStorage.getItem(AUTH_STORAGE_KEY), null);
   });
 });

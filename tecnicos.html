@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#112236">
+  <link rel="manifest" href="manifest-tecnicos.webmanifest">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Técnicos Wave">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <title>Portal Técnicos · NOC Wave</title>
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <script src="js/version.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="css/variables.css?v=74">
+  <link rel="stylesheet" href="css/layout.css?v=74">
+  <link rel="stylesheet" href="css/components.css?v=74">
+</head>
+<body class="auth-locked tec-body">
+  <svg class="svg-sprite" aria-hidden="true">
+    <defs>
+      <symbol id="icon-lock" viewBox="0 0 24 24">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+      </symbol>
+      <symbol id="icon-eye" viewBox="0 0 24 24">
+        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
+      <symbol id="icon-eye-off" viewBox="0 0 24 24">
+        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+        <line x1="1" y1="1" x2="23" y2="23" />
+      </symbol>
+      <symbol id="icon-log-out" viewBox="0 0 24 24">
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+        <polyline points="16 17 21 12 16 7" />
+        <line x1="21" y1="12" x2="9" y2="12" />
+      </symbol>
+      <symbol id="icon-bell" viewBox="0 0 24 24">
+        <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+        <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+      </symbol>
+      <symbol id="icon-refresh" viewBox="0 0 24 24">
+        <polyline points="23 4 23 10 17 10" />
+        <polyline points="1 20 1 14 7 14" />
+        <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+      </symbol>
+      <symbol id="icon-map-pin" viewBox="0 0 24 24">
+        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
+        <circle cx="12" cy="10" r="3" />
+      </symbol>
+      <symbol id="icon-external-link" viewBox="0 0 24 24">
+        <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+        <polyline points="15 3 21 3 21 9" />
+        <line x1="10" y1="14" x2="21" y2="3" />
+      </symbol>
+      <symbol id="icon-check-circle" viewBox="0 0 24 24">
+        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+        <polyline points="22 4 12 14.01 9 11.01" />
+      </symbol>
+      <symbol id="icon-clock" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="10" />
+        <polyline points="12 6 12 12 16 14" />
+      </symbol>
+      <symbol id="icon-activity" viewBox="0 0 24 24">
+        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+      </symbol>
+      <symbol id="icon-alert-triangle" viewBox="0 0 24 24">
+        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+        <line x1="12" y1="9" x2="12" y2="13" />
+        <line x1="12" y1="17" x2="12.01" y2="17" />
+      </symbol>
+      <symbol id="icon-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="8" />
+        <line x1="21" y1="21" x2="16.65" y2="16.65" />
+      </symbol>
+      <symbol id="icon-moon" viewBox="0 0 24 24">
+        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+      </symbol>
+      <symbol id="icon-x" viewBox="0 0 24 24">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </symbol>
+      <symbol id="icon-edit" viewBox="0 0 24 24">
+        <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7" />
+        <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
+      </symbol>
+      <symbol id="icon-send" viewBox="0 0 24 24">
+        <line x1="22" y1="2" x2="11" y2="13" />
+        <polygon points="22 2 15 22 11 13 2 9 22 2" />
+      </symbol>
+      <symbol id="icon-map" viewBox="0 0 24 24">
+        <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
+        <line x1="8" y1="2" x2="8" y2="18" />
+        <line x1="16" y1="6" x2="16" y2="22" />
+      </symbol>
+      <symbol id="icon-list" viewBox="0 0 24 24">
+        <line x1="8" y1="6" x2="21" y2="6" />
+        <line x1="8" y1="12" x2="21" y2="12" />
+        <line x1="8" y1="18" x2="21" y2="18" />
+        <line x1="3" y1="6" x2="3.01" y2="6" />
+        <line x1="3" y1="12" x2="3.01" y2="12" />
+        <line x1="3" y1="18" x2="3.01" y2="18" />
+      </symbol>
+      <symbol id="icon-message-square" viewBox="0 0 24 24">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </symbol>
+    </defs>
+  </svg>
+
+  <div class="auth-gate" id="tecAuthGate" role="dialog" aria-modal="true" aria-labelledby="tecAuthTitle">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <div class="brand-mark">
+          <img class="brand-logo" src="icons/icon-192.png" alt="Logo Wave" width="38" height="38">
+        </div>
+        <div class="auth-brand-text">
+          <span class="auth-brand-title">Portal Operaciones</span>
+          <span class="auth-brand-subtitle">NOC WAVE · REMISIONES EN CAMPO</span>
+        </div>
+      </div>
+
+      <h1 class="auth-title" id="tecAuthTitle">Acceso de Operaciones</h1>
+
+      <form class="auth-form" id="tecAuthForm" novalidate>
+        <label for="tecPinInput">CLAVE DE ACCESO</label>
+        <div class="auth-input-wrap">
+          <input
+            type="password"
+            id="tecPinInput"
+            class="auth-input"
+            placeholder="Ingresa tu clave"
+            autocomplete="off"
+            autocapitalize="off"
+            spellcheck="false"
+            required
+          >
+          <button
+            type="button"
+            class="auth-toggle-btn"
+            id="btnTecTogglePin"
+            aria-label="Mostrar clave"
+            aria-pressed="false"
+          >
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-eye"></use></svg>
+          </button>
+        </div>
+
+        <div class="auth-error is-hidden" id="tecAuthError" role="alert"></div>
+
+        <button type="submit" class="btn big auth-submit" id="btnTecSubmit">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-lock"></use></svg>
+          <span>Ingresar</span>
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="tec-shell is-hidden" id="tecApp">
+    <header class="tec-topbar">
+      <div class="tec-topbar-brand">
+        <div class="brand-mark">
+          <img class="brand-logo" src="icons/icon-192.png" alt="Logo Wave" width="34" height="34">
+        </div>
+        <div class="tec-user-meta">
+          <span class="tec-user-name" id="tecUserName">Operaciones</span>
+          <span class="tec-user-area" id="tecUserArea">Área operativa</span>
+        </div>
+      </div>
+
+      <div class="tec-topbar-actions">
+        <div class="notif-wrap" id="tecNotifWrap">
+          <button
+            type="button"
+            class="btn ghost btn-compact tec-icon-btn tec-notif-btn"
+            id="btnTecNotif"
+            aria-label="Notificaciones de remisiones"
+            aria-haspopup="true"
+            aria-expanded="false"
+            title="Notificaciones"
+          >
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-bell"></use></svg>
+            <span class="tec-btn-label">Notificaciones</span>
+            <span class="notif-badge is-hidden" id="tecNotifBadge">0</span>
+          </button>
+
+          <div class="notif-panel" id="tecNotifPanel" role="region" aria-label="Notificaciones de remisiones">
+            <div class="notif-panel-head">
+              <span class="notif-panel-title">Nuevas remisiones</span>
+              <button type="button" class="notif-clear-btn is-hidden" id="btnTecNotifClear">Marcar leídas</button>
+            </div>
+            <div class="notif-push-bar" id="tecPushNotifBar">
+              <div class="notif-push-info">
+                <span class="notif-push-title">Notificaciones Push (móvil y web)</span>
+                <span class="notif-push-status" id="tecPushStatusText">Desactivadas</span>
+              </div>
+              <button type="button" class="btn-chip" id="btnTecPush" aria-pressed="false">Activar</button>
+            </div>
+            <div class="notif-push-hint is-hidden" id="tecIosPushHint" role="note"></div>
+            <div class="notif-panel-list" id="tecNotifList">
+              <div class="notif-empty">Sin reportes nuevos por ahora.</div>
+            </div>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          class="btn ghost btn-compact tec-icon-btn"
+          id="btnTecRefresh"
+          aria-label="Actualizar derivaciones"
+          title="Actualizar"
+        >
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+        </button>
+
+        <button
+          type="button"
+          class="btn ghost btn-compact tec-icon-btn"
+          id="btnTecTheme"
+          role="switch"
+          aria-label="Cambiar tema"
+          aria-checked="false"
+          title="Modo oscuro"
+        >
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-moon"></use></svg>
+        </button>
+
+        <button
+          type="button"
+          class="btn ghost btn-compact tec-icon-btn tec-logout-btn"
+          id="btnTecLogout"
+          aria-label="Cerrar sesión"
+          title="Cerrar sesión"
+        >
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-log-out"></use></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="tec-main">
+      <section class="tec-toolbar" aria-label="Filtros de incidencias">
+        <div class="tec-toolbar-top">
+          <div class="tec-chips" id="tecChips">
+            <button type="button" class="tec-chip active" data-tec-filter="PENDIENTE">
+              <span>Pendientes</span>
+              <span class="tec-chip-count">0</span>
+            </button>
+            <button type="button" class="tec-chip" data-tec-filter="">
+              <span>Todos</span>
+              <span class="tec-chip-count">0</span>
+            </button>
+            <button type="button" class="tec-chip" data-tec-filter="EN_PROCESO">
+              <span>Recibidos</span>
+              <span class="tec-chip-count">0</span>
+            </button>
+            <button type="button" class="tec-chip" data-tec-filter="RESUELTO">
+              <span>Finalizados</span>
+              <span class="tec-chip-count">0</span>
+            </button>
+          </div>
+
+          <div class="tec-view-switch" role="group" aria-label="Vista de incidencias">
+            <button
+              type="button"
+              class="tec-view-btn active"
+              id="btnTecViewList"
+              data-tec-view="list"
+              aria-pressed="true"
+            >
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-list"></use></svg>
+              <span>Lista</span>
+            </button>
+            <button
+              type="button"
+              class="tec-view-btn"
+              id="btnTecViewMap"
+              data-tec-view="map"
+              aria-pressed="false"
+            >
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-map"></use></svg>
+              <span>Mapa</span>
+              <span class="tec-chip-count" id="tecMapCount">0</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="tec-search-wrap">
+          <svg class="icon icon-sm tec-search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+          <input
+            type="search"
+            id="tecSearch"
+            class="tec-search-input"
+            placeholder="Buscar por evento, OLT, NAP o descripción..."
+            autocomplete="off"
+          >
+        </div>
+      </section>
+
+      <section class="tec-list" id="tecList" aria-live="polite"></section>
+
+      <section class="tec-map-section is-hidden" id="tecMapSection" aria-label="Mapa de incidencias">
+        <div class="tec-map-bar">
+          <div class="tec-map-legend">
+            <span class="tec-legend-item">
+              <span class="tec-legend-dot is-pendiente"></span>
+              <span>Pendiente</span>
+            </span>
+            <span class="tec-legend-item">
+              <span class="tec-legend-dot is-recibido"></span>
+              <span>Recibido</span>
+            </span>
+            <span class="tec-legend-item">
+              <span class="tec-legend-dot is-finalizado"></span>
+              <span>Finalizado</span>
+            </span>
+            <span class="tec-legend-item">
+              <span class="tec-legend-ring"></span>
+              <span>Zona afectada</span>
+            </span>
+          </div>
+          <button type="button" class="btn ghost btn-compact" id="btnTecMapFit">
+            <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-map-pin"></use></svg>
+            <span>Centrar incidencia</span>
+          </button>
+        </div>
+        <div class="tec-map-canvas" id="tecMapCanvas" aria-label="Mapa de zonas con incidencias"></div>
+        <div class="tec-map-empty is-hidden" id="tecMapEmpty"></div>
+        <div class="tec-map-unmapped is-hidden" id="tecMapUnmapped"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="tec-modal-backdrop is-hidden" id="tecCommentModal" role="dialog" aria-modal="true" aria-labelledby="tcTitle">
+    <div class="tec-modal">
+      <div class="tec-modal-head">
+        <div>
+          <span class="tec-modal-kicker">Comentario de campo</span>
+          <h2 class="tec-modal-title" id="tcTitle">Agregar comentario</h2>
+        </div>
+        <button type="button" class="auth-toggle-btn tec-modal-close" id="btnCloseTecCommentModal" aria-label="Cerrar modal">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+
+      <div class="tec-modal-base" id="tcBase"></div>
+
+      <div class="tec-modal-body">
+        <div class="tec-field">
+          <label for="tcObs">Comentario / avance en campo</label>
+          <textarea
+            id="tcObs"
+            class="tec-textarea"
+            rows="4"
+            maxlength="2000"
+            placeholder="Describe hallazgos, acciones en campo o observaciones..."
+          ></textarea>
+        </div>
+
+        <div class="auth-error is-hidden" id="tcError" role="alert"></div>
+      </div>
+
+      <div class="tec-modal-foot">
+        <button type="button" class="btn ghost" id="btnTecCancelComment">Cancelar</button>
+        <button type="button" class="btn" id="btnTecSaveComment">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-send"></use></svg>
+          <span>Guardar comentario</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="tecToast" role="status" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script type="module" src="js/tecnicos.js?v=74"></script>
+</body>
+</html>

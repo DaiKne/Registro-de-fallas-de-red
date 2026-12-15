@@ -92,8 +92,8 @@ export function errorPayload(status, message, code = null, details = {}) {
 export function applyCorsHeaders(headers, corsOrigin) {
   if (corsOrigin !== null && corsOrigin !== '') {
     headers.set('Access-Control-Allow-Origin', corsOrigin);
-    headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept, X-Noc-Role');
+    headers.set('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    headers.set('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization, X-Noc-Role');
     if (corsOrigin !== '*') {
       headers.set('Vary', 'Origin');
     }

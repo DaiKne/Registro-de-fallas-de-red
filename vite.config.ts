@@ -10,8 +10,8 @@ function nocStaticCompatibilityPlugin() {
       order: 'pre',
       handler(html) {
         return html
-          .replace(/(href="css\/[^"?]+\.css)\?v=\d+"/g, '$1"')
-          .replace(/(src="js\/main\.js)\?v=\d+"/g, '$1"');
+          .replace(/(href="\/?css\/[^"?]+\.css)\?v=\d+"/g, '$1"')
+          .replace(/(src="\/?js\/(?:main|tecnicos)\.js)\?v=\d+"/g, '$1"');
       },
     },
     generateBundle() {
@@ -50,6 +50,14 @@ function nocStaticCompatibilityPlugin() {
           source: fs.readFileSync(manifestPath, 'utf8'),
         });
       }
+      const tecnicosManifestPath = path.resolve(process.cwd(), 'manifest-tecnicos.webmanifest');
+      if (fs.existsSync(tecnicosManifestPath)) {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'manifest-tecnicos.webmanifest',
+          source: fs.readFileSync(tecnicosManifestPath, 'utf8'),
+        });
+      }
       const iconFiles = [
         'icons/favicon-32.png',
         'icons/icon-192.png',
@@ -71,6 +79,37 @@ function nocStaticCompatibilityPlugin() {
   };
 }
 
+function nocStaticManifestRestorePlugin() {
+  return {
+    name: 'noc-static-manifest-restore',
+    enforce: 'post',
+    generateBundle(_options, bundle) {
+      if (this.environment?.name && this.environment.name !== 'client') {
+        return;
+      }
+      for (const [fileName, item] of Object.entries(bundle)) {
+        if (fileName.endsWith('.html') && item?.type === 'asset' && typeof item.source === 'string') {
+          item.source = item.source
+            .replace(/href="[^"]*manifest-tecnicos[^"]*\.webmanifest"/g, 'href="manifest-tecnicos.webmanifest"')
+            .replace(/href="[^"]*manifest(?![^"]*tecnicos)[^"]*\.webmanifest"/g, 'href="manifest.webmanifest"');
+        }
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [nocStaticCompatibilityPlugin(), cloudflare()],
+  plugins: [nocStaticCompatibilityPlugin(), nocStaticManifestRestorePlugin(), cloudflare()],
+  environments: {
+    client: {
+      build: {
+        rollupOptions: {
+          input: {
+            main: path.resolve(process.cwd(), 'index.html'),
+            tecnicos: path.resolve(process.cwd(), 'tecnicos.html'),
+          },
+        },
+      },
+    },
+  },
 });

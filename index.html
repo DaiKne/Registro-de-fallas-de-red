@@ -18,9 +18,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=73">
-  <link rel="stylesheet" href="css/layout.css?v=73">
-  <link rel="stylesheet" href="css/components.css?v=73">
+  <link rel="stylesheet" href="css/variables.css?v=74">
+  <link rel="stylesheet" href="css/layout.css?v=74">
+  <link rel="stylesheet" href="css/components.css?v=74">
 </head>
 <body class="auth-locked">
   <svg class="svg-sprite" aria-hidden="true">
@@ -201,6 +201,10 @@
       <symbol id="icon-shield" viewBox="0 0 24 24">
         <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       </symbol>
+      <symbol id="icon-send" viewBox="0 0 24 24">
+        <line x1="22" y1="2" x2="11" y2="13" />
+        <polygon points="22 2 15 22 11 13 2 9 22 2" />
+      </symbol>
     </defs>
   </svg>
 
@@ -291,6 +295,10 @@
         <button type="button" class="nav-item" data-go="ticket">
           <svg class="icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>
           <span>Reportes</span>
+        </button>
+        <button type="button" class="nav-item" data-go="remitidos">
+          <svg class="icon" aria-hidden="true"><use href="#icon-send"></use></svg>
+          <span>Remitidos</span>
         </button>
         <button type="button" class="nav-item" data-go="cierre">
           <svg class="icon" aria-hidden="true"><use href="#icon-clipboard-list"></use></svg>
@@ -793,6 +801,70 @@
         </div>
       </section>
 
+      <section class="page" id="pRemitidos">
+        <div class="page-header">
+          <h1 class="hero-title">Remitidos</h1>
+        </div>
+
+        <div class="banner" id="remitidosBanner"></div>
+
+        <div class="status-strip">
+          <div class="noc-filters-wrap">
+            <select id="remitidosAreaFilter" class="select-compact" aria-label="Filtrar remitidos por área">
+              <option value="">Todas las áreas</option>
+            </select>
+            <select id="remitidosMonth" class="select-compact" aria-label="Filtrar remitidos por mes">
+              <option value="">Todos los meses</option>
+            </select>
+          </div>
+          <div class="noc-sync-wrap">
+            <div class="update-info" id="remitidosSyncInfo">Consultando remitidos…</div>
+            <button type="button" class="btn ghost btn-compact" id="btnRemitidosRefresh">
+              <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+              <span>Actualizar</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" id="remitidosKpiGrid"></div>
+
+        <div class="panel-card">
+          <div class="tab-bar" id="remitidosChips">
+            <button type="button" class="filter-btn active" data-rem-estado="">
+              <span>Todos</span>
+              <span class="tab-count" data-rem-count="">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-rem-estado="PENDIENTE">
+              <span>Pendientes</span>
+              <span class="tab-count" data-rem-count="PENDIENTE">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-rem-estado="EN_PROCESO">
+              <span>Recibidos</span>
+              <span class="tab-count" data-rem-count="EN_PROCESO">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-rem-estado="RESUELTO">
+              <span>Finalizados</span>
+              <span class="tab-count" data-rem-count="RESUELTO">0</span>
+            </button>
+          </div>
+
+          <div class="panel-toolbar">
+            <div>
+              <h2 class="panel-title">Eventos remitidos a áreas técnicas</h2>
+              <p class="panel-subtitle" id="remitidosSubtitle">0 remitidos</p>
+            </div>
+            <div class="panel-toolbar-actions">
+              <div class="search-field">
+                <svg class="icon icon-sm search-icon" aria-hidden="true"><use href="#icon-search"></use></svg>
+                <input id="remitidosSearch" class="search-bar" placeholder="Buscar evento, OLT, área o técnico...">
+              </div>
+            </div>
+          </div>
+
+          <div id="remitidosList"></div>
+        </div>
+      </section>
+
       <section class="page" id="pCierre">
         <div class="page-header">
           <h1 class="hero-title">Cierre de jornada</h1>
@@ -863,114 +935,116 @@
           <h1 class="hero-title">Exportar datos</h1>
         </div>
 
-        <div class="panel-card panel-card--padded export-card">
-          <h2 class="panel-title">Exportar reportes</h2>
-          <div class="form-grid form-grid--compact mt-md">
-            <div>
-              <label for="eScope">ALCANCE DE DATOS</label>
-              <select id="eScope">
-                <option value="consolidated">Eventos consolidados (1 fila por incidente)</option>
-                <option value="all">Historial completo de registros</option>
-              </select>
+        <div class="export-grid">
+          <div class="panel-card panel-card--padded export-card">
+            <h2 class="panel-title">Exportar reportes</h2>
+            <div class="form-grid form-grid--compact mt-md">
+              <div>
+                <label for="eScope">ALCANCE DE DATOS</label>
+                <select id="eScope">
+                  <option value="consolidated">Eventos consolidados (1 fila por incidente)</option>
+                  <option value="all">Historial completo de registros</option>
+                </select>
+              </div>
+              <div>
+                <label for="eStatus">FILTRAR POR ESTADO</label>
+                <select id="eStatus">
+                  <option value="">Todos los estados</option>
+                  <option value="ACTIVOS">Solo activos (sin finalizar)</option>
+                  <option value="INICIO">INICIO</option>
+                  <option value="ACTUALIZACION">ACTUALIZACION</option>
+                  <option value="FINALIZACION">FINALIZACION</option>
+                </select>
+              </div>
+              <div>
+                <label for="eMonth">FILTRAR POR MES</label>
+                <select id="eMonth" aria-label="Filtrar exportación por mes">
+                  <option value="">Todos los meses</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label for="eStatus">FILTRAR POR ESTADO</label>
-              <select id="eStatus">
-                <option value="">Todos los estados</option>
-                <option value="ACTIVOS">Solo activos (sin finalizar)</option>
-                <option value="INICIO">INICIO</option>
-                <option value="ACTUALIZACION">ACTUALIZACION</option>
-                <option value="FINALIZACION">FINALIZACION</option>
-              </select>
-            </div>
-            <div>
-              <label for="eMonth">FILTRAR POR MES</label>
-              <select id="eMonth" aria-label="Filtrar exportación por mes">
-                <option value="">Todos los meses</option>
-              </select>
+            <div class="export-summary" id="eSummary">0 evento(s) consolidado(s) listo(s) para descargar.</div>
+            <p class="export-hint">El formato Excel (.xlsx) incluye diseño corporativo, tarjetas KPI, filtros automáticos, encabezados fijos y hoja de resumen ejecutivo.</p>
+            <div class="acts">
+              <button type="button" class="btn btn-excel big" id="btnExportExcel">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
+                <span>Descargar Excel (.xlsx)</span>
+              </button>
+              <button type="button" class="btn ghost big" id="btnExportCsv">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
+                <span>Descargar CSV</span>
+              </button>
+              <button type="button" class="btn ghost big" id="btnExportJson">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
+                <span>Descargar JSON</span>
+              </button>
             </div>
           </div>
-          <div class="export-summary" id="eSummary">0 evento(s) consolidado(s) listo(s) para descargar.</div>
-          <p class="export-hint">El formato Excel (.xlsx) incluye diseño corporativo, tarjetas KPI, filtros automáticos, encabezados fijos y hoja de resumen ejecutivo.</p>
-          <div class="acts">
-            <button type="button" class="btn btn-excel big" id="btnExportExcel">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
-              <span>Descargar Excel (.xlsx)</span>
-            </button>
-            <button type="button" class="btn ghost big" id="btnExportCsv">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
-              <span>Descargar CSV</span>
-            </button>
-            <button type="button" class="btn ghost big" id="btnExportJson">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
-              <span>Descargar JSON</span>
-            </button>
-          </div>
-        </div>
 
-        <div class="panel-card panel-card--padded export-card mt-lg">
-          <h2 class="panel-title">Cierres de jornada</h2>
-          <div class="form-grid form-grid--compact mt-md">
-            <div>
-              <label for="eCierreMonth">FILTRAR POR MES</label>
-              <select id="eCierreMonth" aria-label="Filtrar cierres por mes">
-                <option value="">Todos los meses</option>
-              </select>
+          <div class="panel-card panel-card--padded export-card">
+            <h2 class="panel-title">Cierres de jornada</h2>
+            <div class="form-grid form-grid--compact mt-md">
+              <div>
+                <label for="eCierreMonth">FILTRAR POR MES</label>
+                <select id="eCierreMonth" aria-label="Filtrar cierres por mes">
+                  <option value="">Todos los meses</option>
+                </select>
+              </div>
+              <div>
+                <label for="eCierreDate">FECHA ESPECÍFICA <small>(opcional)</small></label>
+                <input type="date" id="eCierreDate" aria-label="Filtrar cierres por fecha específica">
+              </div>
             </div>
-            <div>
-              <label for="eCierreDate">FECHA ESPECÍFICA <small>(opcional)</small></label>
-              <input type="date" id="eCierreDate" aria-label="Filtrar cierres por fecha específica">
+            <div class="export-summary" id="eCierreSummary">Todos los cierres de jornada guardados listos para descargar.</div>
+            <p class="export-hint">El formato Excel (.xlsx) incluye totales automáticos, turnos diferenciados, ajuste de texto y hoja de resumen por turno y analista.</p>
+            <div class="acts">
+              <button type="button" class="btn btn-excel big" id="btnExportCierresExcel">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
+                <span>Descargar Excel (.xlsx)</span>
+              </button>
+              <button type="button" class="btn ghost big" id="btnExportCierresCsv">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
+                <span>Descargar CSV</span>
+              </button>
+              <button type="button" class="btn ghost big" id="btnExportCierresJson">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
+                <span>Descargar JSON</span>
+              </button>
             </div>
           </div>
-          <div class="export-summary" id="eCierreSummary">Todos los cierres de jornada guardados listos para descargar.</div>
-          <p class="export-hint">El formato Excel (.xlsx) incluye totales automáticos, turnos diferenciados, ajuste de texto y hoja de resumen por turno y analista.</p>
-          <div class="acts">
-            <button type="button" class="btn btn-excel big" id="btnExportCierresExcel">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
-              <span>Descargar Excel (.xlsx)</span>
-            </button>
-            <button type="button" class="btn ghost big" id="btnExportCierresCsv">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
-              <span>Descargar CSV</span>
-            </button>
-            <button type="button" class="btn ghost big" id="btnExportCierresJson">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
-              <span>Descargar JSON</span>
-            </button>
-          </div>
-        </div>
 
-        <div class="panel-card panel-card--padded export-card mt-lg">
-          <h2 class="panel-title">Órdenes SAE finalizadas</h2>
-          <div class="form-grid form-grid--compact mt-md">
-            <div>
-              <label for="eOrdenesSaeMonth">FILTRAR POR MES</label>
-              <select id="eOrdenesSaeMonth" aria-label="Filtrar órdenes SAE por mes">
-                <option value="">Todos los meses</option>
-              </select>
+          <div class="panel-card panel-card--padded export-card">
+            <h2 class="panel-title">Órdenes SAE finalizadas</h2>
+            <div class="form-grid form-grid--compact mt-md">
+              <div>
+                <label for="eOrdenesSaeMonth">FILTRAR POR MES</label>
+                <select id="eOrdenesSaeMonth" aria-label="Filtrar órdenes SAE por mes">
+                  <option value="">Todos los meses</option>
+                </select>
+              </div>
+              <div>
+                <label for="eOrdenesSaeAnalista">ANALISTA</label>
+                <select id="eOrdenesSaeAnalista" aria-label="Filtrar órdenes SAE por analista">
+                  <option value="">Todos los analistas</option>
+                </select>
+              </div>
             </div>
-            <div>
-              <label for="eOrdenesSaeAnalista">ANALISTA</label>
-              <select id="eOrdenesSaeAnalista" aria-label="Filtrar órdenes SAE por analista">
-                <option value="">Todos los analistas</option>
-              </select>
+            <div class="export-summary" id="eOrdenesSaeSummary">Todas las órdenes SAE finalizadas listas para descargar.</div>
+            <p class="export-hint">Incluye hora de inicio y finalización en SaePlus, tiempo transcurrido exacto, analista asignado y resumen por analista y grupo.</p>
+            <div class="acts">
+              <button type="button" class="btn btn-excel big" id="btnExportOrdenesSaeExcel">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
+                <span>Descargar Excel (.xlsx)</span>
+              </button>
+              <button type="button" class="btn ghost big" id="btnExportOrdenesSaeCsv">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
+                <span>Descargar CSV</span>
+              </button>
+              <button type="button" class="btn ghost big" id="btnExportOrdenesSaeJson">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
+                <span>Descargar JSON</span>
+              </button>
             </div>
-          </div>
-          <div class="export-summary" id="eOrdenesSaeSummary">Todas las órdenes SAE finalizadas listas para descargar.</div>
-          <p class="export-hint">Incluye hora de inicio y finalización en SaePlus, tiempo transcurrido exacto, analista asignado y resumen por analista y grupo.</p>
-          <div class="acts">
-            <button type="button" class="btn btn-excel big" id="btnExportOrdenesSaeExcel">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
-              <span>Descargar Excel (.xlsx)</span>
-            </button>
-            <button type="button" class="btn ghost big" id="btnExportOrdenesSaeCsv">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
-              <span>Descargar CSV</span>
-            </button>
-            <button type="button" class="btn ghost big" id="btnExportOrdenesSaeJson">
-              <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
-              <span>Descargar JSON</span>
-            </button>
           </div>
         </div>
       </section>
@@ -1046,6 +1120,14 @@
             <button type="button" class="filter-btn" data-g-tab="tipos-falla">
               <span>Tipos de fallas</span>
               <span class="tab-count" data-gcount="tipos-falla">0</span>
+            </button>
+            <button type="button" class="filter-btn" data-g-tab="usuarios">
+              <span>Usuarios</span>
+              <span class="tab-count" data-gcount="usuarios">0</span>
+            </button>
+            <button type="button" class="filter-btn is-hidden" data-g-tab="remitidos" data-superadmin-only="true">
+              <span>Remitidos</span>
+              <span class="tab-count" data-gcount="remitidos">0</span>
             </button>
           </div>
 
@@ -1434,8 +1516,192 @@
     </div>
   </div>
 
+  <div class="sheet" id="userModal">
+    <div class="sbox">
+      <div class="sbox-header">
+        <div>
+          <h3 id="userModalTitle">Nuevo usuario</h3>
+          <div class="hint" id="userModalSubtitle">Asigna rol, área y clave de acceso</div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseUserModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <label for="uNombre">Nombre completo <span class="required-mark">*</span></label>
+      <input id="uNombre" autocomplete="off" maxlength="120" placeholder="Ej: Carlos Pérez">
+      <div class="form-grid form-grid--compact">
+        <div>
+          <label for="uRol">Rol <span class="required-mark">*</span></label>
+          <select id="uRol">
+            <option value="analista">Analista</option>
+            <option value="tecnico">Técnico</option>
+            <option value="admin">Administrador</option>
+          </select>
+        </div>
+        <div>
+          <label for="uArea">Área <small>(opcional)</small></label>
+          <input id="uArea" autocomplete="off" maxlength="100" placeholder="Ej: Planta Externa">
+        </div>
+      </div>
+      <label for="uClave">Clave de acceso</label>
+      <div class="auth-input-wrap">
+        <input
+          type="password"
+          id="uClave"
+          class="auth-input"
+          placeholder="Mínimo 4 caracteres"
+          autocomplete="new-password"
+          autocapitalize="off"
+          spellcheck="false"
+        >
+        <button
+          type="button"
+          class="auth-toggle-btn"
+          id="btnToggleUserClave"
+          aria-label="Mostrar clave"
+          aria-pressed="false"
+        >
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-eye"></use></svg>
+        </button>
+      </div>
+      <div class="hint mt-sm" id="uClaveHint">Obligatoria al crear (mínimo 4 caracteres).</div>
+      <div class="user-activo-row">
+        <label class="user-activo-toggle" for="uActivo">
+          <input type="checkbox" id="uActivo" checked>
+          <span>Usuario activo (puede iniciar sesión)</span>
+        </label>
+      </div>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn" id="btnGuardarUsuario">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-save"></use></svg>
+          <span>Guardar usuario</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCancelarUsuario">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet" id="remitirModal">
+    <div class="sbox">
+      <div class="sbox-header">
+        <div>
+          <h3 id="rmEventTitle">Remitir evento</h3>
+          <div class="hint" id="rmEventMeta"></div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseRemitirModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <label for="rmTecnico">Técnico / Área destino <span class="required-mark">*</span></label>
+      <select id="rmTecnico">
+        <option value="">-- Seleccionar técnico / área --</option>
+      </select>
+      <label for="rmRemitidoPor">Remitido por</label>
+      <select id="rmRemitidoPor"></select>
+      <label for="rmObs">Observación / instrucciones para el técnico <span class="required-mark">*</span></label>
+      <textarea id="rmObs" required placeholder="Indica detalles del evento, ubicación o instrucciones para el área técnica..."></textarea>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn" id="btnConfirmRemitir">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-send"></use></svg>
+          <span>Remitir y finalizar</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCancelarRemitir">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet" id="remitidoDetailModal">
+    <div class="sbox sbox--ticket">
+      <div class="sbox-header">
+        <div>
+          <h3 id="remDetailTitle">Detalle de remisión</h3>
+          <div class="hint" id="remDetailSubtitle"></div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseRemDetailModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <div class="noc-meta-grid" id="remDetailNocMeta"></div>
+      <div class="obs-history-box">
+        <div class="obs-history-section">
+          <div class="obs-history-title">Observación de remisión (NOC)</div>
+          <div class="obs-history-text" id="remDetailObsDerivacion"></div>
+        </div>
+      </div>
+      <div class="noc-meta-grid" id="remDetailTechMeta"></div>
+      <div class="obs-history-box">
+        <div class="obs-history-section">
+          <div class="obs-history-title">Respuesta del área técnica</div>
+          <div class="obs-history-text" id="remDetailObsArea"></div>
+        </div>
+      </div>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn btn-ticket is-hidden" id="btnRemDetailTicket">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-ticket"></use></svg>
+          <span>Ver ticket</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCloseRemDetailFooter">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="sheet" id="remitidoEditModal">
+    <div class="sbox">
+      <div class="sbox-header">
+        <div>
+          <h3 id="remEditTitle">Editar remitido</h3>
+          <div class="hint" id="remEditSubtitle"></div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseRemEditModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <div class="form-grid form-grid--compact">
+        <div>
+          <label for="reTecnico">Técnico / Área destino</label>
+          <select id="reTecnico">
+            <option value="">-- Sin técnico asignado --</option>
+          </select>
+        </div>
+        <div>
+          <label for="reEstado">Estado</label>
+          <select id="reEstado">
+            <option value="PENDIENTE">Pendiente</option>
+            <option value="EN_PROCESO">Recibido</option>
+            <option value="RESUELTO">Finalizado</option>
+          </select>
+        </div>
+        <div>
+          <label for="reArea">Área derivada</label>
+          <input id="reArea" autocomplete="off" maxlength="100" placeholder="Ej: Planta Externa">
+        </div>
+        <div>
+          <label for="reRemitidoPor">Remitido por</label>
+          <input id="reRemitidoPor" autocomplete="off" maxlength="150" placeholder="Nombre del analista NOC">
+        </div>
+      </div>
+      <label for="reObsDerivacion">Observación de remisión (NOC)</label>
+      <textarea id="reObsDerivacion" maxlength="2000" placeholder="Instrucciones o detalle del evento remitido..."></textarea>
+      <label for="reObsArea">Comentarios de Operaciones</label>
+      <textarea id="reObsArea" maxlength="2000" placeholder="Comentarios del área técnica..."></textarea>
+      <div class="user-activo-row">
+        <label class="user-activo-toggle" for="reOculto">
+          <input type="checkbox" id="reOculto">
+          <span>Ocultar remitido (no se mostrará en Remitidos ni Operaciones)</span>
+        </label>
+      </div>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn" id="btnGuardarRemitidoEdit">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-save"></use></svg>
+          <span>Guardar cambios</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCancelarRemitidoEdit">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=73"></script>
+  <script type="module" src="js/main.js?v=74"></script>
 </body>
 </html>

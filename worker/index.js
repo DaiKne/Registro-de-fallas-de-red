@@ -17,6 +17,22 @@ export default {
     }
 
     if (env?.ASSETS && typeof env.ASSETS.fetch === 'function') {
+      if (url.pathname === '/tecnicos/') {
+        const cleanUrl = new URL(url.toString());
+        cleanUrl.pathname = '/tecnicos';
+        return Response.redirect(cleanUrl.toString(), 307);
+      }
+      if (url.pathname === '/tecnicos') {
+        const htmlUrl = new URL(url.toString());
+        htmlUrl.pathname = '/tecnicos.html';
+        const htmlRes = await env.ASSETS.fetch(new Request(htmlUrl.toString(), request));
+        if (htmlRes.status >= 300 && htmlRes.status < 400) {
+          const cleanUrl = new URL(url.toString());
+          cleanUrl.pathname = '/tecnicos';
+          return env.ASSETS.fetch(new Request(cleanUrl.toString(), request));
+        }
+        return htmlRes;
+      }
       return env.ASSETS.fetch(request);
     }
 

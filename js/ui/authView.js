@@ -1,4 +1,5 @@
-import { getRoleLabel, isPageAllowed, loginWithPin } from '../services/auth.js';
+import { AUTH_ROLES, DEFAULT_API_BASE } from '../config.js';
+import { isPageAllowed, loginWithClaveApi } from '../services/auth.js';
 import { renderIcon } from './icons.js';
 
 const RESTRICTED_PAGE_IDS = Object.freeze({
@@ -10,8 +11,10 @@ const RESTRICTED_PAGE_IDS = Object.freeze({
 const boundElements = new WeakSet();
 let onAuthenticatedHandler = null;
 let onLogoutHandler = null;
+let getApiBaseHandler = null;
 let customStorage;
 let activeDoc = null;
+let isSubmitting = false;
 
 function byId(doc, id) {
   return doc?.getElementById?.(id) || null;
@@ -38,11 +41,15 @@ function bindOnce(el, type, handler) {
 }
 
 /**
- * Shows or hides sidebar navigation items, quick-export button, restricted sections,
- * and updates the sidebar role badge for the authenticated role.
+ * Shows or hides sidebar navigation items, quick-export button, and restricted sections
+ * for the authenticated role/session.
  */
-export function applyRolePermissions(role, doc = document) {
+export function applyRolePermissions(roleOrSession, doc = document) {
   if (!doc) return;
+  const isSessionObj = Boolean(roleOrSession && typeof roleOrSession === 'object');
+  const role = isSessionObj
+    ? String(roleOrSession.role ?? '')
+    : String(roleOrSession ?? '');
 
   const navButtons = doc.querySelectorAll?.('[data-go]') || [];
   navButtons.forEach((btn) => {
@@ -56,6 +63,12 @@ export function applyRolePermissions(role, doc = document) {
     quickExportBtn.classList?.toggle('is-hidden', !isPageAllowed(role, 'export'));
   }
 
+  const isSuperadmin = String(role).trim().toLowerCase() === AUTH_ROLES.SUPERADMIN;
+  const superadminElements = doc.querySelectorAll?.('[data-superadmin-only]') || [];
+  superadminElements.forEach((el) => {
+    el.classList?.toggle('is-hidden', !isSuperadmin);
+  });
+
   for (const [pageName, elementId] of Object.entries(RESTRICTED_PAGE_IDS)) {
     const section = byId(doc, elementId);
     if (!section) continue;
@@ -64,20 +77,6 @@ export function applyRolePermissions(role, doc = document) {
     if (blocked) {
       section.classList?.remove('on');
     }
-  }
-
-  const roleLabel = byId(doc, 'authRoleLabel');
-  if (roleLabel) {
-    roleLabel.textContent = getRoleLabel(role) || 'Sesión';
-  }
-
-  const roleBadge = byId(doc, 'authRoleBadge');
-  if (roleBadge) {
-    const safeRole = role || '';
-    if (roleBadge.dataset) {
-      roleBadge.dataset.role = safeRole;
-    }
-    roleBadge.setAttribute?.('data-role', safeRole);
   }
 }
 
@@ -148,25 +147,43 @@ export function hideAuthGate(doc = document) {
   showAuthError('', doc);
 }
 
+function resolveAuthErrorMessage(result) {
+  if (result?.code === 'INVALID_PORTAL_ROLE') {
+    return 'Clave invalida';
+  }
+  if (result?.status === 0 || result?.code === 'NETWORK_ERROR') {
+    return 'No se pudo validar el acceso con el servidor.';
+  }
+  if (result?.status === 401 || result?.code === 'INVALID_CREDENTIALS') {
+    return 'PIN incorrecto. Verifica e intenta nuevamente.';
+  }
+  return result?.error || 'PIN incorrecto. Verifica e intenta nuevamente.';
+}
+
 /**
  * Initializes event handlers for the PIN form, PIN visibility toggle, and logout button.
  */
 export function initAuthView({
   onAuthenticated = null,
   onLogout = null,
+  getApiBase = null,
   storage = undefined,
   doc = document,
 } = {}) {
   onAuthenticatedHandler = typeof onAuthenticated === 'function' ? onAuthenticated : null;
   onLogoutHandler = typeof onLogout === 'function' ? onLogout : null;
+  getApiBaseHandler = typeof getApiBase === 'function' ? getApiBase : null;
   customStorage = storage;
   activeDoc = doc;
 
   const form = byId(doc, 'authForm');
-  bindOnce(form, 'submit', (event) => {
+  bindOnce(form, 'submit', async (event) => {
     event?.preventDefault?.();
+    if (isSubmitting) return;
+
     const targetDoc = activeDoc || doc;
     const input = byId(targetDoc, 'authPinInput');
+    const submitBtn = byId(targetDoc, 'btnAuthSubmit');
     const pin = String(input?.value ?? '');
 
     if (pin.trim() === '') {
@@ -175,19 +192,36 @@ export function initAuthView({
       return;
     }
 
-    const options = customStorage !== undefined ? { storage: customStorage } : {};
-    const result = loginWithPin(pin, options);
-    if (!result.ok || !result.session) {
-      showAuthError('PIN incorrecto. Verifica e intenta nuevamente.', targetDoc);
-      if (input) {
-        input.value = '';
-        input.focus?.();
-      }
-      return;
+    isSubmitting = true;
+    if (submitBtn) {
+      submitBtn.disabled = true;
     }
 
-    showAuthError('', targetDoc);
-    onAuthenticatedHandler?.(result.session);
+    try {
+      const apiBase = String(getApiBaseHandler?.() || '').trim() || DEFAULT_API_BASE;
+      const options = { scope: 'noc' };
+      if (customStorage !== undefined) {
+        options.storage = customStorage;
+      }
+
+      const result = await loginWithClaveApi(apiBase, pin, options);
+      if (!result.ok || !result.session) {
+        showAuthError(resolveAuthErrorMessage(result), targetDoc);
+        if (input) {
+          input.value = '';
+          input.focus?.();
+        }
+        return;
+      }
+
+      showAuthError('', targetDoc);
+      onAuthenticatedHandler?.(result.session);
+    } finally {
+      isSubmitting = false;
+      if (submitBtn) {
+        submitBtn.disabled = false;
+      }
+    }
   });
 
   const toggleBtn = byId(doc, 'btnAuthTogglePin');

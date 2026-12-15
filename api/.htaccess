@@ -14,6 +14,10 @@ DirectoryIndex index.php
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
+    # Preservar el encabezado Authorization para PHP/CGI/FastCGI en Apache
+    RewriteCond %{HTTP:Authorization} ^(.*)
+    RewriteRule .* - [E=HTTP_AUTHORIZATION:%1]
+
     # Bloquear acceso web directo a código fuente interno y archivos de configuración
     RewriteRule ^src(/|$) - [NC,F,L]
     RewriteRule ^config.*\.php(/|$) - [NC,F,L]

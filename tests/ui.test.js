@@ -467,8 +467,6 @@ function createMockDocument() {
     ['btnAuthTogglePin', 'button'],
     ['authError', 'div'],
     ['btnAuthSubmit', 'button'],
-    ['authRoleBadge', 'div'],
-    ['authRoleLabel', 'span'],
     ['btnLogout', 'button'],
     ['banner', 'div'],
     ['live', 'span'],
@@ -997,11 +995,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=73/);
-    assert.match(html, /css\/layout\.css\?v=73/);
-    assert.match(html, /css\/components\.css\?v=73/);
-    assert.match(html, /js\/main\.js\?v=73/);
-    assert.doesNotMatch(html, /\?v=72/);
+    assert.match(html, /css\/variables\.css\?v=74/);
+    assert.match(html, /css\/layout\.css\?v=74/);
+    assert.match(html, /css\/components\.css\?v=74/);
+    assert.match(html, /js\/main\.js\?v=74/);
+    assert.doesNotMatch(html, /\?v=73/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
     assert.match(html, /id="nocKpiGrid"/);
@@ -1438,7 +1436,7 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
     assert.equal(obsEl.value, 'Se restableció la energía eléctrica en el HUB');
   });
 
-  it('opens #registerModal from #btnTopNew, preserves drafts on reopen, and closes on controls, backdrop, and Escape', async () => {
+  it('opens #registerModal from #btnTopNew, preserves drafts on reopen, stays open on backdrop click, and closes on controls and Escape', async () => {
     setApiBaseUrl('https://noc.example/api');
     let registeredRecord = null;
     initRegisterView({
@@ -1475,9 +1473,11 @@ describe('registerView dynamic catalogs, config, and POST /registros', () => {
     await mockDoc.getElementById('btnCancelRegisterModal').click();
     assert.equal(modal.classList.contains('show'), false);
 
-    // Backdrop click closes modal
+    // Backdrop click does NOT close modal
     openRegisterModal();
     await modal.dispatchEvent({ type: 'click', target: modal });
+    assert.equal(modal.classList.contains('show'), true);
+    closeRegisterModal();
     assert.equal(modal.classList.contains('show'), false);
 
     // Escape closes #msOlt dropdown first, then #registerModal on second Escape
@@ -1765,13 +1765,21 @@ describe('sheetModal MySQL POST and 409 conflict handling', () => {
     // Reopening forces the appropriate default for the target action
     openSheet('0000302', 'ACTUALIZACION');
     assert.equal(sObsEl.value, 'Continúa la afectación eléctrica en el sectorial');
+
+    // Backdrop click does NOT close #sheet, explicit cancel button does
+    const sheetEl = mockDoc.getElementById('sheet');
+    assert.equal(sheetEl.classList.contains('show'), true);
+    await sheetEl.dispatchEvent({ type: 'click', target: sheetEl });
+    assert.equal(sheetEl.classList.contains('show'), true);
+    await mockDoc.getElementById('btnCancelarSheet').click();
+    assert.equal(sheetEl.classList.contains('show'), false);
   });
 });
 
 describe('ticketView observation history rendering', () => {
   beforeEach(resetTestEnv);
 
-  it('displays full history in #tmHistory while #mPrev contains only the latest update observation', () => {
+  it('displays full history in #tmHistory while #mPrev contains only the latest update observation', async () => {
     initTicketView();
     applySyncedRows([
       {
@@ -1834,6 +1842,14 @@ describe('ticketView observation history rendering', () => {
     assert.doesNotMatch(preview, /OBSERVACIÓN INICIAL/);
     assert.doesNotMatch(preview, /Corte inicial en enlace/);
     assert.doesNotMatch(preview, /Cuadrilla en sitio/);
+
+    // Backdrop click does NOT close #ticketModal, explicit close button does
+    const ticketModalEl = mockDoc.getElementById('ticketModal');
+    assert.equal(ticketModalEl.classList.contains('show'), true);
+    await ticketModalEl.dispatchEvent({ type: 'click', target: ticketModalEl });
+    assert.equal(ticketModalEl.classList.contains('show'), true);
+    await mockDoc.getElementById('btnCloseTicketModal').click();
+    assert.equal(ticketModalEl.classList.contains('show'), false);
   });
 });
 
@@ -2402,7 +2418,7 @@ describe('gestionView catalog management CRUD', () => {
     assert.equal(getActiveGestionTab(), 'equipos');
     assert.equal(mockDoc.getElementById('gestionAddModal').classList.contains('show'), false);
 
-    // Cancel, close button, and backdrop close #gestionAddModal; reopening resets #gNewValue
+    // Cancel and close button close #gestionAddModal, backdrop click keeps it open; reopening resets #gNewValue
     openGestionAddModal('analistas');
     assert.ok(mockDoc.getElementById('gestionAddModal').classList.contains('show'));
     mockDoc.getElementById('gNewValue').value = 'Sin guardar';
@@ -2416,6 +2432,8 @@ describe('gestionView catalog management CRUD', () => {
     openGestionAddModal('analistas');
     const addModalEl = mockDoc.getElementById('gestionAddModal');
     await addModalEl.dispatchEvent({ type: 'click', target: addModalEl });
+    assert.equal(addModalEl.classList.contains('show'), true);
+    closeGestionAddModal();
     assert.equal(addModalEl.classList.contains('show'), false);
 
     await mockDoc.getElementById('btnGestionAdd').click();
@@ -2462,7 +2480,14 @@ describe('gestionView catalog management CRUD', () => {
     assert.equal(calls[3].opts.method, 'DELETE');
     assert.deepEqual(mutations[3], { shouldResyncRows: true });
 
-    closeGestionModal();
+    // Backdrop click does NOT close #gestionModal, explicit close button does
+    openGestionEditModal('equipos', 10);
+    const editModalEl = mockDoc.getElementById('gestionModal');
+    assert.equal(editModalEl.classList.contains('show'), true);
+    await editModalEl.dispatchEvent({ type: 'click', target: editModalEl });
+    assert.equal(editModalEl.classList.contains('show'), true);
+    await mockDoc.getElementById('btnCloseGestionModal').click();
+    assert.equal(editModalEl.classList.contains('show'), false);
   });
 
   it('shows server error toast on 409 duplicate or 400 validation error and stays in add modal', async () => {
@@ -3294,8 +3319,13 @@ describe('NOC section (SaePlus Asignar/Imprimir Orden)', () => {
     assert.match(mockDoc.getElementById('nocModalMeta').innerHTML, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
     assert.equal(mockDoc.getElementById('nocModalObs').textContent, 'SOPORTE L1 Y L2 (NOC): Falla de enlace <img src=x onerror=alert(1)>');
 
-    closeNocOrderDetail();
-    assert.equal(mockDoc.getElementById('nocDetailModal').classList.contains('show'), false);
+    // Backdrop click does NOT close #nocDetailModal, explicit close button does
+    const nocModalEl = mockDoc.getElementById('nocDetailModal');
+    await nocModalEl.dispatchEvent({ type: 'click', target: nocModalEl });
+    assert.equal(nocModalEl.classList.contains('show'), true);
+
+    await mockDoc.getElementById('btnCloseNocModal').click();
+    assert.equal(nocModalEl.classList.contains('show'), false);
   });
 
   it('registers 60-second polling interval, prevents overlapping requests, and clears timer on stopNocPolling', async () => {

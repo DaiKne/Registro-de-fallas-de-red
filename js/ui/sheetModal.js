@@ -236,11 +236,6 @@ async function handleSaveSheet(onSaved, onConflict) {
 
 export function initSheetModal({ onSaved, onConflict } = {}) {
   const sheet = $('sheet');
-  sheet.addEventListener('click', (event) => {
-    if (event.target === sheet) {
-      closeSheet();
-    }
-  });
 
   $('btnCancelarSheet').addEventListener('click', closeSheet);
   $('btnGuardarCambio').addEventListener('click', () => handleSaveSheet(onSaved, onConflict));

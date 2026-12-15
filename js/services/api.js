@@ -1,4 +1,5 @@
 import { DEFAULT_API_BASE } from '../config.js';
+import { getSessionToken } from './auth.js';
 
 /**
  * Structured error thrown when the MySQL/PHP REST API responds with an error status.
@@ -52,6 +53,15 @@ async function parseJsonSafe(response) {
   }
 }
 
+let unauthorizedHandler = null;
+
+/**
+ * Registers a callback invoked whenever an authenticated API request receives HTTP 401.
+ */
+export function setUnauthorizedHandler(handler) {
+  unauthorizedHandler = typeof handler === 'function' ? handler : null;
+}
+
 function buildApiError(response, body) {
   const status = response?.status ?? 0;
   const message =
@@ -63,10 +73,22 @@ function buildApiError(response, body) {
 
 async function requestJson(
   url,
-  { method = 'GET', body, allowStatuses = [], headers: customHeaders = {} } = {},
+  { method = 'GET', body, allowStatuses = [], headers: customHeaders = {}, authToken } = {},
   fetchImpl = globalThis.fetch
 ) {
   const headers = { Accept: 'application/json', ...customHeaders };
+  const hasAuthHeader = Object.keys(headers).some(
+    (key) => key.toLowerCase() === 'authorization'
+  );
+  if (!hasAuthHeader && authToken !== false) {
+    const resolvedToken =
+      typeof authToken === 'string' && authToken.trim() !== ''
+        ? authToken.trim()
+        : getSessionToken();
+    if (resolvedToken) {
+      headers.Authorization = `Bearer ${resolvedToken}`;
+    }
+  }
   const options = {
     method,
     cache: 'no-store',
@@ -83,7 +105,15 @@ async function requestJson(
     response?.status === 204 ? null : await parseJsonSafe(response);
 
   if (!response.ok && !allowStatuses.includes(response.status)) {
-    throw buildApiError(response, parsed);
+    const apiErr = buildApiError(response, parsed);
+    if (response.status === 401 && authToken !== false && unauthorizedHandler) {
+      try {
+        unauthorizedHandler(apiErr);
+      } catch {
+        // Ignore handler errors so caller still receives ApiError
+      }
+    }
+    throw apiErr;
   }
 
   if (
@@ -353,7 +383,7 @@ export async function fetchNocOrdenes(
  */
 export async function fetchOrdenesSae(
   apiBase,
-  { month, analistaId, q, limit, role = '' } = {},
+  { month, analistaId, q, limit, role = '', sync = false } = {},
   fetchImpl = globalThis.fetch
 ) {
   const url = buildApiUrl(apiBase, '/ordenes-sae', {
@@ -361,6 +391,7 @@ export async function fetchOrdenesSae(
     analista_id: analistaId,
     q,
     limit,
+    sync: sync ? '1' : '',
     t: Date.now(),
   });
   const extraHeaders = {};
@@ -501,16 +532,221 @@ export async function subscribePush(apiBase, subscription, fetchImpl = globalThi
 /**
  * Removes a Web Push subscription via POST /push/unsubscribe.
  */
-export async function unsubscribePush(apiBase, endpoint, fetchImpl = globalThis.fetch) {
+export async function unsubscribePush(
+  apiBase,
+  endpoint,
+  fetchImpl = globalThis.fetch,
+  { authToken } = {}
+) {
   const url = buildApiUrl(apiBase, '/push/unsubscribe');
   const { body } = await requestJson(
     url,
-    { method: 'POST', body: { endpoint: String(endpoint ?? '') } },
+    { method: 'POST', body: { endpoint: String(endpoint ?? '') }, authToken },
     fetchImpl
   );
   return {
     ok: body?.ok !== false,
     unsubscribed: body?.unsubscribed !== false,
     deleted: Boolean(body?.deleted),
+  };
+}
+
+/**
+ * Authenticates an access key via POST /auth/login for the given portal scope ('noc' | 'tecnico').
+ */
+export async function loginAuth(
+  apiBase,
+  { clave, scope = 'noc' } = {},
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/auth/login');
+  const { body } = await requestJson(
+    url,
+    {
+      method: 'POST',
+      body: { clave: String(clave ?? ''), scope },
+      authToken: false,
+    },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    token: String(body?.token ?? ''),
+    user: body?.user && typeof body.user === 'object' ? body.user : null,
+    createdAt: body?.createdAt ?? null,
+    expiresAt: body?.expiresAt ?? null,
+  };
+}
+
+/**
+ * Validates the current Bearer session against GET /auth/me.
+ */
+export async function fetchAuthMe(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/auth/me', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return {
+    ok: body?.ok !== false,
+    user: body?.user && typeof body.user === 'object' ? body.user : null,
+    expiresAt: body?.expiresAt ?? null,
+  };
+}
+
+/**
+ * Lists user accounts visible to the active actor role via GET /usuarios.
+ */
+export async function fetchUsuarios(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/usuarios', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return {
+    ok: body?.ok !== false,
+    data: Array.isArray(body?.data) ? body.data : [],
+  };
+}
+
+/**
+ * Creates a user account via POST /usuarios.
+ */
+export async function createUsuario(apiBase, payload, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/usuarios');
+  const { body } = await requestJson(
+    url,
+    { method: 'POST', body: payload ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    data: body?.data ?? null,
+  };
+}
+
+/**
+ * Updates a user account (and optionally rotates its clave) via PUT /usuarios/{id}.
+ */
+export async function updateUsuario(apiBase, id, payload, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, `/usuarios/${encodeURIComponent(id)}`);
+  const { body } = await requestJson(
+    url,
+    { method: 'PUT', body: payload ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    data: body?.data ?? null,
+  };
+}
+
+/**
+ * Deletes a user account via DELETE /usuarios/{id}.
+ */
+export async function deleteUsuario(apiBase, id, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, `/usuarios/${encodeURIComponent(id)}`);
+  const { body } = await requestJson(url, { method: 'DELETE' }, fetchImpl);
+  return {
+    ok: body?.ok !== false,
+    id: body?.id ?? id,
+    deleted: body?.deleted !== false,
+  };
+}
+
+/**
+ * Lists active field technicians available for NOC event remissions via GET /derivaciones/destinos.
+ */
+export async function fetchDerivacionDestinos(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/derivaciones/destinos', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return Array.isArray(body?.data) ? body.data : [];
+}
+
+/**
+ * Fetches remitted NOC events and status KPIs via GET /derivaciones.
+ */
+export async function fetchDerivaciones(
+  apiBase,
+  { estado, tecnicoUsuarioId, q, month, limit, includeHidden = false } = {},
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/derivaciones', {
+    estado,
+    tecnico_usuario_id: tecnicoUsuarioId,
+    q,
+    month,
+    limit,
+    include_hidden: includeHidden ? '1' : undefined,
+    t: Date.now(),
+  });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  const data = Array.isArray(body?.data) ? body.data : [];
+  const rawStats =
+    body?.stats && typeof body.stats === 'object' && !Array.isArray(body.stats)
+      ? body.stats
+      : {};
+  return {
+    data,
+    stats: {
+      total: Number(rawStats.total ?? data.length),
+      pendiente: Number(rawStats.pendiente ?? 0),
+      enProceso: Number(rawStats.enProceso ?? 0),
+      resuelto: Number(rawStats.resuelto ?? 0),
+      ocultos: Number(rawStats.ocultos ?? 0),
+    },
+  };
+}
+
+/**
+ * Updates a remitted derivation (fields, estado, or hidden flag) via PUT /derivaciones/{id} (superadmin only).
+ */
+export async function updateDerivacion(
+  apiBase,
+  id,
+  payload,
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, `/derivaciones/${encodeURIComponent(id)}`);
+  const { body } = await requestJson(
+    url,
+    { method: 'PUT', body: payload ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    data: body?.data ?? null,
+  };
+}
+
+/**
+ * Deletes a remitted derivation via DELETE /derivaciones/{id} (superadmin only).
+ */
+export async function deleteDerivacion(
+  apiBase,
+  id,
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, `/derivaciones/${encodeURIComponent(id)}`);
+  const { body } = await requestJson(url, { method: 'DELETE' }, fetchImpl);
+  return {
+    ok: body?.ok !== false,
+    id: body?.id ?? id,
+    deleted: body?.deleted !== false,
+  };
+}
+
+/**
+ * Atomically finalizes an active event and creates a technician derivation via POST /derivaciones.
+ */
+export async function createDerivacion(
+  apiBase,
+  payload,
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/derivaciones');
+  const { body } = await requestJson(
+    url,
+    { method: 'POST', body: payload ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    data: body?.data ?? null,
+    registroFinalizado: body?.registroFinalizado ?? null,
   };
 }

@@ -292,7 +292,12 @@ describe('ordenesSaeView UI integration and role guard', () => {
     assert.match(html, /David Moro/);
     assert.match(html, /11 min/);
     assert.doesNotMatch(html, /<script>/i);
-    assert.match(mockDoc.getElementById('osSyncInfo').textContent, /3 órdenes en seguimiento/);
+    assert.match(mockDoc.getElementById('osSyncInfo').textContent, /3 órdenes en seguimiento \(24 h\)/);
+
+    // Manual refresh triggers sync=true
+    const prevFetchCalls = fetchCalls;
+    await loadOrdenesSae({ manual: true });
+    assert.equal(fetchCalls, prevFetchCalls + 1);
 
     // Filter by month 2026-12
     assert.equal(filterOrdenesSaeList(SAMPLE_STORED_ORDERS, { month: '2026-12' }).length, 1);
@@ -301,19 +306,24 @@ describe('ordenesSaeView UI integration and role guard', () => {
     assert.match(mockDoc.getElementById('osList').innerHTML, /WM20010/);
     assert.doesNotMatch(mockDoc.getElementById('osList').innerHTML, /WM20011/);
 
-    // Open detail modal -> escapes XSS and shows cierre comment
+    // Open detail modal -> escapes XSS, shows cierre comment, stays open on backdrop click, closes on close button
     assert.equal(openOrdenSaeDetail(10), true);
-    assert.equal(mockDoc.getElementById('osDetailModal').classList.contains('show'), true);
+    const osModalEl = mockDoc.getElementById('osDetailModal');
+    assert.equal(osModalEl.classList.contains('show'), true);
     assert.doesNotMatch(mockDoc.getElementById('osModalMeta').innerHTML, /<script>/i);
     assert.equal(mockDoc.getElementById('osModalComment').textContent, 'Se normalizó nivel óptico');
+    await osModalEl.dispatchEvent({ type: 'click', target: osModalEl });
+    assert.equal(osModalEl.classList.contains('show'), true);
+    await mockDoc.getElementById('btnCloseOsModal').click();
+    assert.equal(osModalEl.classList.contains('show'), false);
   });
 
-  it('verifies index.html contains Admin-only Historial SAE nav, page, detail modal, export card, and ?v=73', () => {
+  it('verifies index.html contains Admin-only Historial SAE nav, page, detail modal, export card, and ?v=74', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
     assert.match(html, /data-go="ordenesSae"/);
     assert.match(html, /id="pOrdenesSae"/);
     assert.match(html, /id="osDetailModal"/);
     assert.match(html, /id="btnExportOrdenesSaeExcel"/);
-    assert.match(html, /\?v=73/);
+    assert.match(html, /\?v=74/);
   });
 });

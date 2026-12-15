@@ -150,8 +150,9 @@ describe('ordenesSaeRepository analyst matching and timing helpers', () => {
   });
 });
 
-describe('syncTrackedSaeOrders 30-minute lifecycle, Worker routes, and scheduled sync', () => {
-  it('tracks scoped NOC orders, saves FINALIZADA once, stops on CANCELADA and after 30 min expiry', async () => {
+describe('syncTrackedSaeOrders 24-hour lifecycle, Worker routes, and scheduled sync', () => {
+  it('tracks scoped NOC orders, renews open orders past 30 min, saves FINALIZADA once, and expires after 24h missing', async () => {
+    assert.equal(SAE_ORDER_WATCH_WINDOW_MS, 24 * 60 * 60 * 1000);
     const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
     const detailCalls = [];
     const detailsById = new Map();
@@ -250,8 +251,15 @@ describe('syncTrackedSaeOrders 30-minute lifecycle, Worker routes, and scheduled
       assert.equal(c2Repeat.checked, 0);
       assert.equal(c2Repeat.finalizedSaved, 0);
 
-      // Cycle 3 (+31 min): ORD-EXP hits 30-min watch window -> checked once, still CREADA -> marked EXPIRED
-      const t2 = t0 + SAE_ORDER_WATCH_WINDOW_MS + 60_000;
+      // Cycle 3 (+45 min): ORD-EXP is STILL in open list -> renewed beyond old 30 min limit, still TRACKING
+      const t45m = t0 + 45 * 60 * 1000;
+      const c3Renew = await syncTrackedSaeOrders(db, mockSaeClient, [orderExpire], { nowMs: t45m });
+      assert.equal(c3Renew.checked, 0);
+      assert.equal(c3Renew.expiredStopped, 0);
+      assert.equal(c3Renew.activeTracking, 1);
+
+      // Cycle 4 (+25 h after renewal while missing from open list): ORD-EXP checked once, still CREADA -> marked EXPIRED
+      const t2 = t45m + SAE_ORDER_WATCH_WINDOW_MS + 60_000;
       detailsById.set(
         'ORD-EXP',
         normalizeSaeOrderDetail({
@@ -262,19 +270,34 @@ describe('syncTrackedSaeOrders 30-minute lifecycle, Worker routes, and scheduled
           hora_emi: '10:00:00',
         })
       );
-      const c3 = await syncTrackedSaeOrders(db, mockSaeClient, [orderExpire], { nowMs: t2 });
-      assert.equal(c3.checked, 1);
-      assert.equal(c3.expiredStopped, 1);
-      assert.equal(c3.activeTracking, 0);
+      const c4 = await syncTrackedSaeOrders(db, mockSaeClient, [], { nowMs: t2 });
+      assert.equal(c4.checked, 1);
+      assert.equal(c4.expiredStopped, 1);
+      assert.equal(c4.activeTracking, 0);
       assert.deepEqual(detailCalls, ['ORD-EXP']);
 
-      // Subsequent cycle (+35 min): ORD-EXP is no longer tracked or resurrected even if still in open list
+      // Subsequent cycle: if ORD-EXP reappears in open list, it is re-activated into TRACKING and saved once finalized
       detailCalls.length = 0;
-      const c4 = await syncTrackedSaeOrders(db, mockSaeClient, [orderExpire], {
-        nowMs: t0 + 35 * 60 * 1000,
+      const c5Revive = await syncTrackedSaeOrders(db, mockSaeClient, [orderExpire], {
+        nowMs: t2 + 60_000,
       });
-      assert.equal(c4.trackedAdded, 0);
-      assert.equal(c4.checked, 0);
+      assert.equal(c5Revive.trackedAdded, 1);
+      assert.equal(c5Revive.activeTracking, 1);
+
+      // Cancel ORD-EXP cleanly so final listing assertion below stays at 1 saved order
+      detailsById.set(
+        'ORD-EXP',
+        normalizeSaeOrderDetail({
+          id_orden: 'ORD-EXP',
+          nro_orden: 'WM20003',
+          status_orden: 'CANCELADA',
+          fecha_orden: '2026-12-14',
+          hora_emi: '10:00:00',
+        })
+      );
+      const c6Cleanup = await syncTrackedSaeOrders(db, mockSaeClient, [], { nowMs: t2 + 120_000 });
+      assert.equal(c6Cleanup.cancelledStopped, 1);
+      assert.equal(c6Cleanup.activeTracking, 0);
 
       // Only the 1 FINALIZADA order exists in ordenes_sae
       const listed = await listOrdenesSae(db);
@@ -289,6 +312,8 @@ describe('syncTrackedSaeOrders 30-minute lifecycle, Worker routes, and scheduled
       assert.equal(listed.stats.total, 1);
       assert.equal(listed.stats.withinSla, 1);
       assert.equal(listed.stats.activeTracking, 0);
+      assert.equal(listed.stats.cancelledTracking, 2);
+      assert.equal(listed.stats.expiredTracking, 0);
     } finally {
       close();
     }
@@ -367,6 +392,21 @@ describe('syncTrackedSaeOrders 30-minute lifecycle, Worker routes, and scheduled
         env
       );
       assert.equal(analistaRes.status, 403);
+
+      // Admin request with sync=1 syncs on demand and returns sync summary
+      openBatch = [makeOrder({ idOrden: 'ORD-CRON-2', nroOrden: 'WM21002' })];
+      const syncRes = await worker.fetch(
+        new Request('https://registro-noc.workers.dev/api/ordenes-sae?sync=1', {
+          method: 'GET',
+          headers: { 'X-Noc-Role': 'admin' },
+        }),
+        env
+      );
+      assert.equal(syncRes.status, 200);
+      const syncBody = await syncRes.json();
+      assert.equal(syncBody.sync?.attempted, true);
+      assert.equal(syncBody.sync?.ok, true);
+      assert.equal(syncBody.sync?.trackedAdded, 1);
 
       // Admin request succeeds and supports filters
       const adminRes = await worker.fetch(

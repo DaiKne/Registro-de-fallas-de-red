@@ -1,5 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   EXPORT_COLUMNS,
   CIERRE_EXPORT_COLUMNS,
@@ -565,5 +567,16 @@ describe('export domain logic', () => {
     const workbookXml = entries.get('xl/workbook.xml');
     assert.match(workbookXml, /name="Cierres de Jornada"/);
     assert.match(workbookXml, /name="Resumen"/);
+  });
+
+  it('organizes #pExport cards into a responsive 2-column .export-grid', () => {
+    const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
+    const css = fs.readFileSync(path.join(process.cwd(), 'css/components.css'), 'utf8');
+
+    const pExportMatch = html.match(/<section class="page" id="pExport">([\s\S]*?)<\/section>/);
+    assert.ok(pExportMatch, 'Expected #pExport section in index.html');
+    assert.match(pExportMatch[1], /<div class="export-grid">/);
+    assert.equal((pExportMatch[1].match(/class="panel-card panel-card--padded export-card"/g) || []).length, 3);
+    assert.match(css, /\.export-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   });
 });

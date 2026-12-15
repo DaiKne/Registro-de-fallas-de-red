@@ -16,6 +16,9 @@ require_once $srcDir . '/CierreRepository.php';
 require_once $srcDir . '/OrdenSaeRepository.php';
 require_once $srcDir . '/SaePlusClient.php';
 require_once $srcDir . '/AdminOltClient.php';
+require_once $srcDir . '/AuthRepository.php';
+require_once $srcDir . '/UserRepository.php';
+require_once $srcDir . '/DerivacionesRepository.php';
 require_once $srcDir . '/Router.php';
 
 header('Content-Type: application/json; charset=utf-8');
@@ -57,15 +60,15 @@ try {
     if ($corsOrigin !== '*') {
         header('Vary: Origin');
     }
-    header('Access-Control-Allow-Methods: GET, POST, PUT, DELETE, OPTIONS');
-    header('Access-Control-Allow-Headers: Content-Type, Accept, X-Noc-Role');
+    header('Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS');
+    header('Access-Control-Allow-Headers: Content-Type, Accept, Authorization, X-Noc-Role');
 
     $method = strtoupper(trim((string) ($_SERVER['REQUEST_METHOD'] ?? 'GET')));
     if ($method === 'OPTIONS') {
         http_response_code(204);
     } else {
         $body = null;
-        if (in_array($method, ['POST', 'PUT'], true)) {
+        if (in_array($method, ['POST', 'PUT', 'PATCH'], true)) {
             $rawInput = file_get_contents('php://input');
             $body = Router::parseJsonBody($rawInput === false ? '' : $rawInput);
         }
@@ -75,7 +78,7 @@ try {
         $path = Router::normalizePath($requestUri, $scriptName);
 
         $pdo = null;
-        if ($path === '/noc/ordenes') {
+        if ($path === '/noc/ordenes' || $path === '/push/public-key') {
             try {
                 $pdo = Database::createPdo($config);
             } catch (Throwable) {
@@ -85,8 +88,25 @@ try {
             $pdo = Database::createPdo($config);
         }
 
+        $authHeader = '';
+        if (isset($_SERVER['HTTP_AUTHORIZATION']) && trim((string) $_SERVER['HTTP_AUTHORIZATION']) !== '') {
+            $authHeader = (string) $_SERVER['HTTP_AUTHORIZATION'];
+        } elseif (isset($_SERVER['REDIRECT_HTTP_AUTHORIZATION']) && trim((string) $_SERVER['REDIRECT_HTTP_AUTHORIZATION']) !== '') {
+            $authHeader = (string) $_SERVER['REDIRECT_HTTP_AUTHORIZATION'];
+        } elseif (function_exists('getallheaders')) {
+            $allHeaders = getallheaders();
+            if (is_array($allHeaders)) {
+                foreach ($allHeaders as $hName => $hVal) {
+                    if (strcasecmp((string) $hName, 'Authorization') === 0 && trim((string) $hVal) !== '') {
+                        $authHeader = (string) $hVal;
+                        break;
+                    }
+                }
+            }
+        }
+
         $requestRole = strtolower(trim((string) ($_SERVER['HTTP_X_NOC_ROLE'] ?? '')));
-        $response = Router::dispatch($method, $path, $_GET, $body, $pdo, $config, null, null, null, $requestRole);
+        $response = Router::dispatch($method, $path, $_GET, $body, $pdo, $config, null, null, null, $requestRole, $authHeader);
 
         $sendJson($response['status'], $response['body']);
     }

@@ -636,13 +636,6 @@ export function initNocView({
     openNocOrderDetail(key);
   });
 
-  const modal = $('nocDetailModal');
-  modal?.addEventListener('click', (event) => {
-    if (event.target === modal) {
-      closeNocOrderDetail();
-    }
-  });
-
   $('btnCloseNocModal')?.addEventListener('click', closeNocOrderDetail);
   $('btnCloseNocModalFooter')?.addEventListener('click', closeNocOrderDetail);
   $('btnCopyNocOrder')?.addEventListener('click', () => {

@@ -302,7 +302,30 @@ async function ensureServiceWorkerRegistration() {
   }
 }
 
+function notifySwPushScope(reg, scope = 'noc') {
+  const msg = { type: 'NOC_PUSH_SET_SCOPE', scope };
+  try {
+    reg?.active?.postMessage?.(msg);
+  } catch {
+    // Ignore postMessage errors
+  }
+  try {
+    const nav = getNavigatorApi();
+    const controller = nav?.serviceWorker?.controller;
+    if (controller && controller !== reg?.active) {
+      controller.postMessage?.(msg);
+    }
+  } catch {
+    // Ignore postMessage errors
+  }
+}
+
 async function syncWebPushSubscription() {
+  if (typeof document !== 'undefined' && document.body?.classList?.contains('auth-locked')) {
+    activeMode = 'off';
+    activeEndpoint = '';
+    return 'off';
+  }
   const NotificationApi = getNotificationApi();
   if (!NotificationApi || NotificationApi.permission !== 'granted') {
     activeMode = 'off';
@@ -319,6 +342,7 @@ async function syncWebPushSubscription() {
   }
 
   const reg = await ensureServiceWorkerRegistration();
+  notifySwPushScope(reg, 'noc');
   if (!reg?.pushManager || typeof reg.pushManager.subscribe !== 'function') {
     activeMode = 'local';
     activeEndpoint = '';
@@ -443,6 +467,43 @@ export async function disablePushNotifications({ silent = false } = {}) {
     showToast('Notificaciones Push desactivadas', 'bell');
   }
   return getPushState();
+}
+
+/**
+ * Unsubscribes any active Web Push subscription during logout without throwing when offline.
+ */
+export async function unsubscribePushOnLogout({
+  fetchImpl = getFetchApi(),
+  apiBaseUrl = store.apiBaseUrl,
+  authToken,
+} = {}) {
+  const prevEndpoint = activeEndpoint;
+  enabledPreference = false;
+  writeStoredPreference(false);
+  activeMode = 'off';
+  activeEndpoint = '';
+  renderPushStatus();
+
+  try {
+    const nav = getNavigatorApi();
+    let reg = swRegistration;
+    if (!reg && nav?.serviceWorker && typeof nav.serviceWorker.getRegistration === 'function') {
+      reg = await nav.serviceWorker.getRegistration('./').catch(() => null);
+    }
+    const sub =
+      reg?.pushManager && typeof reg.pushManager.getSubscription === 'function'
+        ? await reg.pushManager.getSubscription().catch(() => null)
+        : null;
+    const subEndpoint = String(sub?.endpoint || prevEndpoint || '').trim();
+    if (sub && typeof sub.unsubscribe === 'function') {
+      await sub.unsubscribe().catch(() => {});
+    }
+    if (subEndpoint) {
+      await unsubscribePush(apiBaseUrl, subEndpoint, fetchImpl, { authToken }).catch(() => {});
+    }
+  } catch {
+    // Ignore unsubscribe errors when offline or unavailable
+  }
 }
 
 export async function togglePushNotifications() {
@@ -666,6 +727,9 @@ function bindServiceWorkerMessages() {
 }
 
 function tryHealWebPushSubscription() {
+  if (typeof document !== 'undefined' && document.body?.classList?.contains('auth-locked')) {
+    return;
+  }
   const NotificationApi = getNotificationApi();
   if (
     enabledPreference &&

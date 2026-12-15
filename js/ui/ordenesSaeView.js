@@ -26,6 +26,7 @@ let serverStats = {
   outsideSla: 0,
 };
 let lastError = '';
+let syncWarning = '';
 let isLoading = false;
 let hasLoaded = false;
 
@@ -39,7 +40,8 @@ let fetchOrdenesSaeFn = fetchOrdenesSae;
 let getRoleFn = () => '';
 
 function isAdminActive() {
-  return String(getRoleFn?.() || '').trim().toLowerCase() === AUTH_ROLES.ADMIN;
+  const role = String(getRoleFn?.() || '').trim().toLowerCase();
+  return role === AUTH_ROLES.ADMIN || role === AUTH_ROLES.SUPERADMIN;
 }
 
 function getOrderMonthKey(order) {
@@ -221,11 +223,13 @@ function updateOsSyncInfo() {
   }
 
   const trackingCount = Number(serverStats?.activeTracking ?? 0);
+  const expiredCount = Number(serverStats?.expiredTracking ?? 0);
   const trackingLabel =
     trackingCount === 1
-      ? '1 orden en seguimiento (30 min)'
-      : `${trackingCount} órdenes en seguimiento (30 min)`;
-  infoEl.textContent = `${allOrders.length} orden(es) finalizada(s) · ${trackingLabel}`;
+      ? '1 orden en seguimiento (24 h)'
+      : `${trackingCount} órdenes en seguimiento (24 h)`;
+  const expiredSuffix = expiredCount > 0 ? ` · ${expiredCount} expiradas` : '';
+  infoEl.textContent = `${allOrders.length} orden(es) finalizada(s) · ${trackingLabel}${expiredSuffix}`;
 }
 
 function updateOsBanner() {
@@ -234,6 +238,11 @@ function updateOsBanner() {
   if (lastError && allOrders.length > 0) {
     banner.className = 'banner warn show';
     banner.innerHTML = `<span class="banner-inner">${renderIcon('alert-triangle', 'icon-sm')}<span><b>No se pudo actualizar Historial SAE:</b> ${escapeHtml(lastError)}.</span></span><button type="button" class="btn-action btn-update" data-action="os-retry">${renderIcon('refresh', 'icon-xs')}Reintentar</button>`;
+    return;
+  }
+  if (syncWarning) {
+    banner.className = 'banner warn show';
+    banner.innerHTML = `<span class="banner-inner">${renderIcon('alert-triangle', 'icon-sm')}<span><b>Diagnóstico sincronización SAE:</b> ${escapeHtml(syncWarning)}</span></span><button type="button" class="btn-action btn-update" data-action="os-retry">${renderIcon('refresh', 'icon-xs')}Reintentar</button>`;
     return;
   }
   banner.className = 'banner';
@@ -491,15 +500,23 @@ export async function loadOrdenesSae({ manual = false } = {}) {
     const res = await fetchOrdenesSaeFn(store.apiBaseUrl, {
       limit: 500,
       role: AUTH_ROLES.ADMIN,
+      sync: Boolean(manual),
     });
     allOrders = Array.isArray(res?.data) ? res.data : [];
     serverStats = res?.stats || serverStats;
+    syncWarning = res?.sync && res.sync.ok === false ? String(res.sync.error || 'Error al sincronizar con SaePlus') : '';
     hasLoaded = true;
     lastError = '';
     isLoading = false;
     renderOrdenesSaeView();
     if (manual) {
-      showToast(`Historial SAE actualizado · ${allOrders.length} orden(es)`, 'check-circle');
+      if (syncWarning) {
+        showToast(`Sincronización SAE con advertencia: ${syncWarning}`, 'alert-triangle');
+      } else {
+        const savedNow = Number(res?.sync?.finalizedSaved ?? 0);
+        const suffix = savedNow > 0 ? ` · ${savedNow} nueva(s) registrada(s)` : '';
+        showToast(`Historial SAE actualizado · ${allOrders.length} orden(es)${suffix}`, 'check-circle');
+      }
     }
     return true;
   } catch (err) {
@@ -575,6 +592,7 @@ export function resetOrdenesSaeViewState() {
   allOrders = [];
   serverStats = { total: 0, activeTracking: 0, avgMinutes: null, withinSla: 0, outsideSla: 0 };
   lastError = '';
+  syncWarning = '';
   isLoading = false;
   hasLoaded = false;
   monthFilter = '';
@@ -644,12 +662,6 @@ export function initOrdenesSaeView({
   $('btnOsExportCsv')?.addEventListener('click', () => exportFilteredOrdenesSae('csv'));
   $('btnOsExportJson')?.addEventListener('click', () => exportFilteredOrdenesSae('json'));
 
-  const modal = $('osDetailModal');
-  modal?.addEventListener('click', (event) => {
-    if (event.target === modal) {
-      closeOrdenSaeDetail();
-    }
-  });
   $('btnCloseOsModal')?.addEventListener('click', closeOrdenSaeDetail);
   $('btnCloseOsModalFooter')?.addEventListener('click', closeOrdenSaeDetail);
   $('btnCopyOsOrder')?.addEventListener('click', () => {

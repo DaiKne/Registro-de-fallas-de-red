@@ -1,0 +1,2 @@
+ALTER TABLE derivaciones ADD COLUMN visto_at TEXT DEFAULT NULL;
+ALTER TABLE derivaciones ADD COLUMN recibido_at TEXT DEFAULT NULL;

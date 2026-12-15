@@ -40,6 +40,7 @@ export default defineConfig(({ mode }) => {
         VAPID_SUBJECT: bindings.text('https://registro-noc.workers.dev'),
         SMARTOLT_INGEST_TOKEN: bindings.secret(),
         SMARTOLT_STALE_AFTER_SECONDS: bindings.text('180'),
+        AUTH_TOKEN_SECRET: bindings.secret(),
       },
       observability: {
         enabled: true,

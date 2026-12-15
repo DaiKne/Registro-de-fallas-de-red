@@ -1,3 +1,4 @@
+import { AUTH_ROLES } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
 import { classifyEquipmentGroup, normalizeSearchText } from '../domain/olt.js';
 import {
@@ -5,9 +6,21 @@ import {
   deleteCatalogItem,
   updateCatalogItem,
 } from '../services/api.js';
+import { loadSession } from '../services/auth.js';
 import { store } from '../state/store.js';
 import { $, showToast } from './dom.js';
 import { renderIcon } from './icons.js';
+import {
+  loadRemitidosGestion,
+  renderRemitidosGestion,
+  syncRemitidosGestionCountBadge,
+} from './remitidosGestion.js';
+import {
+  loadUsuariosGestion,
+  openUsuarioCreateModal,
+  renderUsuariosGestion,
+  syncUsuariosCountBadge,
+} from './usuariosGestion.js';
 
 const CATALOG_META = {
   analistas: {
@@ -42,12 +55,27 @@ const CATALOG_META = {
   },
 };
 
+const VALID_TABS = new Set([...Object.keys(CATALOG_META), 'usuarios', 'remitidos']);
+
 let activeTab = 'analistas';
 let editingContext = null;
 let onCatalogMutatedCallback = null;
+let getRoleCallback = null;
 let isCreating = false;
 let isSavingEdit = false;
 let isDeleting = false;
+
+function resolveActorRole() {
+  if (typeof getRoleCallback === 'function') {
+    const role = String(getRoleCallback() || '').trim().toLowerCase();
+    if (role) return role;
+  }
+  return String(loadSession()?.role || '').trim().toLowerCase();
+}
+
+function isSuperadminActor() {
+  return resolveActorRole() === AUTH_ROLES.SUPERADMIN;
+}
 
 function getMeta(resource = activeTab) {
   return CATALOG_META[resource] || CATALOG_META.analistas;
@@ -65,6 +93,8 @@ function syncTabCounts() {
     if (!key || !CATALOG_META[key]) return;
     el.textContent = String(getCatalogItems(key).length);
   });
+  syncUsuariosCountBadge();
+  syncRemitidosGestionCountBadge();
 }
 
 function syncTabButtons() {
@@ -78,13 +108,28 @@ export function getActiveGestionTab() {
 }
 
 export function setActiveGestionTab(resource) {
-  if (!CATALOG_META[resource]) return;
+  if (!VALID_TABS.has(resource)) return;
+  if (resource === 'remitidos' && !isSuperadminActor()) return;
   activeTab = resource;
 }
 
 export function renderGestionView() {
+  if (activeTab === 'remitidos' && !isSuperadminActor()) {
+    activeTab = 'analistas';
+  }
   syncTabCounts();
   syncTabButtons();
+  $('btnGestionAdd')?.classList?.toggle('is-hidden', activeTab === 'remitidos');
+
+  if (activeTab === 'usuarios') {
+    renderUsuariosGestion();
+    return;
+  }
+
+  if (activeTab === 'remitidos') {
+    renderRemitidosGestion();
+    return;
+  }
 
   const meta = getMeta(activeTab);
   const allItems = getCatalogItems(activeTab);
@@ -354,20 +399,27 @@ async function handleDeleteItem(resource, id) {
   }
 }
 
-export function initGestionView({ onCatalogMutated } = {}) {
+export function initGestionView({ onCatalogMutated, getRole } = {}) {
   activeTab = 'analistas';
   editingContext = null;
   onCatalogMutatedCallback = typeof onCatalogMutated === 'function' ? onCatalogMutated : null;
+  getRoleCallback = typeof getRole === 'function' ? getRole : null;
 
   $('gTabs')?.addEventListener('click', (event) => {
     const btn = event.target?.closest?.('[data-g-tab]');
     if (!btn) return;
     const nextTab = btn.dataset?.gTab;
-    if (!nextTab || !CATALOG_META[nextTab] || nextTab === activeTab) return;
+    if (!nextTab || !VALID_TABS.has(nextTab) || nextTab === activeTab) return;
+    if (nextTab === 'remitidos' && !isSuperadminActor()) return;
     activeTab = nextTab;
     const searchEl = $('gSearch');
     if (searchEl) searchEl.value = '';
     renderGestionView();
+    if (activeTab === 'usuarios') {
+      void loadUsuariosGestion();
+    } else if (activeTab === 'remitidos') {
+      void loadRemitidosGestion();
+    }
   });
 
   $('gSearch')?.addEventListener('input', () => {
@@ -375,6 +427,10 @@ export function initGestionView({ onCatalogMutated } = {}) {
   });
 
   $('btnGestionAdd')?.addEventListener('click', () => {
+    if (activeTab === 'usuarios') {
+      openUsuarioCreateModal();
+      return;
+    }
     openGestionAddModal(activeTab);
   });
 
@@ -393,13 +449,6 @@ export function initGestionView({ onCatalogMutated } = {}) {
     }
   });
 
-  const addModal = $('gestionAddModal');
-  addModal?.addEventListener('click', (event) => {
-    if (event.target === addModal) {
-      closeGestionAddModal();
-    }
-  });
-
   $('btnCloseGestionAddModal')?.addEventListener('click', closeGestionAddModal);
   $('btnGestionCancelNew')?.addEventListener('click', closeGestionAddModal);
 
@@ -413,13 +462,6 @@ export function initGestionView({ onCatalogMutated } = {}) {
     const deleteBtn = event.target?.closest?.('[data-gestion-delete]');
     if (deleteBtn) {
       return handleDeleteItem(activeTab, deleteBtn.dataset.gestionDelete);
-    }
-  });
-
-  const modal = $('gestionModal');
-  modal?.addEventListener('click', (event) => {
-    if (event.target === modal) {
-      closeGestionModal();
     }
   });
 

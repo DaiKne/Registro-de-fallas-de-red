@@ -33,6 +33,7 @@ import {
   processAdminOltStatusChangesForPush,
   processNewNocOrdersForPush,
   processSmartOltStatusChangesForPush,
+  sendDerivacionPushToTecnico,
   upsertPushSubscription,
 } from './pushRepository.js';
 import {
@@ -45,9 +46,33 @@ import { getAdminOltSnapshot, saveAdminOltSnapshot } from './adminOltRepository.
 import { listOrdenesSae, syncTrackedSaeOrders } from './ordenesSaeRepository.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
+import { authenticateRequest, loginWithClave, requireRoles } from './authRepository.js';
+import {
+  createUser,
+  deleteUser,
+  listActiveTechnicians,
+  listUsers,
+  updateUser,
+} from './userRepository.js';
+import {
+  createDerivacion,
+  deleteDerivacionBySuperadmin,
+  listDerivaciones,
+  listDerivacionesForTecnico,
+  markDerivacionesVistoByTecnico,
+  updateDerivacionBySuperadmin,
+  updateDerivacionByTecnico,
+} from './derivacionesRepository.js';
 
 const STATIC_ROUTES = {
   '/health': ['GET'],
+  '/auth/login': ['POST'],
+  '/auth/me': ['GET'],
+  '/usuarios': ['GET', 'POST'],
+  '/derivaciones': ['GET', 'POST'],
+  '/derivaciones/destinos': ['GET'],
+  '/tecnico/derivaciones': ['GET'],
+  '/tecnico/derivaciones/visto': ['POST'],
   '/catalogs': ['GET'],
   '/catalogs/analistas': ['GET', 'POST'],
   '/catalogs/equipos': ['GET', 'POST'],
@@ -145,19 +170,40 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   let corrParam = null;
   let catalogResource = null;
   let catalogIdParam = null;
+  let userIdParam = null;
+  let derivacionIdParam = null;
+  let tecnicoDerivIdParam = null;
   let allowedMethods = STATIC_ROUTES[routePath] || null;
 
   if (!allowedMethods) {
-    const catalogMatch = routePath.match(/^\/catalogs\/(analistas|equipos|tipos-falla)\/([^/]+)$/);
-    if (catalogMatch) {
-      allowedMethods = ['PUT', 'DELETE'];
-      catalogResource = catalogMatch[1];
-      catalogIdParam = catalogMatch[2];
+    const tecnicoDerivMatch = routePath.match(/^\/tecnico\/derivaciones\/([^/]+)$/);
+    if (tecnicoDerivMatch) {
+      allowedMethods = ['PATCH'];
+      tecnicoDerivIdParam = tecnicoDerivMatch[1];
     } else {
-      const corrMatch = routePath.match(/^\/registros\/([^/]+)$/);
-      if (corrMatch) {
-        allowedMethods = ['GET'];
-        corrParam = corrMatch[1];
+      const derivMatch = routePath.match(/^\/derivaciones\/([^/]+)$/);
+      if (derivMatch) {
+        allowedMethods = ['PUT', 'DELETE'];
+        derivacionIdParam = derivMatch[1];
+      } else {
+        const userMatch = routePath.match(/^\/usuarios\/([^/]+)$/);
+        if (userMatch) {
+          allowedMethods = ['PUT', 'DELETE'];
+          userIdParam = userMatch[1];
+        } else {
+          const catalogMatch = routePath.match(/^\/catalogs\/(analistas|equipos|tipos-falla)\/([^/]+)$/);
+          if (catalogMatch) {
+            allowedMethods = ['PUT', 'DELETE'];
+            catalogResource = catalogMatch[1];
+            catalogIdParam = catalogMatch[2];
+          } else {
+            const corrMatch = routePath.match(/^\/registros\/([^/]+)$/);
+            if (corrMatch) {
+              allowedMethods = ['GET'];
+              corrParam = corrMatch[1];
+            }
+          }
+        }
       }
     }
   }
@@ -184,6 +230,29 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         publicKey: vapid.publicKey,
       },
     };
+  }
+
+  const db = env?.DB || null;
+  const isPublicBypassAuth =
+    routePath === '/health' ||
+    routePath === '/auth/login' ||
+    routePath === '/smartolt/ingest';
+  const session =
+    !isPublicBypassAuth && db
+      ? await authenticateRequest(request, env, db, { required: false })
+      : null;
+
+  const isTecnicoAllowedRoute =
+    isPublicBypassAuth ||
+    routePath === '/auth/me' ||
+    routePath === '/tecnico/derivaciones' ||
+    routePath === '/tecnico/derivaciones/visto' ||
+    routePath === '/push/subscribe' ||
+    routePath === '/push/unsubscribe' ||
+    tecnicoDerivIdParam !== null;
+
+  if (session?.rol === 'tecnico' && !isTecnicoAllowedRoute) {
+    return errorPayload(403, 'Acceso restringido al portal de técnicos', 'FORBIDDEN_ROLE');
   }
 
   if (routePath === '/noc/ordenes') {
@@ -285,7 +354,6 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
     };
   }
 
-  const db = env?.DB;
   if (!db) {
     throw new HttpError(500, 'Base de datos D1 no configurada', 'DB_NOT_BOUND');
   }
@@ -295,11 +363,226 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
     return parseJsonObject(raw);
   };
 
+  if (routePath === '/auth/login') {
+    const body = await readBody();
+    const loginSession = await loginWithClave(db, env, body);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...loginSession,
+      },
+    };
+  }
+
+  if (routePath === '/auth/me') {
+    if (!session) {
+      throw new HttpError(401, 'Autenticación requerida', 'UNAUTHORIZED');
+    }
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        user: {
+          id: session.userId,
+          nombre: session.nombre,
+          rol: session.rol,
+          area: session.area,
+        },
+        expiresAt: new Date(session.exp).toISOString(),
+      },
+    };
+  }
+
+  if (routePath === '/usuarios') {
+    requireRoles(session, ['superadmin', 'admin']);
+    if (method === 'GET') {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          data: await listUsers(db, session.rol),
+        },
+      };
+    }
+    const body = await readBody();
+    const created = await createUser(db, body, session.rol);
+    return {
+      status: 201,
+      body: {
+        ok: true,
+        data: created,
+      },
+    };
+  }
+
+  if (userIdParam !== null) {
+    requireRoles(session, ['superadmin', 'admin']);
+    const targetUserId = parseRequiredPositiveId(userIdParam, 'El ID del usuario es inválido', 'INVALID_ID');
+    if (method === 'PUT') {
+      const body = await readBody();
+      const updated = await updateUser(db, targetUserId, body, session.rol, session.userId);
+      return {
+        status: 200,
+        body: { ok: true, data: updated },
+      };
+    }
+    const deleted = await deleteUser(db, targetUserId, session.rol);
+    return {
+      status: 200,
+      body: { ok: true, id: deleted.id, deleted: true },
+    };
+  }
+
+  if (routePath === '/derivaciones/destinos') {
+    requireRoles(session, ['superadmin', 'admin', 'analista']);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: await listActiveTechnicians(db),
+      },
+    };
+  }
+
+  if (routePath === '/derivaciones') {
+    requireRoles(session, ['superadmin', 'admin', 'analista']);
+    if (method === 'GET') {
+      const rawIncludeHidden = readScalarString(
+        query.include_hidden ?? query.includeHidden ?? null,
+        'include_hidden'
+      ).toLowerCase();
+      const includeHidden =
+        session.rol === 'superadmin' &&
+        (rawIncludeHidden === '1' || rawIncludeHidden === 'true');
+      const result = await listDerivaciones(db, {
+        estado: query.estado ?? null,
+        tecnicoUsuarioId: query.tecnico_usuario_id ?? query.tecnicoUsuarioId ?? null,
+        q: query.q ?? null,
+        month: query.month ?? null,
+        limit: query.limit ?? null,
+        includeHidden,
+      });
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          data: result.data,
+          stats: result.stats,
+        },
+      };
+    }
+    const body = await readBody();
+    const created = await createDerivacion(db, body, session);
+    if (isPushEnabled(env) && created?.derivacion?.tecnicoUsuarioId) {
+      await runBackgroundTask(ctx, sendDerivacionPushToTecnico(db, env, created.derivacion));
+    }
+    return {
+      status: 201,
+      body: {
+        ok: true,
+        data: created.derivacion,
+        registroFinalizado: created.registroFinalizado,
+      },
+    };
+  }
+
+  if (derivacionIdParam !== null) {
+    requireRoles(session, ['superadmin']);
+    if (method === 'PUT') {
+      const body = await readBody();
+      const updated = await updateDerivacionBySuperadmin(db, derivacionIdParam, body);
+      return {
+        status: 200,
+        body: { ok: true, data: updated },
+      };
+    }
+    const deleted = await deleteDerivacionBySuperadmin(db, derivacionIdParam);
+    return {
+      status: 200,
+      body: { ok: true, id: deleted.id, deleted: true },
+    };
+  }
+
+  if (routePath === '/tecnico/derivaciones') {
+    requireRoles(session, ['tecnico']);
+    const result = await listDerivacionesForTecnico(db, session.userId, {
+      estado: query.estado ?? null,
+      q: query.q ?? null,
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: result.data,
+        stats: result.stats,
+      },
+    };
+  }
+
+  if (routePath === '/tecnico/derivaciones/visto') {
+    requireRoles(session, ['tecnico']);
+    const body = await readBody();
+    const result = await markDerivacionesVistoByTecnico(db, session.userId, body);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...result,
+      },
+    };
+  }
+
+  if (tecnicoDerivIdParam !== null) {
+    requireRoles(session, ['tecnico']);
+    const body = await readBody();
+    const updated = await updateDerivacionByTecnico(db, tecnicoDerivIdParam, session.userId, body);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: updated,
+      },
+    };
+  }
+
   if (routePath === '/ordenes-sae') {
+    const hasBearerAdmin =
+      session && (session.rol === 'admin' || session.rol === 'superadmin');
     const requestRole = String(request.headers.get('X-Noc-Role') || '').trim().toLowerCase();
-    if (requestRole !== 'admin') {
+    if (!hasBearerAdmin && (session || requestRole !== 'admin')) {
       return errorPayload(403, 'Acceso restringido a administradores', 'ADMIN_ONLY');
     }
+
+    const syncParam = readScalarString(query.sync ?? null, 'sync').toLowerCase();
+    let syncSummary = null;
+    if (syncParam === '1' || syncParam === 'true') {
+      const saeClient =
+        env?.SAE_CLIENT && typeof env.SAE_CLIENT.fetchAsignarImprimirOrdenes === 'function'
+          ? env.SAE_CLIENT
+          : getSaePlusClient(env);
+      try {
+        const liveRes = await saeClient.fetchAsignarImprimirOrdenes({ forceRefresh: true });
+        const statsSync = await syncTrackedSaeOrders(db, saeClient, liveRes?.orders || []);
+        syncSummary = {
+          attempted: true,
+          ok: true,
+          ...statsSync,
+        };
+      } catch (err) {
+        syncSummary = {
+          attempted: true,
+          ok: false,
+          trackedAdded: 0,
+          checked: 0,
+          finalizedSaved: 0,
+          cancelledStopped: 0,
+          expiredStopped: 0,
+          error: err instanceof Error && err.message ? err.message : 'Error al sincronizar con SaePlus',
+        };
+      }
+    }
+
     const month = readScalarString(query.month ?? null, 'month');
     const analistaId = readScalarString(query.analista_id ?? null, 'analista_id');
     const q = readScalarString(query.q ?? null, 'q');
@@ -316,6 +599,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         ok: true,
         data: result.data,
         stats: result.stats,
+        ...(syncSummary ? { sync: syncSummary } : {}),
       },
     };
   }
@@ -556,7 +840,18 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
 
   if (routePath === '/push/subscribe') {
     const body = await readBody();
-    const result = await upsertPushSubscription(db, body, request.headers.get('User-Agent') || '');
+    const subscriptionScope =
+      session?.rol === 'tecnico'
+        ? { role: 'tecnico', userId: session.userId, authenticated: true }
+        : session
+          ? { role: 'noc', userId: session.userId, authenticated: true }
+          : { role: 'noc', userId: null, authenticated: false };
+    const result = await upsertPushSubscription(
+      db,
+      body,
+      request.headers.get('User-Agent') || '',
+      subscriptionScope
+    );
     return {
       status: 201,
       body: { ok: true, ...result },

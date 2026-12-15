@@ -1183,12 +1183,25 @@ test('OrdenSaeRepository tracks NOC orders for 30 min, saves FINALIZADA once, ig
     assertSame(1, $c2['cancelledStopped']);
     assertSame(1, $c2['activeTracking']);
 
-    // Cycle 3 (+31 min): PHP-ORD-3 reaches 30 min limit -> checked & marked EXPIRED
-    $c3 = OrdenSaeRepository::syncTrackedOrders(
+    // Cycle 3 (+45 min): PHP-ORD-3 stays TRACKING when still open beyond 30 min
+    $c3Renew = OrdenSaeRepository::syncTrackedOrders(
         $pdo,
         $config,
         [$openOrderExpire],
-        $t0Ms + (31 * 60 * 1000),
+        $t0Ms + (45 * 60 * 1000),
+        static fn (string $id): ?array => ['idOrden' => $id, 'statusOrden' => 'CREADA'],
+        static fn (): array => []
+    );
+    assertSame(0, $c3Renew['checked']);
+    assertSame(0, $c3Renew['expiredStopped']);
+    assertSame(1, $c3Renew['activeTracking']);
+
+    // Cycle 4 (+25 h while missing from open list): PHP-ORD-3 hits 24h limit -> checked & marked EXPIRED
+    $c3 = OrdenSaeRepository::syncTrackedOrders(
+        $pdo,
+        $config,
+        [],
+        $t0Ms + (45 * 60 * 1000) + ((OrdenSaeRepository::WATCH_WINDOW_SECONDS + 60) * 1000),
         static fn (string $id): ?array => ['idOrden' => $id, 'statusOrden' => 'CREADA'],
         static fn (): array => []
     );

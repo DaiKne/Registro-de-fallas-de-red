@@ -23,7 +23,8 @@ final class Config
      *   sae_password: string,
      *   adminolt_base_url: string,
      *   adminolt_user: string,
-     *   adminolt_password: string
+     *   adminolt_password: string,
+     *   auth_token_secret: string
      * }
      */
     public static function load(?string $localConfigPath = null): array
@@ -45,6 +46,7 @@ final class Config
             'adminolt_base_url' => 'https://wave.adminolt.com',
             'adminolt_user' => '',
             'adminolt_password' => '',
+            'auth_token_secret' => '',
         ];
 
         $configPath = $localConfigPath ?? dirname(__DIR__) . '/config.local.php';
@@ -106,6 +108,11 @@ final class Config
             $config['adminolt_password'] = $adminOltPassEnv;
         }
 
+        $authSecretEnv = self::readEnv('AUTH_TOKEN_SECRET');
+        if ($authSecretEnv !== null) {
+            $config['auth_token_secret'] = trim($authSecretEnv);
+        }
+
         $config['db_host'] = (string) $config['db_host'];
         $config['db_port'] = (int) $config['db_port'];
         $config['db_name'] = (string) $config['db_name'];
@@ -123,6 +130,7 @@ final class Config
         $config['adminolt_base_url'] = $adminOltBaseUrl !== '' ? $adminOltBaseUrl : 'https://wave.adminolt.com';
         $config['adminolt_user'] = trim((string) ($config['adminolt_user'] ?? ''));
         $config['adminolt_password'] = (string) ($config['adminolt_password'] ?? '');
+        $config['auth_token_secret'] = trim((string) ($config['auth_token_secret'] ?? ''));
 
         return $config;
     }

@@ -59,6 +59,11 @@ function renderReportRow(r) {
   const corrAttr = escapeHtml(r.corr);
   const friendlyTime = escapeHtml(formatFriendlyDate(r.timestamp));
 
+  const remitirBtn =
+    r.estado !== 'FINALIZACION'
+      ? `<button type="button" class="btn-action btn-remitir" data-action="remitir" data-corr="${corrAttr}">${renderIcon('send', 'icon-xs')}Remitir</button>`
+      : '';
+
   const finalizeBtn =
     r.estado !== 'FINALIZACION'
       ? `<button type="button" class="btn-action btn-final" data-action="finalize" data-corr="${corrAttr}">${renderIcon('check-circle', 'icon-xs')}Finalizar</button>`
@@ -86,6 +91,7 @@ function renderReportRow(r) {
     <div class="report-date">${friendlyTime}</div>
     <div class="row-actions">
       <button type="button" class="btn-action btn-update" data-action="update" data-corr="${corrAttr}">${renderIcon('edit', 'icon-xs')}Actualizar</button>
+      ${remitirBtn}
       ${finalizeBtn}
       <button type="button" class="btn-action btn-ticket" data-action="ticket" data-corr="${corrAttr}">${renderIcon('ticket', 'icon-xs')}Ticket</button>
     </div>
@@ -278,7 +284,7 @@ export function showNewEventsBanner(nuevas) {
   banner.innerHTML = `<span class="banner-inner">${renderIcon('bell', 'icon-sm')}<span><b>${nuevas.length} evento(s) nuevo(s)</b>. Último: <b>${escapeHtml(latest.id)}</b> · ${escapeHtml(latest.tipoFalla)} en ${escapeHtml(latest.olt)}.</span></span><button type="button" class="btn-action btn-ticket" data-action="go-ticket">${renderIcon('ticket', 'icon-sm')}Ver ticket</button>`;
 }
 
-export function initLiveView({ onOpenSheet, onOpenTicket, onGoToTickets }) {
+export function initLiveView({ onOpenSheet, onOpenTicket, onGoToTickets, onOpenRemitir }) {
   $('q')?.addEventListener('input', renderLiveList);
 
   $('liveMonth')?.addEventListener('change', (event) => {
@@ -310,6 +316,7 @@ export function initLiveView({ onOpenSheet, onOpenTicket, onGoToTickets }) {
 
     const { action, corr, date } = actionEl.dataset;
     if (action === 'update') onOpenSheet(corr, 'ACTUALIZACION');
+    else if (action === 'remitir') onOpenRemitir?.(corr);
     else if (action === 'finalize') onOpenSheet(corr, 'FINALIZACION');
     else if (action === 'ticket') onOpenTicket(corr);
     else if (action === 'toggle-group') {

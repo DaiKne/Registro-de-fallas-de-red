@@ -68,6 +68,42 @@ export async function ensurePushTables(db) {
         ')'
     )
     .run();
+
+  const tableInfo = await db.prepare('PRAGMA table_info(push_subscriptions)').all();
+  const existingCols = new Set(
+    (Array.isArray(tableInfo?.results) ? tableInfo.results : []).map((col) =>
+      String(col?.name || '').toLowerCase()
+    )
+  );
+  if (!existingCols.has('user_id')) {
+    await db
+      .prepare('ALTER TABLE push_subscriptions ADD COLUMN user_id INTEGER DEFAULT NULL')
+      .run();
+  }
+  if (!existingCols.has('role')) {
+    await db
+      .prepare("ALTER TABLE push_subscriptions ADD COLUMN role TEXT NOT NULL DEFAULT 'noc'")
+      .run();
+  }
+  await db
+    .prepare(
+      'CREATE INDEX IF NOT EXISTS idx_push_subscriptions_role_user ON push_subscriptions(role, user_id)'
+    )
+    .run();
+}
+
+function normalizePushRole(role) {
+  return String(role ?? '').trim().toLowerCase() === 'tecnico' ? 'tecnico' : 'noc';
+}
+
+function normalizePushUserId(userId) {
+  if (typeof userId !== 'number' && typeof userId !== 'string') {
+    return null;
+  }
+  const raw = typeof userId === 'string' ? userId.trim() : userId;
+  if (raw === '') return null;
+  const parsed = Number(raw);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
 export function validatePushSubscriptionInput(body) {
@@ -122,26 +158,55 @@ export function validatePushSubscriptionInput(body) {
   return { endpoint, p256dh: canonicalP256dh, auth: canonicalAuth };
 }
 
-export async function upsertPushSubscription(db, body, userAgent = '') {
+export async function upsertPushSubscription(
+  db,
+  body,
+  userAgent = '',
+  { userId = null, role = 'noc', authenticated = false } = {}
+) {
   await ensurePushTables(db);
   const { endpoint, p256dh, auth } = validatePushSubscriptionInput(body);
+  const normalizedRole = normalizePushRole(role);
+  const normalizedUserId = normalizePushUserId(userId);
+
+  if (!authenticated && normalizedUserId === null) {
+    const existing = await db
+      .prepare('SELECT role FROM push_subscriptions WHERE endpoint = ? LIMIT 1')
+      .bind(endpoint)
+      .first();
+    if (existing && String(existing.role ?? '').trim().toLowerCase() === 'tecnico') {
+      throw new HttpError(
+        401,
+        'Autenticación requerida para actualizar esta suscripción',
+        'UNAUTHORIZED'
+      );
+    }
+  }
+
   const cleanUa = String(userAgent ?? '').trim().slice(0, 500) || null;
   const now = nowCaracasSql();
 
   await db
     .prepare(
-      'INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, created_at, updated_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?) ' +
+      'INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, user_id, role, created_at, updated_at) ' +
+        'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
         'ON CONFLICT(endpoint) DO UPDATE SET ' +
         'p256dh = excluded.p256dh, ' +
         'auth = excluded.auth, ' +
         'user_agent = excluded.user_agent, ' +
+        'user_id = excluded.user_id, ' +
+        'role = excluded.role, ' +
         'updated_at = excluded.updated_at'
     )
-    .bind(endpoint, p256dh, auth, cleanUa, now, now)
+    .bind(endpoint, p256dh, auth, cleanUa, normalizedUserId, normalizedRole, now, now)
     .run();
 
-  return { subscribed: true, endpoint };
+  return {
+    subscribed: true,
+    endpoint,
+    role: normalizedRole,
+    userId: normalizedUserId,
+  };
 }
 
 export async function deletePushSubscription(db, endpoint) {
@@ -162,11 +227,38 @@ export async function deletePushSubscription(db, endpoint) {
   };
 }
 
-export async function listPushSubscriptions(db) {
+export async function listPushSubscriptions(db, { role = null, userId = null } = {}) {
   await ensurePushTables(db);
-  const res = await db
-    .prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions ORDER BY id ASC')
-    .all();
+  const whereClauses = [];
+  const params = [];
+
+  if (role !== null && role !== undefined && String(role).trim() !== '') {
+    const strictRole = String(role).trim().toLowerCase();
+    if (strictRole !== 'noc' && strictRole !== 'tecnico') {
+      return [];
+    }
+    whereClauses.push('role = ?');
+    params.push(strictRole);
+  }
+
+  const hasUserIdFilter =
+    userId !== null &&
+    userId !== undefined &&
+    (typeof userId !== 'string' || userId.trim() !== '');
+  if (hasUserIdFilter) {
+    const normalizedUserId = normalizePushUserId(userId);
+    if (normalizedUserId === null) {
+      return [];
+    }
+    whereClauses.push('user_id = ?');
+    params.push(normalizedUserId);
+  }
+
+  const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
+  const stmt = db.prepare(
+    `SELECT endpoint, p256dh, auth FROM push_subscriptions${whereSql} ORDER BY id ASC`
+  );
+  const res = params.length > 0 ? await stmt.bind(...params).all() : await stmt.all();
 
   const rows = Array.isArray(res?.results) ? res.results : [];
   return rows.map((row) => ({
@@ -250,7 +342,12 @@ export async function broadcastWebPush(
   db,
   env,
   payload,
-  { excludeEndpoint = '', fetchImpl = globalThis.fetch } = {}
+  {
+    excludeEndpoint = '',
+    targetRole = 'noc',
+    targetUserId = null,
+    fetchImpl = globalThis.fetch,
+  } = {}
 ) {
   const customSender = typeof env?.PUSH_SENDER === 'function' ? env.PUSH_SENDER : null;
   const vapidConfig = getVapidConfig(env);
@@ -259,7 +356,10 @@ export async function broadcastWebPush(
     return { sent: 0, failed: 0, pruned: 0, skipped: true };
   }
 
-  const allSubs = await listPushSubscriptions(db);
+  const allSubs = await listPushSubscriptions(db, {
+    role: targetRole,
+    userId: targetUserId,
+  });
   const excludeClean = String(excludeEndpoint || '').trim();
   const targets = excludeClean
     ? allSubs.filter((sub) => sub.endpoint !== excludeClean)
@@ -346,6 +446,68 @@ export async function broadcastWebPush(
     pruned: expiredEndpoints.length,
     skipped: false,
   };
+}
+
+/**
+ * Builds the Web Push payload for a technician report derivation.
+ */
+export function buildDerivacionPushPayload(derivacion = {}) {
+  const rawId = derivacion?.id ?? derivacion?.derivacionId ?? null;
+  const derivacionId = normalizePushUserId(rawId);
+  const corr = String(derivacion?.correlativo ?? derivacion?.corr ?? '').trim();
+  const idEvento = String(derivacion?.idEvento ?? '').trim();
+  const targetUrl =
+    derivacionId !== null
+      ? `/tecnicos#derivacion=${encodeURIComponent(String(derivacionId))}`
+      : '/tecnicos';
+
+  const title = `Nuevo reporte remitido · ${idEvento || corr || 'NOC'}`;
+  const bodyParts = [
+    derivacion?.tipoFalla,
+    derivacion?.olt,
+    derivacion?.observacionDerivacion,
+  ]
+    .map((part) => String(part ?? '').trim())
+    .filter(Boolean);
+  const body = bodyParts.join(' · ') || 'Tienes un nuevo reporte remitido en tu portal';
+
+  return {
+    title,
+    body,
+    tag: `noc-derivacion-${derivacionId || corr || Date.now()}`,
+    url: targetUrl,
+    data: {
+      type: 'derivacion',
+      derivacionId,
+      corr,
+      idEvento,
+      url: targetUrl,
+    },
+  };
+}
+
+/**
+ * Sends a scoped Web Push notification exclusively to the assigned technician's subscriptions.
+ */
+export async function sendDerivacionPushToTecnico(
+  db,
+  env,
+  derivacion,
+  { fetchImpl = globalThis.fetch } = {}
+) {
+  const customSender = typeof env?.PUSH_SENDER === 'function' ? env.PUSH_SENDER : null;
+  const vapidConfig = getVapidConfig(env);
+  const tecnicoUsuarioId = normalizePushUserId(derivacion?.tecnicoUsuarioId);
+
+  if (!tecnicoUsuarioId || (!customSender && !vapidConfig.configured)) {
+    return { sent: 0, failed: 0, pruned: 0, skipped: true };
+  }
+
+  return broadcastWebPush(db, env, buildDerivacionPushPayload(derivacion), {
+    targetRole: 'tecnico',
+    targetUserId: tecnicoUsuarioId,
+    fetchImpl,
+  });
 }
 
 export async function processNewNocOrdersForPush(

@@ -229,12 +229,6 @@ export function initTicketView() {
     openTicketFor(rowEl.dataset.selectCorr);
   });
 
-  modal?.addEventListener('click', (event) => {
-    if (event.target === modal) {
-      closeTicketModal();
-    }
-  });
-
   $('btnCloseTicketModal')?.addEventListener('click', closeTicketModal);
   $('btnCloseTicketFooter')?.addEventListener('click', closeTicketModal);
 

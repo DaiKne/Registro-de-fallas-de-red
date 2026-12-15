@@ -9,6 +9,16 @@ final class Router
     /** @var array<string, array<int, string>> */
     private const STATIC_ROUTES = [
         '/health' => ['GET'],
+        '/auth/login' => ['POST'],
+        '/auth/me' => ['GET'],
+        '/usuarios' => ['GET', 'POST'],
+        '/derivaciones/destinos' => ['GET'],
+        '/derivaciones' => ['GET', 'POST'],
+        '/tecnico/derivaciones' => ['GET'],
+        '/tecnico/derivaciones/visto' => ['POST'],
+        '/push/public-key' => ['GET'],
+        '/push/subscribe' => ['POST'],
+        '/push/unsubscribe' => ['POST'],
         '/catalogs' => ['GET'],
         '/catalogs/analistas' => ['GET', 'POST'],
         '/catalogs/equipos' => ['GET', 'POST'],
@@ -196,7 +206,8 @@ final class Router
         ?array $capabilities = null,
         ?callable $saeFetcher = null,
         ?callable $adminOltFetcher = null,
-        string $requestRole = ''
+        string $requestRole = '',
+        string $authHeader = ''
     ): array {
         $httpMethod = strtoupper(trim($method));
         $routePath = self::trimTrailingSlash(self::normalizeSlashes($path));
@@ -204,9 +215,21 @@ final class Router
         $corrParam = null;
         $catalogResource = null;
         $catalogIdParam = null;
+        $userIdParam = null;
+        $derivacionIdParam = null;
+        $tecnicoDerivIdParam = null;
         $allowedMethods = self::STATIC_ROUTES[$routePath] ?? null;
 
-        if ($allowedMethods === null && preg_match('#^/catalogs/(analistas|equipos|tipos-falla)/([^/]+)$#', $routePath, $catalogMatches) === 1) {
+        if ($allowedMethods === null && preg_match('#^/usuarios/([^/]+)$#', $routePath, $userMatches) === 1) {
+            $allowedMethods = ['PUT', 'DELETE'];
+            $userIdParam = $userMatches[1];
+        } elseif ($allowedMethods === null && preg_match('#^/derivaciones/([^/]+)$#', $routePath, $derivMatches) === 1) {
+            $allowedMethods = ['PUT', 'DELETE'];
+            $derivacionIdParam = $derivMatches[1];
+        } elseif ($allowedMethods === null && preg_match('#^/tecnico/derivaciones/([^/]+)$#', $routePath, $tecMatches) === 1) {
+            $allowedMethods = ['PATCH'];
+            $tecnicoDerivIdParam = $tecMatches[1];
+        } elseif ($allowedMethods === null && preg_match('#^/catalogs/(analistas|equipos|tipos-falla)/([^/]+)$#', $routePath, $catalogMatches) === 1) {
             $allowedMethods = ['PUT', 'DELETE'];
             $catalogResource = $catalogMatches[1];
             $catalogIdParam = $catalogMatches[2];
@@ -243,6 +266,38 @@ final class Router
         };
 
         try {
+            if ($routePath === '/push/public-key') {
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'configured' => false,
+                        'publicKey' => '',
+                    ],
+                ];
+            }
+
+            $session = null;
+            if ($pdo !== null && $routePath !== '/health' && $routePath !== '/auth/login') {
+                $session = AuthRepository::authenticateRequest($authHeader, $config, $pdo, false);
+            }
+
+            if ($session !== null && $session['rol'] === 'tecnico') {
+                $isTecnicoAllowed = in_array($routePath, [
+                    '/health',
+                    '/auth/login',
+                    '/auth/me',
+                    '/tecnico/derivaciones',
+                    '/tecnico/derivaciones/visto',
+                    '/push/public-key',
+                    '/push/subscribe',
+                    '/push/unsubscribe',
+                ], true) || $tecnicoDerivIdParam !== null;
+
+                if (!$isTecnicoAllowed) {
+                    return self::errorResponse(403, 'Acceso restringido al portal de técnicos', 'FORBIDDEN_ROLE');
+                }
+            }
             if ($routePath === '/noc/ordenes') {
                 $refreshStr = strtolower(CatalogRepository::readScalarString($query['refresh'] ?? null, 'refresh'));
                 $forceRefresh = $refreshStr === '1' || $refreshStr === 'true';
@@ -253,8 +308,8 @@ final class Router
                 if (empty($result['fromCache']) && $pdo !== null && $saeFetcher === null) {
                     try {
                         OrdenSaeRepository::syncTrackedOrders($pdo, $config, is_array($result['orders'] ?? null) ? $result['orders'] : []);
-                    } catch (Throwable) {
-                        // Best-effort tracking must not break live NOC response
+                    } catch (Throwable $syncErr) {
+                        error_log('[NOC SAE syncTrackedOrders] ' . $syncErr->getMessage());
                     }
                 }
 
@@ -299,11 +354,166 @@ final class Router
                 throw new HttpException(500, 'Base de datos no disponible', 'DB_NOT_CONNECTED');
             }
 
-            if ($routePath === '/ordenes-sae') {
-                if (strtolower(trim($requestRole)) !== 'admin') {
-                    return self::errorResponse(403, 'Acceso restringido a administradores', 'ADMIN_ONLY');
+            if ($routePath === '/auth/login') {
+                if ($body === null) {
+                    return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
                 }
-                $result = OrdenSaeRepository::list($pdo, $query);
+                $loginResult = AuthRepository::loginWithClave($pdo, $config, $body);
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        ...$loginResult,
+                    ],
+                ];
+            }
+
+            if ($routePath === '/auth/me') {
+                $authed = AuthRepository::authenticateRequest($authHeader, $config, $pdo, true);
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'user' => [
+                            'id' => $authed['userId'],
+                            'nombre' => $authed['nombre'],
+                            'rol' => $authed['rol'],
+                            'area' => $authed['area'],
+                        ],
+                    ],
+                ];
+            }
+
+            if ($routePath === '/usuarios') {
+                AuthRepository::requireRoles($session, ['superadmin', 'admin']);
+                if ($httpMethod === 'GET') {
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'data' => UserRepository::listUsers($pdo, $session['rol']),
+                        ],
+                    ];
+                }
+                if ($body === null) {
+                    return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                }
+                $createdUser = UserRepository::createUser($pdo, $body, $session['rol'], $timezone);
+                return [
+                    'status' => 201,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $createdUser,
+                    ],
+                ];
+            }
+
+            if ($userIdParam !== null) {
+                AuthRepository::requireRoles($session, ['superadmin', 'admin']);
+                $targetUserId = CatalogRepository::parseRequiredPositiveId($userIdParam, 'El ID de usuario es inválido', 'INVALID_ID');
+                if ($httpMethod === 'PUT') {
+                    if ($body === null) {
+                        return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                    }
+                    $updatedUser = UserRepository::updateUser($pdo, $targetUserId, $body, $session['rol'], $timezone);
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'data' => $updatedUser,
+                        ],
+                    ];
+                }
+                $deletedUser = UserRepository::deleteUser($pdo, $targetUserId, $session['rol']);
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'id' => $deletedUser['id'],
+                        'deleted' => true,
+                    ],
+                ];
+            }
+
+            if ($routePath === '/derivaciones/destinos') {
+                AuthRepository::requireRoles($session, ['superadmin', 'admin', 'analista']);
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => UserRepository::listActiveTechnicians($pdo),
+                    ],
+                ];
+            }
+
+            if ($routePath === '/derivaciones') {
+                AuthRepository::requireRoles($session, ['superadmin', 'admin', 'analista']);
+                if ($httpMethod === 'GET') {
+                    $rawIncludeHidden = strtolower(CatalogRepository::readScalarString(
+                        $query['include_hidden'] ?? $query['includeHidden'] ?? null,
+                        'include_hidden'
+                    ));
+                    $includeHidden = ($session['rol'] === 'superadmin') && ($rawIncludeHidden === '1' || $rawIncludeHidden === 'true');
+                    $result = DerivacionesRepository::listDerivaciones($pdo, $query, $getCapabilities(), $includeHidden);
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'data' => $result['data'],
+                            'stats' => $result['stats'],
+                        ],
+                    ];
+                }
+                if ($body === null) {
+                    return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                }
+                $createdDeriv = DerivacionesRepository::createDerivacion($pdo, $body, $session, $getCapabilities(), $timezone);
+                return [
+                    'status' => 201,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $createdDeriv['derivacion'],
+                        'registroFinalizado' => $createdDeriv['registroFinalizado'],
+                    ],
+                ];
+            }
+
+            if ($derivacionIdParam !== null) {
+                AuthRepository::requireRoles($session, ['superadmin']);
+                $derivId = CatalogRepository::parseRequiredPositiveId($derivacionIdParam, 'El ID de derivación es inválido', 'INVALID_ID');
+                if ($httpMethod === 'PUT') {
+                    if ($body === null) {
+                        return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                    }
+                    $updatedDeriv = DerivacionesRepository::updateDerivacionBySuperadmin(
+                        $pdo,
+                        $derivId,
+                        $body,
+                        $getCapabilities(),
+                        $timezone
+                    );
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'data' => $updatedDeriv,
+                        ],
+                    ];
+                }
+                $deletedDeriv = DerivacionesRepository::deleteDerivacionBySuperadmin($pdo, $derivId);
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'id' => $deletedDeriv['id'],
+                        'deleted' => true,
+                    ],
+                ];
+            }
+
+            if ($routePath === '/tecnico/derivaciones') {
+                AuthRepository::requireRoles($session, ['tecnico']);
+                $result = DerivacionesRepository::listDerivacionesForTecnico($pdo, (int) $session['userId'], $query, $getCapabilities());
                 return [
                     'status' => 200,
                     'body' => [
@@ -311,6 +521,114 @@ final class Router
                         'data' => $result['data'],
                         'stats' => $result['stats'],
                     ],
+                ];
+            }
+
+            if ($routePath === '/tecnico/derivaciones/visto') {
+                AuthRepository::requireRoles($session, ['tecnico']);
+                if ($body === null) {
+                    return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                }
+                $result = DerivacionesRepository::markDerivacionesVistoByTecnico(
+                    $pdo,
+                    (int) $session['userId'],
+                    $body,
+                    $timezone
+                );
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        ...$result,
+                    ],
+                ];
+            }
+
+            if ($tecnicoDerivIdParam !== null) {
+                AuthRepository::requireRoles($session, ['tecnico']);
+                $derivId = CatalogRepository::parseRequiredPositiveId($tecnicoDerivIdParam, 'El ID de derivación es inválido', 'INVALID_ID');
+                if ($body === null) {
+                    return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                }
+                $updatedDeriv = DerivacionesRepository::updateDerivacionByTecnico(
+                    $pdo,
+                    $derivId,
+                    (int) $session['userId'],
+                    $body,
+                    $getCapabilities(),
+                    $timezone
+                );
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $updatedDeriv,
+                    ],
+                ];
+            }
+
+            if ($routePath === '/push/subscribe') {
+                return [
+                    'status' => 200,
+                    'body' => ['ok' => true, 'subscribed' => false, 'configured' => false],
+                ];
+            }
+
+            if ($routePath === '/push/unsubscribe') {
+                return [
+                    'status' => 200,
+                    'body' => ['ok' => true, 'unsubscribed' => true, 'deleted' => false],
+                ];
+            }
+
+            if ($routePath === '/ordenes-sae') {
+                $bearerRole = $session !== null ? strtolower(trim((string) ($session['rol'] ?? ''))) : '';
+                $hasBearerAdmin = $session !== null && in_array($bearerRole, ['admin', 'superadmin'], true);
+                $hasLegacyAdminHeader = $session === null && strtolower(trim($requestRole)) === 'admin';
+                if (!$hasBearerAdmin && !$hasLegacyAdminHeader) {
+                    return self::errorResponse(403, 'Acceso restringido a administradores', 'ADMIN_ONLY');
+                }
+
+                $syncParam = strtolower(CatalogRepository::readScalarString($query['sync'] ?? null, 'sync'));
+                $syncSummary = null;
+                if ($syncParam === '1' || $syncParam === 'true') {
+                    try {
+                        $liveRes = $saeFetcher !== null
+                            ? $saeFetcher($config, true)
+                            : SaePlusClient::fetchAsignarImprimirOrdenes($config, true);
+                        $syncStats = OrdenSaeRepository::syncTrackedOrders(
+                            $pdo,
+                            $config,
+                            is_array($liveRes['orders'] ?? null) ? $liveRes['orders'] : []
+                        );
+                        $syncSummary = array_merge(['attempted' => true, 'ok' => true], $syncStats);
+                    } catch (Throwable $syncErr) {
+                        error_log('[NOC /ordenes-sae sync] ' . $syncErr->getMessage());
+                        $syncSummary = [
+                            'attempted' => true,
+                            'ok' => false,
+                            'trackedAdded' => 0,
+                            'checked' => 0,
+                            'finalizedSaved' => 0,
+                            'cancelledStopped' => 0,
+                            'expiredStopped' => 0,
+                            'error' => $syncErr->getMessage(),
+                        ];
+                    }
+                }
+
+                $result = OrdenSaeRepository::list($pdo, $query);
+                $bodyOut = [
+                    'ok' => true,
+                    'data' => $result['data'],
+                    'stats' => $result['stats'],
+                ];
+                if ($syncSummary !== null) {
+                    $bodyOut['sync'] = $syncSummary;
+                }
+                return [
+                    'status' => 200,
+                    'body' => $bodyOut,
                 ];
             }
 

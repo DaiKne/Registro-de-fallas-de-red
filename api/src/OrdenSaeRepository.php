@@ -7,8 +7,8 @@ declare(strict_types=1);
  */
 final class OrdenSaeRepository
 {
-    public const WATCH_WINDOW_SECONDS = 1800; // 30 minutes
-    public const MAX_CHECKS_PER_CYCLE = 20;
+    public const WATCH_WINDOW_SECONDS = 86400; // 24 hours
+    public const MAX_CHECKS_PER_CYCLE = 50;
     private const SLA_TARGET_MINUTES = 15;
     private const DEFAULT_LIMIT = 500;
     private const MAX_LIMIT = 1000;
@@ -340,7 +340,7 @@ SQL);
         }
 
         $trackedAdded = 0;
-        $selSegStmt = $pdo->prepare('SELECT status FROM ordenes_sae_seguimiento WHERE id_orden = ? LIMIT 1');
+        $selSegStmt = $pdo->prepare('SELECT status, ordenes_sae_id FROM ordenes_sae_seguimiento WHERE id_orden = ? LIMIT 1');
         $insSegStmt = $pdo->prepare(
             'INSERT INTO ordenes_sae_seguimiento '
             . '(id_orden, nro_orden, first_seen_at, watch_until, status, last_checked_at, order_snapshot_json) '
@@ -348,8 +348,15 @@ SQL);
         );
         $updSnapStmt = $pdo->prepare(
             'UPDATE ordenes_sae_seguimiento '
-            . "SET nro_orden = CASE WHEN ? != '' THEN ? ELSE nro_orden END, order_snapshot_json = ? "
+            . "SET nro_orden = CASE WHEN ? != '' THEN ? ELSE nro_orden END, "
+            . 'watch_until = ?, last_checked_at = ?, order_snapshot_json = ? '
             . "WHERE id_orden = ? AND status = 'TRACKING'"
+        );
+        $reviveStmt = $pdo->prepare(
+            'UPDATE ordenes_sae_seguimiento '
+            . "SET status = 'TRACKING', nro_orden = CASE WHEN ? != '' THEN ? ELSE nro_orden END, "
+            . 'watch_until = ?, last_checked_at = ?, resolved_at = NULL, order_snapshot_json = ? '
+            . "WHERE id_orden = ? AND status = 'EXPIRED' AND ordenes_sae_id IS NULL"
         );
 
         foreach ($scopedOrders as $order) {
@@ -366,7 +373,10 @@ SQL);
                 $insSegStmt->execute([$idOrden, $nroOrden, $nowIso, $watchUntilIso, $nowIso, $snapJson]);
                 $trackedAdded++;
             } elseif (($existing['status'] ?? '') === 'TRACKING') {
-                $updSnapStmt->execute([$nroOrden, $nroOrden, $snapJson, $idOrden]);
+                $updSnapStmt->execute([$nroOrden, $nroOrden, $watchUntilIso, $nowIso, $snapJson, $idOrden]);
+            } elseif (($existing['status'] ?? '') === 'EXPIRED' && ($existing['ordenes_sae_id'] ?? null) === null) {
+                $reviveStmt->execute([$nroOrden, $nroOrden, $watchUntilIso, $nowIso, $snapJson, $idOrden]);
+                $trackedAdded++;
             }
         }
 
@@ -601,7 +611,21 @@ SQL);
         $stmt->execute();
         $rawRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
-        $activeTracking = (int) $pdo->query("SELECT COUNT(*) FROM ordenes_sae_seguimiento WHERE status = 'TRACKING'")->fetchColumn();
+        $activeTracking = 0;
+        $expiredTracking = 0;
+        $cancelledTracking = 0;
+        $segCountsRows = $pdo->query('SELECT status, COUNT(*) AS total FROM ordenes_sae_seguimiento GROUP BY status')->fetchAll(PDO::FETCH_ASSOC);
+        foreach ($segCountsRows as $sRow) {
+            $st = strtoupper(trim((string) ($sRow['status'] ?? '')));
+            $cnt = (int) ($sRow['total'] ?? 0);
+            if ($st === 'TRACKING') {
+                $activeTracking += $cnt;
+            } elseif ($st === 'EXPIRED') {
+                $expiredTracking += $cnt;
+            } elseif ($st === 'CANCELADA') {
+                $cancelledTracking += $cnt;
+            }
+        }
 
         $words = array_values(array_filter(explode(' ', self::normalizeMatchText($q))));
         $filtered = [];
@@ -668,6 +692,8 @@ SQL);
             'stats' => [
                 'total' => count($filtered),
                 'activeTracking' => $activeTracking,
+                'expiredTracking' => $expiredTracking,
+                'cancelledTracking' => $cancelledTracking,
                 'avgMinutes' => $minutesCount > 0 ? round($minutesSum / $minutesCount, 1) : null,
                 'withinSla' => $withinSla,
                 'outsideSla' => $outsideSla,

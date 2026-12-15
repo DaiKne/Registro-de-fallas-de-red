@@ -8,4 +8,8 @@ Options -Indexes
 
     # Bloquear acceso web a archivos de configuración, entorno y proyecto
     RewriteRule (^|/)(package(-lock)?\.json|cloudflare\.config\.ts|vite\.config\.ts|\.env.*|api/config.*\.php)(/|$) - [NC,F,L]
+
+    # Portal separado de técnicos (/tecnicos -> tecnicos.html)
+    RewriteRule ^tecnicos/$ tecnicos [R=302,L]
+    RewriteRule ^tecnicos$ tecnicos.html [L]
 </IfModule>

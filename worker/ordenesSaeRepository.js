@@ -3,8 +3,8 @@ import { nowCaracasSql } from './mappers.js';
 import { parseOrderCreationTimestamp } from './saePlusClient.js';
 import { filterNocScopedOrders } from '../js/domain/nocOrders.js';
 
-export const SAE_ORDER_WATCH_WINDOW_MS = 30 * 60 * 1000;
-export const MAX_STATUS_CHECKS_PER_CYCLE = 20;
+export const SAE_ORDER_WATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const MAX_STATUS_CHECKS_PER_CYCLE = 50;
 
 const DEFAULT_LIST_LIMIT = 500;
 const MAX_LIST_LIMIT = 1000;
@@ -332,7 +332,7 @@ export async function syncTrackedSaeOrders(
     const snapshotJson = JSON.stringify(order);
 
     const existing = await db
-      .prepare('SELECT status FROM ordenes_sae_seguimiento WHERE id_orden = ? LIMIT 1')
+      .prepare('SELECT status, ordenes_sae_id FROM ordenes_sae_seguimiento WHERE id_orden = ? LIMIT 1')
       .bind(idOrden)
       .first();
 
@@ -350,12 +350,24 @@ export async function syncTrackedSaeOrders(
       await db
         .prepare(
           'UPDATE ordenes_sae_seguimiento ' +
-            'SET nro_orden = CASE WHEN ? != \'\' THEN ? ELSE nro_orden END, ' +
-            'order_snapshot_json = ? ' +
+            "SET nro_orden = CASE WHEN ? != '' THEN ? ELSE nro_orden END, " +
+            'watch_until = ?, last_checked_at = ?, order_snapshot_json = ? ' +
             "WHERE id_orden = ? AND status = 'TRACKING'"
         )
-        .bind(nroOrden, nroOrden, snapshotJson, idOrden)
+        .bind(nroOrden, nroOrden, watchUntilIso, nowIso, snapshotJson, idOrden)
         .run();
+    } else if (existing.status === 'EXPIRED' && existing.ordenes_sae_id === null) {
+      await db
+        .prepare(
+          'UPDATE ordenes_sae_seguimiento ' +
+            "SET status = 'TRACKING', " +
+            "nro_orden = CASE WHEN ? != '' THEN ? ELSE nro_orden END, " +
+            'watch_until = ?, last_checked_at = ?, resolved_at = NULL, order_snapshot_json = ? ' +
+            "WHERE id_orden = ? AND status = 'EXPIRED' AND ordenes_sae_id IS NULL"
+        )
+        .bind(nroOrden, nroOrden, watchUntilIso, nowIso, snapshotJson, idOrden)
+        .run();
+      trackedAdded += 1;
     }
   }
 
@@ -644,7 +656,7 @@ export async function listOrdenesSae(
     Math.max(1, Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : DEFAULT_LIST_LIMIT)
   );
 
-  const [rowsRes, activeRow] = await Promise.all([
+  const [rowsRes, segCountsRes] = await Promise.all([
     db
       .prepare(
         'SELECT o.id, o.descripcion, o.analista_id, o.fecha_registro, a.nombre AS analista_nombre_db ' +
@@ -656,9 +668,20 @@ export async function listOrdenesSae(
       .bind(parsedLimit)
       .all(),
     db
-      .prepare("SELECT COUNT(*) AS total FROM ordenes_sae_seguimiento WHERE status = 'TRACKING'")
-      .first(),
+      .prepare('SELECT status, COUNT(*) AS total FROM ordenes_sae_seguimiento GROUP BY status')
+      .all(),
   ]);
+
+  let activeTracking = 0;
+  let expiredTracking = 0;
+  let cancelledTracking = 0;
+  for (const sRow of Array.isArray(segCountsRes?.results) ? segCountsRes.results : []) {
+    const st = cleanStr(sRow?.status).toUpperCase();
+    const cnt = Number(sRow?.total ?? 0);
+    if (st === 'TRACKING') activeTracking += cnt;
+    else if (st === 'EXPIRED') expiredTracking += cnt;
+    else if (st === 'CANCELADA') cancelledTracking += cnt;
+  }
 
   const rawRows = Array.isArray(rowsRes?.results) ? rowsRes.results : [];
   const allParsed = rawRows.map(parseStoredOrderRow);
@@ -717,7 +740,9 @@ export async function listOrdenesSae(
     data: filtered,
     stats: {
       total: filtered.length,
-      activeTracking: Number(activeRow?.total ?? 0),
+      activeTracking,
+      expiredTracking,
+      cancelledTracking,
       avgMinutes: minutesCount > 0 ? Math.round((minutesSum / minutesCount) * 10) / 10 : null,
       withinSla,
       outsideSla,

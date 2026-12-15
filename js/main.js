@@ -1,9 +1,10 @@
-import { POLL_INTERVAL_MS } from './config.js';
+import { AUTH_ROLES, POLL_INTERVAL_MS } from './config.js';
 import { formatTicketText } from './domain/formatters.js';
-import { fetchCatalogs, fetchRegistros } from './services/api.js';
+import { fetchAuthMe, fetchCatalogs, fetchRegistros, setUnauthorizedHandler } from './services/api.js';
 import {
   clearSession,
   getSessionRemainingMs,
+  getSessionToken,
   isPageAllowed,
   loadSession,
 } from './services/auth.js';
@@ -37,6 +38,15 @@ import {
   renderGestionView,
 } from './ui/gestionView.js';
 import {
+  initRemitidosGestion,
+  loadRemitidosGestion,
+  resetRemitidosGestionState,
+} from './ui/remitidosGestion.js';
+import {
+  initUsuariosGestion,
+  loadUsuariosGestion,
+} from './ui/usuariosGestion.js';
+import {
   initLiveView,
   renderLiveList,
   setConnectionStatus,
@@ -55,7 +65,20 @@ import {
   loadOrdenesSae,
   resetOrdenesSaeViewState,
 } from './ui/ordenesSaeView.js';
-import { initPushNotifications } from './ui/pushNotifications.js';
+import {
+  initPushNotifications,
+  unsubscribePushOnLogout,
+} from './ui/pushNotifications.js';
+import {
+  initRemitirModal,
+  openRemitirModal,
+  resetRemitirModalState,
+} from './ui/remitirModal.js';
+import {
+  initRemitidosView,
+  loadRemitidos,
+  resetRemitidosViewState,
+} from './ui/remitidosView.js';
 import {
   fillDefaultDateTime,
   handleEstadoChange,
@@ -84,6 +107,7 @@ const PAGE_TITLES = {
   adminolt: 'AdminOLT',
   smartolt: 'SmartOLT',
   ticket: 'Reportes',
+  remitidos: 'Remitidos',
   cierre: 'Cierre de jornada',
   ordenesSae: 'Historial SAE',
   export: 'Exportación de datos',
@@ -155,6 +179,9 @@ function stopAllBackgroundActivity() {
   stopAdminOltPolling();
   stopSmartOltPolling();
   resetOrdenesSaeViewState();
+  resetRemitidosViewState();
+  resetRemitidosGestionState();
+  resetRemitirModalState();
 }
 
 function lockApp({ message = '' } = {}) {
@@ -235,6 +262,8 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
     startSmartOltPolling();
   } else if (pageName === 'ticket') {
     renderLiveList();
+  } else if (pageName === 'remitidos') {
+    void loadRemitidos({ manual: false });
   }
 
   if (pageName === 'cierre') {
@@ -248,6 +277,10 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
   } else if (pageName === 'gestion') {
     renderGestionView();
     loadCatalogsFromApi();
+    void loadUsuariosGestion();
+    if (activeSession?.role === AUTH_ROLES.SUPERADMIN) {
+      void loadRemitidosGestion();
+    }
   }
 
   if (!skipRegistrosSync && REGISTROS_SYNC_PAGES.has(pageName)) {
@@ -446,6 +479,14 @@ function initAppViewsOnce() {
   }
   initializedDoc = document;
 
+  setUnauthorizedHandler(() => {
+    if (activeSession) {
+      lockApp({
+        message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
+      });
+    }
+  });
+
   initNavigation();
   initMultiselect();
 
@@ -455,6 +496,23 @@ function initAppViewsOnce() {
       openTicketFor(corr);
     },
     onGoToTickets: () => navigateTo('ticket'),
+    onOpenRemitir: (corr) => openRemitirModal(corr),
+  });
+
+  initRemitirModal({
+    onRemitted: () => {
+      refreshAllViews();
+      void sync(false);
+      void loadRemitidos({ manual: false });
+    },
+    onConflict: () => {
+      void sync(true);
+    },
+    getSession: () => activeSession,
+  });
+
+  initRemitidosView({
+    onOpenTicket: (corr) => openTicketFor(corr),
   });
 
   initRegisterView({
@@ -527,11 +585,34 @@ function initAppViewsOnce() {
     getRole: () => activeSession?.role || '',
   });
   initGestionView({
+    getRole: () => activeSession?.role || '',
     onCatalogMutated: async ({ shouldResyncRows = false } = {}) => {
       await loadCatalogsFromApi();
       if (shouldResyncRows) {
         await sync(true, { manual: false });
       }
+    },
+  });
+  initUsuariosGestion({
+    getRole: () => activeSession?.role || '',
+    onUsersChanged: () => {
+      renderGestionView();
+    },
+    onUnauthorized: () => {
+      lockApp({
+        message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
+      });
+    },
+  });
+  initRemitidosGestion({
+    getRole: () => activeSession?.role || '',
+    onRemitidosChanged: () => {
+      void loadRemitidos({ manual: false });
+    },
+    onUnauthorized: () => {
+      lockApp({
+        message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
+      });
     },
   });
 
@@ -551,7 +632,7 @@ function initAppViewsOnce() {
 
 function startAuthenticatedSession(session) {
   activeSession = session;
-  applyRolePermissions(session.role);
+  applyRolePermissions(session);
   hideAuthGate();
   scheduleSessionExpiry(session);
   initAppViewsOnce();
@@ -612,12 +693,48 @@ function bindLifecycleListenersOnce() {
   }
 }
 
+async function validateActiveSessionWithServer() {
+  const current = activeSession;
+  if (!current || !current.token) return;
+  try {
+    const me = await fetchAuthMe(store.apiBaseUrl);
+    if (!activeSession || activeSession.token !== current.token) return;
+    if (me?.user) {
+      const updatedRole = String(me.user.rol || activeSession.role).trim().toLowerCase();
+      const updatedNombre = String(me.user.nombre ?? activeSession.nombre ?? '');
+      const updatedArea = me.user.area ?? activeSession.area ?? null;
+      if (
+        updatedRole !== activeSession.role ||
+        updatedNombre !== activeSession.nombre ||
+        updatedArea !== activeSession.area
+      ) {
+        activeSession = {
+          ...activeSession,
+          role: updatedRole,
+          nombre: updatedNombre,
+          area: updatedArea,
+        };
+        applyRolePermissions(activeSession);
+      }
+    }
+  } catch (err) {
+    if (err?.status === 401 && activeSession?.token === current.token) {
+      lockApp({
+        message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
+      });
+    }
+  }
+}
+
 export function getActiveSession() {
   return activeSession;
 }
 
 export function logout() {
+  const authToken = activeSession?.token || getSessionToken();
+  const pushUnsubscribePromise = unsubscribePushOnLogout({ authToken });
   lockApp({ message: '' });
+  return pushUnsubscribePromise;
 }
 
 export function bootstrap() {
@@ -635,6 +752,7 @@ export function bootstrap() {
     onLogout: () => {
       logout();
     },
+    getApiBase: () => store.apiBaseUrl,
   });
 
   bindLifecycleListenersOnce();
@@ -642,6 +760,9 @@ export function bootstrap() {
   const existingSession = loadSession();
   if (existingSession) {
     startAuthenticatedSession(existingSession);
+    if (existingSession.token) {
+      void validateActiveSessionWithServer();
+    }
     return;
   }
 
