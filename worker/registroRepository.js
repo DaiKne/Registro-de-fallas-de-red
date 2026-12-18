@@ -711,3 +711,148 @@ export async function getRegistroStats(db) {
     maxId,
   };
 }
+
+function buildInClause(count) {
+  return Array.from({ length: count }, () => '?').join(', ');
+}
+
+/**
+ * Superadmin-only: edits shared fields of every row of an event (and the estado of its latest row).
+ */
+export async function updateRegistroEvent(db, corr, input, nowDate = new Date()) {
+  const corrNum = extractCorrelativo(corr);
+  if (corrNum <= 0) {
+    throw new HttpError(400, 'ID de evento inválido', 'INVALID_EVENT_ID');
+  }
+
+  const rows = await fetchJoinedRowsByCorrelativo(db, corrNum);
+  if (rows.length === 0) {
+    throw new HttpError(404, 'Evento no encontrado', 'NOT_FOUND');
+  }
+
+  const body = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  const has = (...keys) => keys.some((key) => Object.prototype.hasOwnProperty.call(body, key));
+  const sets = {};
+
+  if (has('analistaId', 'analista')) {
+    sets.analista_id = await resolveAnalistaId(db, body.analistaId ?? null, body.analista ?? null);
+  }
+
+  if (has('tipoFallaId', 'tipoFalla')) {
+    const tipoFallaId = await resolveTipoFallaId(db, body.tipoFallaId ?? null, body.tipoFalla ?? null);
+    if (tipoFallaId === null) {
+      throw new HttpError(400, 'Falta completar: Tipo de falla', 'MISSING_REQUIRED_FIELDS');
+    }
+    sets.tipo_falla_id = tipoFallaId;
+  }
+
+  if (has('equipoId', 'olt')) {
+    const equipoId = await resolveOrCreateEquipoId(db, body.equipoId ?? null, body.olt ?? null, 150);
+    if (equipoId === null) {
+      throw new HttpError(400, 'Falta completar: HUB / OLT', 'MISSING_REQUIRED_FIELDS');
+    }
+    sets.equipo_id = equipoId;
+  }
+
+  if (has('tarjeta')) sets.tarjeta = normalizeOptionalText(body.tarjeta, 50, 'Tarjeta');
+  if (has('pon')) sets.pon = normalizeOptionalText(body.pon, 50, 'PON');
+  if (has('cajaNap')) sets.caja_nap = normalizeOptionalText(body.cajaNap, null, 'Caja NAP');
+  if (has('coordenadasNap')) {
+    sets.coordenadas = normalizeOptionalText(body.coordenadasNap, null, 'Coordenadas NAP');
+  }
+  if (has('ticket')) sets.ticket = normalizeOptionalText(body.ticket, 50, 'Ticket');
+  if (has('tiempoAfectacion')) {
+    sets.tiempo_afectacion = normalizeOptionalText(body.tiempoAfectacion, 50, 'Tiempo de afectación');
+  }
+  if (has('usuarios')) sets.usuarios = parseOptionalNonNegativeInt(body.usuarios ?? null);
+
+  if (has('observacion')) {
+    const observacion = readScalarString(body.observacion, 'observacion');
+    if (observacion === '') {
+      throw new HttpError(400, 'Falta completar: Observación', 'MISSING_REQUIRED_FIELDS');
+    }
+    sets.observacion = observacion;
+  }
+
+  const ids = rows.map((row) => Number(row.id));
+  const latestRow = rows[rows.length - 1];
+  let estadoUpdate = null;
+
+  if (has('estado')) {
+    const nextEstado = readScalarString(body.estado, 'estado').toUpperCase();
+    if (!VALID_ESTADOS.has(nextEstado)) {
+      throw new HttpError(
+        400,
+        'Estado de evento inválido; usa INICIO, ACTUALIZACION o FINALIZACION',
+        'INVALID_ESTADO'
+      );
+    }
+    const currentEstado = String(latestRow?.estado ?? '').trim().toUpperCase();
+    if (nextEstado !== currentEstado) {
+      if (nextEstado === 'FINALIZACION') {
+        const otherFinal = rows.some(
+          (row) =>
+            Number(row.id) !== Number(latestRow.id) &&
+            String(row?.estado ?? '').trim().toUpperCase() === 'FINALIZACION'
+        );
+        if (otherFinal) {
+          throw new HttpError(409, 'Este evento ya se encuentra finalizado', 'EVENT_ALREADY_FINALIZED', {
+            corr: padCorrelativo(corrNum),
+          });
+        }
+      }
+      estadoUpdate = { id: Number(latestRow.id), estado: nextEstado, idEvento: formatEventId(nextEstado, corrNum) };
+    }
+  }
+
+  const setColumns = Object.keys(sets);
+  if (setColumns.length > 0) {
+    const sql = `UPDATE registros SET ${setColumns.map((col) => `${col} = ?`).join(', ')} WHERE id IN (${buildInClause(ids.length)})`;
+    await db
+      .prepare(sql)
+      .bind(...setColumns.map((col) => sets[col]), ...ids)
+      .run();
+  }
+
+  if (estadoUpdate) {
+    await db
+      .prepare('UPDATE registros SET estado = ?, id_evento = ? WHERE id = ?')
+      .bind(estadoUpdate.estado, estadoUpdate.idEvento, estadoUpdate.id)
+      .run();
+  }
+
+  const updatedRows = await fetchJoinedRowsByCorrelativo(db, corrNum);
+  return {
+    corr: padCorrelativo(corrNum),
+    data: updatedRows.map((row) => mapRowToFrontend(row, nowDate)),
+  };
+}
+
+/**
+ * Superadmin-only: permanently deletes every row of an event (and its derivaciones).
+ */
+export async function deleteRegistroEvent(db, corr) {
+  const corrNum = extractCorrelativo(corr);
+  if (corrNum <= 0) {
+    throw new HttpError(400, 'ID de evento inválido', 'INVALID_EVENT_ID');
+  }
+
+  const rows = await fetchJoinedRowsByCorrelativo(db, corrNum);
+  if (rows.length === 0) {
+    throw new HttpError(404, 'Evento no encontrado', 'NOT_FOUND');
+  }
+
+  const ids = rows.map((row) => Number(row.id));
+  const placeholders = buildInClause(ids.length);
+
+  try {
+    await db.prepare(`DELETE FROM derivaciones WHERE registro_id IN (${placeholders})`).bind(...ids).run();
+  } catch (err) {
+    if (!String(err?.message ?? '').includes('no such table')) {
+      throw err;
+    }
+  }
+  await db.prepare(`DELETE FROM registros WHERE id IN (${placeholders})`).bind(...ids).run();
+
+  return { corr: padCorrelativo(corrNum), deletedRows: ids.length };
+}

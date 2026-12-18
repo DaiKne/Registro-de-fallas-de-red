@@ -18,9 +18,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=74">
-  <link rel="stylesheet" href="css/layout.css?v=74">
-  <link rel="stylesheet" href="css/components.css?v=74">
+  <link rel="stylesheet" href="css/variables.css?v=75">
+  <link rel="stylesheet" href="css/layout.css?v=75">
+  <link rel="stylesheet" href="css/components.css?v=75">
 </head>
 <body class="auth-locked">
   <svg class="svg-sprite" aria-hidden="true">
@@ -280,6 +280,10 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-grid"></use></svg>
           <span>Vista general</span>
         </button>
+        <button type="button" class="nav-item" data-go="ticket">
+          <svg class="icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>
+          <span>Reportes</span>
+        </button>
         <button type="button" class="nav-item" data-go="noc">
           <svg class="icon" aria-hidden="true"><use href="#icon-radio"></use></svg>
           <span>SAE</span>
@@ -292,10 +296,7 @@
           <svg class="icon" aria-hidden="true"><use href="#icon-activity"></use></svg>
           <span>SmartOLT</span>
         </button>
-        <button type="button" class="nav-item" data-go="ticket">
-          <svg class="icon" aria-hidden="true"><use href="#icon-ticket"></use></svg>
-          <span>Reportes</span>
-        </button>
+
         <button type="button" class="nav-item" data-go="remitidos">
           <svg class="icon" aria-hidden="true"><use href="#icon-send"></use></svg>
           <span>Remitidos</span>
@@ -1046,6 +1047,41 @@
               </button>
             </div>
           </div>
+
+          <div class="panel-card panel-card--padded export-card">
+            <h2 class="panel-title">Notificaciones</h2>
+            <div class="form-grid form-grid--compact mt-md">
+              <div>
+                <label for="eNotifMonth">FILTRAR POR MES</label>
+                <select id="eNotifMonth" aria-label="Filtrar notificaciones por mes">
+                  <option value="">Todos los meses</option>
+                </select>
+              </div>
+              <div>
+                <label for="eNotifCategoria">CATEGORÍA</label>
+                <select id="eNotifCategoria" aria-label="Filtrar notificaciones por categoría">
+                  <option value="">Todas las categorías</option>
+                  <option value="operaciones">Operaciones → NOC</option>
+                  <option value="derivacion">Remisiones NOC → Operaciones</option>
+                  <option value="sae">Órdenes SAE</option>
+                  <option value="adminolt">AdminOLT</option>
+                  <option value="smartolt">SmartOLT</option>
+                </select>
+              </div>
+              <div>
+                <label for="eNotifDate">FECHA ESPECÍFICA <small>(opcional)</small></label>
+                <input type="date" id="eNotifDate" aria-label="Filtrar notificaciones por fecha específica">
+              </div>
+            </div>
+            <div class="export-summary" id="eNotifSummary">Todas las notificaciones guardadas listas para descargar en JSON.</div>
+            <p class="export-hint">Incluye confirmaciones de recibido, finalizaciones y comentarios de Operaciones, además de las alertas del sistema en formato JSON.</p>
+            <div class="acts">
+              <button type="button" class="btn ghost big" id="btnExportNotificacionesJson">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
+                <span>Descargar JSON</span>
+              </button>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -1128,6 +1164,14 @@
             <button type="button" class="filter-btn is-hidden" data-g-tab="remitidos" data-superadmin-only="true">
               <span>Remitidos</span>
               <span class="tab-count" data-gcount="remitidos">0</span>
+            </button>
+            <button type="button" class="filter-btn is-hidden" data-g-tab="ordenes-sae" data-superadmin-only="true">
+              <span>Historial SAE</span>
+              <span class="tab-count" data-gcount="ordenes-sae">0</span>
+            </button>
+            <button type="button" class="filter-btn is-hidden" data-g-tab="reportes" data-superadmin-only="true">
+              <span>Reportes</span>
+              <span class="tab-count" data-gcount="reportes">0</span>
             </button>
           </div>
 
@@ -1631,7 +1675,10 @@
       <div class="noc-meta-grid" id="remDetailTechMeta"></div>
       <div class="obs-history-box">
         <div class="obs-history-section">
-          <div class="obs-history-title">Respuesta del área técnica</div>
+          <div class="obs-history-title-row">
+            <span class="obs-history-title">Respuesta del área técnica</span>
+            <span class="obs-history-meta" id="remDetailObsAreaMeta"></span>
+          </div>
           <div class="obs-history-text" id="remDetailObsArea"></div>
         </div>
       </div>
@@ -1700,8 +1747,84 @@
     </div>
   </div>
 
+  <div class="sheet" id="reporteEditModal">
+    <div class="sbox">
+      <div class="sbox-header">
+        <div>
+          <h3 id="repEditTitle">Editar reporte</h3>
+          <div class="hint" id="repEditSubtitle"></div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseRepEditModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <div class="form-grid form-grid--compact">
+        <div>
+          <label for="repEditEstado">Estado actual</label>
+          <select id="repEditEstado">
+            <option value="INICIO">INICIO</option>
+            <option value="ACTUALIZACION">ACTUALIZACION</option>
+            <option value="FINALIZACION">FINALIZACION</option>
+          </select>
+        </div>
+        <div>
+          <label for="repEditAnalista">Analista</label>
+          <select id="repEditAnalista">
+            <option value="">-- Sin asignar --</option>
+          </select>
+        </div>
+        <div>
+          <label for="repEditTipoFalla">Tipo de falla</label>
+          <select id="repEditTipoFalla"></select>
+        </div>
+        <div>
+          <label for="repEditOlt">Equipo / HUB / OLT</label>
+          <input id="repEditOlt" list="repEditOltList" maxlength="150" autocomplete="off" placeholder="Equipo HUB / OLT...">
+          <datalist id="repEditOltList"></datalist>
+        </div>
+        <div>
+          <label for="repEditTarjeta">Tarjeta</label>
+          <input id="repEditTarjeta" maxlength="50" autocomplete="off">
+        </div>
+        <div>
+          <label for="repEditPon">PON</label>
+          <input id="repEditPon" maxlength="50" autocomplete="off">
+        </div>
+        <div>
+          <label for="repEditCajaNap">Caja NAP</label>
+          <input id="repEditCajaNap" autocomplete="off">
+        </div>
+        <div>
+          <label for="repEditCoordenadas">Coordenadas NAP</label>
+          <input id="repEditCoordenadas" autocomplete="off">
+        </div>
+        <div>
+          <label for="repEditTicket">Ticket</label>
+          <input id="repEditTicket" maxlength="50" autocomplete="off">
+        </div>
+        <div>
+          <label for="repEditUsuarios">Usuarios afectados</label>
+          <input id="repEditUsuarios" type="number" min="0" step="1" autocomplete="off">
+        </div>
+        <div>
+          <label for="repEditTiempo">Tiempo de afectación</label>
+          <input id="repEditTiempo" maxlength="50" autocomplete="off">
+        </div>
+      </div>
+      <label for="repEditObservacion">Observación inicial</label>
+      <textarea id="repEditObservacion" placeholder="Detalle inicial de la incidencia..."></textarea>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn" id="btnGuardarReporteEdit">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-save"></use></svg>
+          <span>Guardar cambios</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCancelarReporteEdit">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=74"></script>
+  <script type="module" src="js/main.js?v=75"></script>
 </body>
 </html>

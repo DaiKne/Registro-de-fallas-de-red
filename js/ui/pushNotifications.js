@@ -706,6 +706,40 @@ export function notifySmartOltChangesPush(changes = []) {
   });
 }
 
+/**
+ * Sends a browser/SW push notification summarizing Operaciones updates on remitted orders.
+ */
+export function notifyOperacionesUpdatePush(alerts = []) {
+  if (!Array.isArray(alerts) || alerts.length === 0) {
+    return Promise.resolve(false);
+  }
+  const latest = alerts[0] || {};
+  const derivacionId = Number(latest?.derivacionId || latest?.payload?.derivacionId || 0);
+  const title =
+    alerts.length === 1
+      ? String(latest.titulo || 'Actualización de Operaciones')
+      : `Operaciones: ${alerts.length} actualizaciones en remisiones`;
+  const body =
+    alerts.length === 1
+      ? String(latest.mensaje || 'Operaciones actualizó una orden remitida')
+      : `Última: ${latest.titulo || 'Orden'} · ${latest.mensaje || ''}`;
+  const targetUrl =
+    derivacionId > 0
+      ? `/#open=remitidos&id=${encodeURIComponent(String(derivacionId))}`
+      : '/#open=remitidos';
+
+  return notifyPush({
+    title,
+    body,
+    tag: `noc-operaciones-${latest.id || derivacionId || Date.now()}`,
+    data: {
+      type: 'derivacion-noc',
+      derivacionId: derivacionId || null,
+      url: targetUrl,
+    },
+  });
+}
+
 function bindServiceWorkerMessages() {
   const nav = getNavigatorApi();
   const swContainer = nav?.serviceWorker;

@@ -1895,3 +1895,49 @@ export function buildOrdenesSaeXlsx(
 
   return wb.toUint8Array();
 }
+
+/**
+ * Serializes persisted notifications to pretty-printed JSON with export metadata.
+ */
+export function buildNotificacionesJson(
+  items = [],
+  { month = null, date = null, categoria = null, exportedAt = new Date().toISOString() } = {}
+) {
+  const list = Array.isArray(items) ? items : [];
+  return JSON.stringify(
+    {
+      exportedAt,
+      month: month || null,
+      date: date || null,
+      categoria: categoria || null,
+      count: list.length,
+      notificaciones: list,
+    },
+    null,
+    2
+  );
+}
+
+/**
+ * Generates a filter-aware filename for exported notifications.
+ */
+export function buildNotificacionesExportFilename(
+  extension = 'json',
+  { month = '', date = '', categoria = '' } = {}
+) {
+  const cleanCat = String(categoria ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]/g, '');
+  const catPart = cleanCat ? `_${cleanCat}` : '';
+
+  const cleanDate = String(date ?? '').trim();
+  if (/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(cleanDate)) {
+    return `notificaciones_noc${catPart}_${cleanDate}.${extension}`;
+  }
+  const cleanMonth = String(month ?? '').trim();
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(cleanMonth)) {
+    return `notificaciones_noc${catPart}_${cleanMonth}.${extension}`;
+  }
+  return `notificaciones_noc${catPart}.${extension}`;
+}

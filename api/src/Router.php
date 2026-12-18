@@ -16,6 +16,7 @@ final class Router
         '/derivaciones' => ['GET', 'POST'],
         '/tecnico/derivaciones' => ['GET'],
         '/tecnico/derivaciones/visto' => ['POST'],
+        '/notificaciones' => ['GET'],
         '/push/public-key' => ['GET'],
         '/push/subscribe' => ['POST'],
         '/push/unsubscribe' => ['POST'],
@@ -218,9 +219,13 @@ final class Router
         $userIdParam = null;
         $derivacionIdParam = null;
         $tecnicoDerivIdParam = null;
+        $ordenSaeIdParam = null;
         $allowedMethods = self::STATIC_ROUTES[$routePath] ?? null;
 
-        if ($allowedMethods === null && preg_match('#^/usuarios/([^/]+)$#', $routePath, $userMatches) === 1) {
+        if ($allowedMethods === null && preg_match('#^/ordenes-sae/([^/]+)$#', $routePath, $ordenSaeMatches) === 1) {
+            $allowedMethods = ['DELETE'];
+            $ordenSaeIdParam = $ordenSaeMatches[1];
+        } elseif ($allowedMethods === null && preg_match('#^/usuarios/([^/]+)$#', $routePath, $userMatches) === 1) {
             $allowedMethods = ['PUT', 'DELETE'];
             $userIdParam = $userMatches[1];
         } elseif ($allowedMethods === null && preg_match('#^/derivaciones/([^/]+)$#', $routePath, $derivMatches) === 1) {
@@ -234,7 +239,7 @@ final class Router
             $catalogResource = $catalogMatches[1];
             $catalogIdParam = $catalogMatches[2];
         } elseif ($allowedMethods === null && preg_match('#^/registros/([^/]+)$#', $routePath, $matches) === 1) {
-            $allowedMethods = ['GET'];
+            $allowedMethods = ['GET', 'PUT', 'DELETE'];
             $corrParam = $matches[1];
         }
 
@@ -468,12 +473,57 @@ final class Router
                     return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
                 }
                 $createdDeriv = DerivacionesRepository::createDerivacion($pdo, $body, $session, $getCapabilities(), $timezone);
+                $deriv = $createdDeriv['derivacion'] ?? [];
+                if (class_exists('NotificacionesRepository') && is_array($deriv) && !empty($deriv['id'])) {
+                    $idEvento = trim((string) ($deriv['idEvento'] ?? $deriv['correlativo'] ?? 'NOC'));
+                    $bodyParts = array_values(array_filter([
+                        trim((string) ($deriv['tipoFalla'] ?? '')),
+                        trim((string) ($deriv['olt'] ?? '')),
+                        trim((string) ($deriv['observacionDerivacion'] ?? '')),
+                    ], static fn (string $s): bool => $s !== ''));
+                    NotificacionesRepository::saveNotificacion($pdo, [
+                        'tipo' => 'derivacion_creada',
+                        'categoria' => 'derivacion',
+                        'destinoRol' => 'tecnico',
+                        'titulo' => 'Nuevo reporte remitido · ' . ($idEvento !== '' ? $idEvento : 'NOC'),
+                        'mensaje' => $bodyParts !== [] ? implode(' · ', $bodyParts) : 'Tienes un nuevo reporte remitido en tu portal',
+                        'actorNombre' => trim((string) ($deriv['remitidoPor'] ?? 'NOC')),
+                        'derivacionId' => (int) $deriv['id'],
+                        'correlativo' => (string) ($deriv['correlativo'] ?? ''),
+                        'payload' => [
+                            'derivacionId' => (int) $deriv['id'],
+                            'correlativo' => (string) ($deriv['correlativo'] ?? ''),
+                            'idEvento' => (string) ($deriv['idEvento'] ?? ''),
+                            'tipoFalla' => (string) ($deriv['tipoFalla'] ?? ''),
+                            'olt' => (string) ($deriv['olt'] ?? ''),
+                            'areaDerivada' => (string) ($deriv['areaDerivada'] ?? ''),
+                            'tecnicoUsuarioId' => $deriv['tecnicoUsuarioId'] ?? null,
+                            'tecnicoNombre' => (string) ($deriv['tecnicoNombre'] ?? ''),
+                            'remitidoPor' => (string) ($deriv['remitidoPor'] ?? ''),
+                            'observacionDerivacion' => (string) ($deriv['observacionDerivacion'] ?? ''),
+                        ],
+                    ], $timezone);
+                }
                 return [
                     'status' => 201,
                     'body' => [
                         'ok' => true,
                         'data' => $createdDeriv['derivacion'],
                         'registroFinalizado' => $createdDeriv['registroFinalizado'],
+                    ],
+                ];
+            }
+
+            if ($routePath === '/notificaciones') {
+                AuthRepository::requireRoles($session, ['superadmin', 'admin', 'analista']);
+                $result = NotificacionesRepository::listNotificaciones($pdo, $query);
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'data' => $result['data'],
+                        'maxId' => $result['maxId'],
+                        'total' => $result['total'],
                     ],
                 ];
             }
@@ -550,7 +600,7 @@ final class Router
                 if ($body === null) {
                     return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
                 }
-                $updatedDeriv = DerivacionesRepository::updateDerivacionByTecnico(
+                $result = DerivacionesRepository::updateDerivacionByTecnicoWithEvent(
                     $pdo,
                     $derivId,
                     (int) $session['userId'],
@@ -558,6 +608,61 @@ final class Router
                     $getCapabilities(),
                     $timezone
                 );
+                $updatedDeriv = $result['derivacion'];
+                $notifEvent = $result['notificationEvent'] ?? null;
+                if (is_array($notifEvent) && class_exists('NotificacionesRepository')) {
+                    $tipo = (string) ($notifEvent['tipo'] ?? '');
+                    $actorNombre = trim((string) ($notifEvent['actorNombre'] ?? 'Operaciones'));
+                    $comentario = trim((string) ($notifEvent['comentario'] ?? ''));
+                    $idEvento = trim((string) ($updatedDeriv['idEvento'] ?? $updatedDeriv['correlativo'] ?? ('#' . ($updatedDeriv['id'] ?? ''))));
+                    $contextParts = array_values(array_filter([
+                        trim((string) ($updatedDeriv['tipoFalla'] ?? '')),
+                        trim((string) ($updatedDeriv['olt'] ?? '')),
+                    ], static fn (string $s): bool => $s !== ''));
+                    $contextSuffix = $contextParts !== [] ? ' (' . implode(' · ', $contextParts) . ')' : '';
+                    $commentSuffix = $comentario !== '' ? ' · "' . $comentario . '"' : '';
+
+                    $titulo = 'Actualización de Operaciones · ' . $idEvento;
+                    $mensaje = $actorNombre . ' actualizó la orden' . $contextSuffix;
+                    if ($tipo === 'operaciones_finalizada') {
+                        $titulo = 'Operaciones finalizó · ' . $idEvento;
+                        $mensaje = $actorNombre . ' marcó como finalizada la orden' . $contextSuffix . $commentSuffix;
+                    } elseif ($tipo === 'operaciones_recibida') {
+                        $titulo = 'Operaciones recibió · ' . $idEvento;
+                        $mensaje = $actorNombre . ' marcó como recibida la orden' . $contextSuffix . $commentSuffix;
+                    } elseif ($tipo === 'operaciones_comentario') {
+                        $titulo = 'Comentario de Operaciones · ' . $idEvento;
+                        $mensaje = $actorNombre . ': ' . $comentario;
+                    }
+
+                    NotificacionesRepository::saveNotificacion($pdo, [
+                        'tipo' => $tipo,
+                        'categoria' => 'operaciones',
+                        'destinoRol' => 'noc',
+                        'titulo' => $titulo,
+                        'mensaje' => $mensaje,
+                        'actorUsuarioId' => $notifEvent['actorUsuarioId'] ?? null,
+                        'actorNombre' => $actorNombre,
+                        'derivacionId' => (int) ($updatedDeriv['id'] ?? 0),
+                        'correlativo' => (string) ($updatedDeriv['correlativo'] ?? ''),
+                        'payload' => [
+                            'derivacionId' => (int) ($updatedDeriv['id'] ?? 0),
+                            'correlativo' => (string) ($updatedDeriv['correlativo'] ?? ''),
+                            'idEvento' => (string) ($updatedDeriv['idEvento'] ?? ''),
+                            'tipoFalla' => (string) ($updatedDeriv['tipoFalla'] ?? ''),
+                            'olt' => (string) ($updatedDeriv['olt'] ?? ''),
+                            'cajaNap' => (string) ($updatedDeriv['cajaNap'] ?? ''),
+                            'areaDerivada' => (string) ($updatedDeriv['areaDerivada'] ?? ''),
+                            'estado' => (string) ($updatedDeriv['estado'] ?? ''),
+                            'actorUsuarioId' => $notifEvent['actorUsuarioId'] ?? null,
+                            'actorNombre' => $actorNombre,
+                            'recibidoPorNombre' => $updatedDeriv['recibidoPorNombre'] ?? null,
+                            'recibidoAt' => $updatedDeriv['recibidoAt'] ?? null,
+                            'comentario' => $comentario,
+                            'comentarioAt' => $updatedDeriv['comentarioAt'] ?? null,
+                        ],
+                    ], $timezone);
+                }
                 return [
                     'status' => 200,
                     'body' => [
@@ -578,6 +683,19 @@ final class Router
                 return [
                     'status' => 200,
                     'body' => ['ok' => true, 'unsubscribed' => true, 'deleted' => false],
+                ];
+            }
+
+            if ($ordenSaeIdParam !== null) {
+                AuthRepository::requireRoles($session, ['superadmin']);
+                $deletedOrden = OrdenSaeRepository::deleteOrden($pdo, $ordenSaeIdParam);
+                return [
+                    'status' => 200,
+                    'body' => [
+                        'ok' => true,
+                        'id' => $deletedOrden['id'],
+                        'deleted' => true,
+                    ],
                 ];
             }
 
@@ -759,6 +877,34 @@ final class Router
             }
 
             if ($corrParam !== null) {
+                if ($httpMethod === 'PUT') {
+                    AuthRepository::requireRoles($session, ['superadmin']);
+                    if ($body === null) {
+                        return self::errorResponse(400, 'El cuerpo JSON de la solicitud es obligatorio', 'INVALID_JSON');
+                    }
+                    $updatedEvent = RegistroRepository::updateEvent($pdo, $corrParam, $body, $getCapabilities(), $timezone);
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'corr' => $updatedEvent['corr'],
+                            'data' => $updatedEvent['data'],
+                        ],
+                    ];
+                }
+                if ($httpMethod === 'DELETE') {
+                    AuthRepository::requireRoles($session, ['superadmin']);
+                    $deletedEvent = RegistroRepository::deleteEvent($pdo, $corrParam);
+                    return [
+                        'status' => 200,
+                        'body' => [
+                            'ok' => true,
+                            'corr' => $deletedEvent['corr'],
+                            'deleted' => true,
+                            'deletedRows' => $deletedEvent['deletedRows'],
+                        ],
+                    ];
+                }
                 $rows = RegistroRepository::findByCorrelativo($pdo, $corrParam, $getCapabilities(), $timezone);
                 if ($rows === []) {
                     return self::errorResponse(404, 'Evento no encontrado', 'NOT_FOUND');

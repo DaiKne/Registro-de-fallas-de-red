@@ -21,6 +21,7 @@ import {
   getVapidConfig,
   sendWebPushMessage,
 } from './webPush.js';
+import { saveNotificacion } from './notificacionesRepository.js';
 
 const MAX_SEEN_NOC_IDS = 500;
 
@@ -227,7 +228,10 @@ export async function deletePushSubscription(db, endpoint) {
   };
 }
 
-export async function listPushSubscriptions(db, { role = null, userId = null } = {}) {
+export async function listPushSubscriptions(
+  db,
+  { role = null, userId = null, userIds = null } = {}
+) {
   await ensurePushTables(db);
   const whereClauses = [];
   const params = [];
@@ -241,17 +245,28 @@ export async function listPushSubscriptions(db, { role = null, userId = null } =
     params.push(strictRole);
   }
 
-  const hasUserIdFilter =
-    userId !== null &&
-    userId !== undefined &&
-    (typeof userId !== 'string' || userId.trim() !== '');
-  if (hasUserIdFilter) {
-    const normalizedUserId = normalizePushUserId(userId);
-    if (normalizedUserId === null) {
+  if (Array.isArray(userIds)) {
+    const cleanIds = Array.from(
+      new Set(userIds.map((id) => normalizePushUserId(id)).filter((id) => id !== null))
+    );
+    if (cleanIds.length === 0) {
       return [];
     }
-    whereClauses.push('user_id = ?');
-    params.push(normalizedUserId);
+    whereClauses.push(`user_id IN (${cleanIds.map(() => '?').join(', ')})`);
+    params.push(...cleanIds);
+  } else {
+    const hasUserIdFilter =
+      userId !== null &&
+      userId !== undefined &&
+      (typeof userId !== 'string' || userId.trim() !== '');
+    if (hasUserIdFilter) {
+      const normalizedUserId = normalizePushUserId(userId);
+      if (normalizedUserId === null) {
+        return [];
+      }
+      whereClauses.push('user_id = ?');
+      params.push(normalizedUserId);
+    }
   }
 
   const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
@@ -346,6 +361,7 @@ export async function broadcastWebPush(
     excludeEndpoint = '',
     targetRole = 'noc',
     targetUserId = null,
+    targetUserIds = null,
     fetchImpl = globalThis.fetch,
   } = {}
 ) {
@@ -359,6 +375,7 @@ export async function broadcastWebPush(
   const allSubs = await listPushSubscriptions(db, {
     role: targetRole,
     userId: targetUserId,
+    userIds: targetUserIds,
   });
   const excludeClean = String(excludeEndpoint || '').trim();
   const targets = excludeClean
@@ -487,7 +504,49 @@ export function buildDerivacionPushPayload(derivacion = {}) {
 }
 
 /**
- * Sends a scoped Web Push notification exclusively to the assigned technician's subscriptions.
+ * Resolves all active technician user IDs belonging to the target department (`area`) or owner ID.
+ */
+async function resolveDepartmentTecnicoIds(db, derivacion = {}) {
+  const ownerId = normalizePushUserId(derivacion?.tecnicoUsuarioId);
+  const rawArea = String(derivacion?.areaDerivada || derivacion?.tecnicoArea || '').trim();
+  const areaKey = rawArea.toLowerCase();
+  const ids = new Set();
+  if (ownerId) ids.add(ownerId);
+
+  if (!db) {
+    return Array.from(ids);
+  }
+
+  try {
+    let deptKey = areaKey;
+    if (!deptKey && ownerId) {
+      const ownerRow = await db
+        .prepare('SELECT area FROM usuarios WHERE id = ? LIMIT 1')
+        .bind(ownerId)
+        .first();
+      deptKey = String(ownerRow?.area ?? '').trim().toLowerCase();
+    }
+    if (deptKey) {
+      const res = await db
+        .prepare(
+          "SELECT id FROM usuarios WHERE rol = 'tecnico' AND activo = 1 AND LOWER(TRIM(COALESCE(area, ''))) = ?"
+        )
+        .bind(deptKey)
+        .all();
+      for (const row of Array.isArray(res?.results) ? res.results : []) {
+        const uid = normalizePushUserId(row?.id);
+        if (uid) ids.add(uid);
+      }
+    }
+  } catch {
+    // Fallback to ownerId when usuarios table is not present in minimal test DBs
+  }
+
+  return Array.from(ids);
+}
+
+/**
+ * Sends a scoped Web Push notification to all active technicians in the target department.
  */
 export async function sendDerivacionPushToTecnico(
   db,
@@ -495,17 +554,97 @@ export async function sendDerivacionPushToTecnico(
   derivacion,
   { fetchImpl = globalThis.fetch } = {}
 ) {
+  const payload = buildDerivacionPushPayload(derivacion);
+  try {
+    await saveNotificacion(db, {
+      tipo: 'derivacion_creada',
+      categoria: 'derivacion',
+      destinoRol: 'tecnico',
+      titulo: payload.title,
+      mensaje: payload.body,
+      actorUsuarioId: null,
+      actorNombre: derivacion?.remitidoPor || 'NOC',
+      derivacionId: derivacion?.id ?? null,
+      correlativo: derivacion?.correlativo || null,
+      payload: {
+        derivacionId: derivacion?.id ?? null,
+        correlativo: derivacion?.correlativo || '',
+        idEvento: derivacion?.idEvento || '',
+        tipoFalla: derivacion?.tipoFalla || '',
+        olt: derivacion?.olt || '',
+        areaDerivada: derivacion?.areaDerivada || '',
+        tecnicoUsuarioId: derivacion?.tecnicoUsuarioId ?? null,
+        tecnicoNombre: derivacion?.tecnicoNombre || '',
+        remitidoPor: derivacion?.remitidoPor || '',
+        observacionDerivacion: derivacion?.observacionDerivacion || '',
+      },
+    });
+  } catch {
+    // Best-effort notification persistence
+  }
+
   const customSender = typeof env?.PUSH_SENDER === 'function' ? env.PUSH_SENDER : null;
   const vapidConfig = getVapidConfig(env);
-  const tecnicoUsuarioId = normalizePushUserId(derivacion?.tecnicoUsuarioId);
+  const targetIds = await resolveDepartmentTecnicoIds(db, derivacion);
 
-  if (!tecnicoUsuarioId || (!customSender && !vapidConfig.configured)) {
+  if (targetIds.length === 0 || (!customSender && !vapidConfig.configured)) {
     return { sent: 0, failed: 0, pruned: 0, skipped: true };
   }
 
-  return broadcastWebPush(db, env, buildDerivacionPushPayload(derivacion), {
+  return broadcastWebPush(db, env, payload, {
     targetRole: 'tecnico',
-    targetUserId: tecnicoUsuarioId,
+    targetUserIds: targetIds,
+    fetchImpl,
+  });
+}
+
+/**
+ * Builds the Web Push payload sent to NOC operators when Operaciones updates a derivation.
+ */
+export function buildOperacionesNocPushPayload(notif = {}) {
+  const derivacionId = normalizePushUserId(notif?.derivacionId ?? notif?.payload?.derivacionId);
+  const notifId = normalizePushUserId(notif?.id);
+  const corr = String(notif?.correlativo ?? notif?.payload?.correlativo ?? '').trim();
+  const idEvento = String(notif?.payload?.idEvento ?? '').trim();
+  const targetUrl =
+    derivacionId !== null
+      ? `/#open=remitidos&id=${encodeURIComponent(String(derivacionId))}`
+      : '/#open=remitidos';
+
+  return {
+    title: String(notif?.titulo || `Actualización de Operaciones · ${idEvento || corr || 'NOC'}`),
+    body: String(notif?.mensaje || 'Operaciones actualizó una orden remitida.'),
+    tag: `noc-operaciones-${notifId || derivacionId || Date.now()}`,
+    url: targetUrl,
+    data: {
+      type: 'derivacion-noc',
+      eventType: String(notif?.tipo || 'operaciones_actualizacion'),
+      notificationId: notifId,
+      derivacionId,
+      corr,
+      idEvento,
+      url: targetUrl,
+    },
+  };
+}
+
+/**
+ * Broadcasts an Operaciones update notification to all subscribed NOC clients.
+ */
+export async function sendOperacionesNotificationToNoc(
+  db,
+  env,
+  notif,
+  { fetchImpl = globalThis.fetch } = {}
+) {
+  const customSender = typeof env?.PUSH_SENDER === 'function' ? env.PUSH_SENDER : null;
+  const vapidConfig = getVapidConfig(env);
+  if (!customSender && !vapidConfig.configured) {
+    return { sent: 0, failed: 0, pruned: 0, skipped: true };
+  }
+
+  return broadcastWebPush(db, env, buildOperacionesNocPushPayload(notif), {
+    targetRole: 'noc',
     fetchImpl,
   });
 }
@@ -581,10 +720,33 @@ export async function processNewNocOrdersForPush(
     };
   }
 
+  const pushPayload = buildNocOrdersPushPayload(newOrders);
+  try {
+    await saveNotificacion(db, {
+      tipo: 'sae_nuevas_ordenes',
+      categoria: 'sae',
+      destinoRol: 'noc',
+      titulo: pushPayload.title,
+      mensaje: pushPayload.body,
+      payload: {
+        count: newOrders.length,
+        orders: newOrders.slice(0, 20).map((o) => ({
+          idOrden: o?.idOrden || '',
+          nroOrden: o?.nroOrden || '',
+          cliente: o?.cliente || '',
+          grupoTrabajo: o?.grupoTrabajo || '',
+          tipoOrden: o?.tipoOrden || '',
+        })),
+      },
+    });
+  } catch {
+    // Best-effort notification persistence
+  }
+
   const broadcastResult = await broadcastWebPush(
     db,
     env,
-    buildNocOrdersPushPayload(newOrders),
+    pushPayload,
     { fetchImpl }
   );
 
@@ -693,10 +855,27 @@ export async function processAdminOltStatusChangesForPush(
     };
   }
 
+  const pushPayload = buildAdminOltChangesPushPayload(changes);
+  try {
+    await saveNotificacion(db, {
+      tipo: 'adminolt_cambio_estado',
+      categoria: 'adminolt',
+      destinoRol: 'noc',
+      titulo: pushPayload.title,
+      mensaje: pushPayload.body,
+      payload: {
+        count: changes.length,
+        changes: changes.slice(0, 20),
+      },
+    });
+  } catch {
+    // Best-effort notification persistence
+  }
+
   const broadcastResult = await broadcastWebPush(
     db,
     env,
-    buildAdminOltChangesPushPayload(changes),
+    pushPayload,
     { fetchImpl }
   );
 
@@ -839,6 +1018,21 @@ export async function processSmartOltStatusChangesForPush(
   }
 
   const payload = buildSmartOltChangesPushPayload(changes);
+  try {
+    await saveNotificacion(db, {
+      tipo: 'smartolt_cambio_estado',
+      categoria: 'smartolt',
+      destinoRol: 'noc',
+      titulo: payload.title,
+      mensaje: payload.body,
+      payload: {
+        count: changes.length,
+        changes: changes.slice(0, 20),
+      },
+    });
+  } catch {
+    // Best-effort notification persistence
+  }
   const broadcastResult = await broadcastWebPush(db, env, payload, { fetchImpl });
 
   await db

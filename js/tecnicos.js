@@ -5,7 +5,7 @@ import {
   TECNICO_AUTH_STORAGE_KEY,
   TECNICO_POLL_INTERVAL_MS,
 } from './config.js';
-import { escapeHtml, formatFriendlyDate } from './domain/formatters.js';
+import { escapeHtml, formatFriendlyDate, formatTicketText } from './domain/formatters.js';
 import {
   confirmTecnicoDerivacionRecibido,
   fetchTecnicoDerivaciones,
@@ -44,6 +44,7 @@ const initialState = () => ({
   filterEstado: 'PENDIENTE',
   searchQuery: '',
   activeView: 'list',
+  detailId: 0,
   commentingId: 0,
   isSavingComment: false,
   highlightedId: 0,
@@ -655,6 +656,7 @@ function lockPortal(errorMessage = '') {
   state.stats = { total: 0, pendiente: 0, enProceso: 0, resuelto: 0 };
   state.filterEstado = 'PENDIENTE';
   state.highlightedId = 0;
+  state.detailId = 0;
   state.commentingId = 0;
   state.isSavingComment = false;
   state.confirmingIds.clear();
@@ -672,6 +674,7 @@ function lockPortal(errorMessage = '') {
   el('tecAuthGate')?.classList?.remove('is-hidden');
   el('tecApp')?.classList?.add('is-hidden');
   el('tecCommentModal')?.classList?.add('is-hidden');
+  el('tecDetailModal')?.classList?.add('is-hidden');
   setNotifPanelOpen(false);
   renderTecnicoNotificationCenter();
   setAuthError(errorMessage);
@@ -726,6 +729,11 @@ function getFilteredItems() {
       item.pon,
       item.ticket,
       item.remitidoPor,
+      item.tecnicoNombre,
+      item.recibidoPorNombre,
+      item.areaDerivada,
+      item.observacion,
+      item.acciones,
       item.observacionDerivacion,
       item.observacionArea,
     ]
@@ -794,6 +802,49 @@ function renderEstadoActionHtml(item, { showTimeOnFinal = false } = {}) {
     </button>`;
 }
 
+function formatFriendlyWithFallback(rawTimestamp) {
+  const friendly = formatFriendlyDate(rawTimestamp);
+  if (friendly && friendly !== '—') return friendly;
+  return String(rawTimestamp ?? '').trim() || '—';
+}
+
+function buildTecnicoTicketRecord(item = {}) {
+  const corrTs = String(item.fechaDerivacion || item.fechaActualizacion || '').trim();
+  const datePart = corrTs.match(/^(\d{4}-\d{2}-\d{2})/)?.[1] || item.fechaAccion || item.fechaInicio || '';
+  const timePart = corrTs.match(/[T ](\d{2}:\d{2})/)?.[1] || item.horaAccion || item.horaInicio || '';
+  const estadoTicket =
+    String(item.registroEstado || '').trim().toUpperCase() || 'FINALIZACION';
+  const obsActualizacion =
+    String(item.observacionActualizacion || '').trim() ||
+    (item.observacionDerivacion
+      ? `Remitido a ${item.areaDerivada || 'Operaciones'}: ${item.observacionDerivacion}`
+      : '');
+
+  return {
+    id: item.idEvento || item.correlativo || `#${item.id || ''}`,
+    estado: estadoTicket,
+    analista: item.analistaNombre || item.remitidoPor || 'NOC',
+    fecha: item.fechaInicio || datePart,
+    hora: item.horaInicio || timePart,
+    fechaAccion: item.fechaAccion || datePart,
+    horaAccion: item.horaAccion || timePart,
+    fechaActualizacion: item.fechaActualizacion || item.fechaDerivacion || '',
+    tipoFalla: item.tipoFalla || '',
+    olt: item.olt || '',
+    tarjeta: item.tarjeta || '',
+    pon: item.pon || '',
+    cajaNap: item.cajaNap || '',
+    coordenadasNap: item.coordenadas || '',
+    usuarios: item.usuarios,
+    ticket: item.ticket || '',
+    tiempoAfectacion: item.tiempoAfectacion || '',
+    observacion: item.observacion || item.observacionDerivacion || '',
+    observacionInicial: item.observacion || '',
+    observacionActualizacion: obsActualizacion,
+    acciones: item.acciones || '',
+  };
+}
+
 function renderDerivacionCard(item) {
   const estadoKey = normalizeEstadoKey(item.estado);
   const meta = getEstadoMeta(estadoKey);
@@ -806,6 +857,18 @@ function renderDerivacionCard(item) {
     item.usuarios !== '' && item.usuarios !== null && item.usuarios !== undefined
       ? String(item.usuarios)
       : '—';
+  const inicioText = [item.fechaInicio, item.horaInicio].filter(Boolean).join(' ') || '—';
+  const asignadoAreaText =
+    [item.tecnicoNombre, item.areaDerivada].filter(Boolean).join(' · ') || 'Operaciones';
+  const recibidoMetaText = recibidoTs
+    ? `Recibido: ${formatFriendlyWithFallback(recibidoTs)}${
+        item.recibidoPorNombre ? ` · Por: ${item.recibidoPorNombre}` : ''
+      }`
+    : '';
+  const comentarioMetaParts = [
+    item.comentarioAt ? formatFriendlyWithFallback(item.comentarioAt) : '',
+    item.comentarioPorNombre || '',
+  ].filter(Boolean);
 
   const mapsBtnHtml = hasCoords
     ? `<button type="button" class="btn ghost btn-compact tec-btn-maps" data-tec-action="open-map" data-id="${Number(item.id)}">
@@ -819,22 +882,48 @@ function renderDerivacionCard(item) {
       ? `<div class="tec-card-block tec-card-response">
           <div class="tec-block-title">Respuesta de Operaciones</div>
           ${
-            recibidoTs
-              ? `<div class="tec-block-meta">Recibido: ${escapeHtml(formatFriendlyDate(recibidoTs))}</div>`
+            recibidoMetaText
+              ? `<div class="tec-block-meta">${escapeHtml(recibidoMetaText)}</div>`
               : ''
           }
           ${
             finalizadoTs
-              ? `<div class="tec-block-meta">Finalizado: ${escapeHtml(formatFriendlyDate(finalizadoTs))}</div>`
+              ? `<div class="tec-block-meta">Finalizado: ${escapeHtml(formatFriendlyWithFallback(finalizadoTs))}</div>`
               : ''
           }
           ${
             item.observacionArea
-              ? `<p class="tec-block-text">${escapeHtml(item.observacionArea)}</p>`
+              ? `${
+                  comentarioMetaParts.length > 0
+                    ? `<div class="tec-block-meta">Comentario (${escapeHtml(comentarioMetaParts.join(' · '))}):</div>`
+                    : ''
+                }<p class="tec-block-text">${escapeHtml(item.observacionArea)}</p>`
               : ''
           }
         </div>`
       : '';
+
+  const initialObsText = String(item.observacion || '').trim();
+  const derivObsText = String(item.observacionDerivacion || '').trim();
+  const initialObsHtml =
+    initialObsText && initialObsText !== derivObsText
+      ? `<div class="tec-card-block">
+          <div class="tec-block-title">Observación inicial${item.analistaNombre ? ` · ${escapeHtml(item.analistaNombre)}` : ''}</div>
+          <p class="tec-block-text">${escapeHtml(initialObsText)}</p>
+        </div>`
+      : '';
+
+  const accionesHtml = item.acciones
+    ? `<div class="tec-card-block">
+        <div class="tec-block-title">Acciones implementadas</div>
+        <p class="tec-block-text">${escapeHtml(item.acciones)}</p>
+      </div>`
+    : '';
+
+  const detailBtnHtml = `<button type="button" class="btn ghost btn-compact tec-btn-detail" data-tec-action="detail" data-id="${Number(item.id)}">
+    <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-ticket"></use></svg>
+    <span>Ver tarjeta</span>
+  </button>`;
 
   const commentLabel = item.observacionArea ? 'Editar comentario' : 'Agregar comentario';
   const commentBtnHtml = `<button type="button" class="btn ghost btn-compact tec-btn-comment" data-tec-action="comment" data-id="${Number(item.id)}">
@@ -877,16 +966,41 @@ function renderDerivacionCard(item) {
           <span class="tec-tech-label">Usuarios</span>
           <span class="tec-tech-val">${escapeHtml(usuariosText)}</span>
         </div>
+        <div class="tec-tech-cell">
+          <span class="tec-tech-label">Ticket</span>
+          <span class="tec-tech-val">${escapeHtml(item.ticket || '—')}</span>
+        </div>
+        <div class="tec-tech-cell">
+          <span class="tec-tech-label">Inicio / Afectación</span>
+          <span class="tec-tech-val">${escapeHtml(`${inicioText}${item.tiempoAfectacion ? ` (${item.tiempoAfectacion})` : ''}`)}</span>
+        </div>
+        <div class="tec-tech-cell">
+          <span class="tec-tech-label">Departamento / Asignado</span>
+          <span class="tec-tech-val">${escapeHtml(asignadoAreaText)}</span>
+        </div>
+        ${
+          item.coordenadas
+            ? `<div class="tec-tech-cell">
+          <span class="tec-tech-label">Coordenadas GPS</span>
+          <span class="tec-tech-val">${escapeHtml(item.coordenadas)}</span>
+        </div>`
+            : ''
+        }
       </div>
+
+      ${initialObsHtml}
 
       <div class="tec-card-block">
         <div class="tec-block-title">Remitido por ${escapeHtml(item.remitidoPor || 'NOC')}</div>
         <p class="tec-block-text">${escapeHtml(item.observacionDerivacion || 'Sin observación adicional.')}</p>
       </div>
 
+      ${accionesHtml}
+
       ${respHtml}
 
       <footer class="tec-card-actions">
+        ${detailBtnHtml}
         ${mapsBtnHtml}
         ${commentBtnHtml}
         ${actionHtml}
@@ -955,6 +1069,7 @@ function buildMapPopupHtml(item, points) {
         <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-external-link"></use></svg>
       </a>
       <a class="btn ghost btn-compact tec-btn-maps" href="${escapeHtml(wazeUrl)}" target="_blank" rel="noopener noreferrer">Waze</a>
+      <button type="button" class="btn ghost btn-compact tec-btn-detail" data-tec-action="detail" data-id="${Number(item.id)}">Ver tarjeta</button>
       <button type="button" class="btn ghost btn-compact tec-btn-comment" data-tec-action="comment" data-id="${Number(item.id)}">${escapeHtml(commentLabel)}</button>
       ${stateActionHtml}
     </div>
@@ -1028,6 +1143,7 @@ function renderTecnicoMap(filteredItems = getFilteredItems(), { focusItemId = 0 
               <span class="tec-map-unmapped-sub">${escapeHtml([item.olt, item.cajaNap].filter(Boolean).join(' · ') || 'Sin equipo especificado')}</span>
             </div>
             <div class="tec-map-unmapped-actions">
+              <button type="button" class="btn ghost btn-compact tec-btn-detail" data-tec-action="detail" data-id="${Number(item.id)}">Ver tarjeta</button>
               <button type="button" class="btn ghost btn-compact tec-btn-comment" data-tec-action="comment" data-id="${Number(item.id)}">${escapeHtml(commentLabel)}</button>
               ${stateBtn}
             </div>
@@ -1212,6 +1328,148 @@ function openItemInMap(derivacionId) {
   el('tecMapSection')?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
 }
 
+function openDetailModal(derivacionId) {
+  const item = state.items.find((d) => Number(d.id) === Number(derivacionId));
+  if (!item) return false;
+
+  state.detailId = Number(item.id);
+  const meta = getEstadoMeta(normalizeEstadoKey(item.estado));
+  const titleEl = el('tdTitle');
+  const subEl = el('tdSubtitle');
+  const metaEl = el('tdMeta');
+  const historyEl = el('tdHistory');
+  const ticketEl = el('tdTicketPrev');
+
+  if (titleEl) {
+    titleEl.textContent = `Tarjeta · ${item.idEvento || item.correlativo || `#${item.id}`}`;
+  }
+  if (subEl) {
+    subEl.textContent = `${item.tipoFalla || 'Incidencia'} en ${item.olt || '—'} · ${meta.label}`;
+  }
+
+  if (metaEl) {
+    const tarjetaPon =
+      [item.tarjeta ? `T:${item.tarjeta}` : '', item.pon ? `P:${item.pon}` : '']
+        .filter(Boolean)
+        .join(' / ') || '—';
+    const recibidoTs = item.recibidoAt || (normalizeEstadoKey(item.estado) !== 'PENDIENTE' ? item.registroAreaDerivada : '');
+    const metaRows = [
+      ['ID Evento', item.idEvento || item.correlativo || '—'],
+      ['Estado', meta.label],
+      ['Tipo de falla', item.tipoFalla || '—'],
+      ['OLT / Hub', item.olt || '—'],
+      ['Tarjeta / PON', tarjetaPon],
+      ['Caja NAP', item.cajaNap || '—'],
+      ['Coordenadas', item.coordenadas || '—'],
+      [
+        'Usuarios afectados',
+        item.usuarios !== '' && item.usuarios !== null && item.usuarios !== undefined
+          ? String(item.usuarios)
+          : '—',
+      ],
+      ['Ticket', item.ticket || '—'],
+      ['Inicio incidencia', [item.fechaInicio, item.horaInicio].filter(Boolean).join(' ') || '—'],
+      ['T. afectación', item.tiempoAfectacion || '—'],
+      ['Remitido por', item.remitidoPor || 'NOC'],
+      ['Fecha remisión', item.fechaDerivacion || '—'],
+      ['Departamento', item.areaDerivada || 'Operaciones'],
+      ['Asignado a', item.tecnicoNombre || '—'],
+      ['Recibido por', item.recibidoPorNombre || (recibidoTs ? 'Confirmado' : 'Pendiente')],
+      ['Hora recibido', recibidoTs || 'Pendiente'],
+    ];
+    metaEl.innerHTML = metaRows
+      .map(
+        ([label, value]) => `<div class="noc-meta-item">
+          <div class="noc-meta-label">${escapeHtml(label)}</div>
+          <div class="noc-meta-value">${escapeHtml(value)}</div>
+        </div>`
+      )
+      .join('');
+  }
+
+  if (historyEl) {
+    const sections = [];
+    if (item.observacion) {
+      sections.push(`<div class="obs-history-section">
+        <div class="obs-history-title">Observación inicial</div>
+        <div class="obs-history-text">${escapeHtml(item.observacion)}</div>
+      </div>`);
+    }
+    if (item.observacionDerivacion) {
+      sections.push(`<div class="obs-history-section">
+        <div class="obs-history-title">Instrucción de remisión (${escapeHtml(item.remitidoPor || 'NOC')})</div>
+        <div class="obs-history-text">${escapeHtml(item.observacionDerivacion)}</div>
+      </div>`);
+    }
+    if (item.acciones) {
+      sections.push(`<div class="obs-history-section">
+        <div class="obs-history-title">Acciones implementadas</div>
+        <div class="obs-history-text">${escapeHtml(item.acciones)}</div>
+      </div>`);
+    }
+    if (item.observacionArea) {
+      const commentMeta = [
+        item.comentarioAt ? formatFriendlyWithFallback(item.comentarioAt) : '',
+        item.comentarioPorNombre || '',
+      ]
+        .filter(Boolean)
+        .join(' · ');
+      sections.push(`<div class="obs-history-section">
+        <div class="obs-history-title-row">
+          <span class="obs-history-title">Comentario de Operaciones</span>
+          ${commentMeta ? `<span class="obs-history-meta">${escapeHtml(commentMeta)}</span>` : ''}
+        </div>
+        <div class="obs-history-text">${escapeHtml(item.observacionArea)}</div>
+      </div>`);
+    }
+    historyEl.innerHTML = sections.join('');
+    historyEl.classList?.toggle?.('is-hidden', sections.length === 0);
+  }
+
+  if (ticketEl) {
+    ticketEl.textContent = formatTicketText(buildTecnicoTicketRecord(item));
+  }
+
+  el('tecDetailModal')?.classList?.remove?.('is-hidden');
+  return true;
+}
+
+function closeDetailModal() {
+  state.detailId = 0;
+  el('tecDetailModal')?.classList?.add?.('is-hidden');
+}
+
+async function copyDetailTicket() {
+  const text = String(el('tdTicketPrev')?.textContent || '').trim();
+  if (!text) return;
+  const nav = state.runtime?.navigatorObj;
+  const doc = getDoc();
+  try {
+    if (nav?.clipboard && typeof nav.clipboard.writeText === 'function') {
+      await nav.clipboard.writeText(text);
+      showToast('Tarjeta copiada');
+      return;
+    }
+  } catch {
+    // Fallback to textarea copy
+  }
+  if (doc?.createElement && doc?.body?.appendChild) {
+    try {
+      const ta = doc.createElement('textarea');
+      ta.value = text;
+      doc.body.appendChild(ta);
+      ta.select?.();
+      doc.execCommand?.('copy');
+      ta.remove?.();
+      showToast('Tarjeta copiada');
+      return;
+    } catch {
+      // Ignore copy fallback failure
+    }
+  }
+  showToast('No se pudo copiar la tarjeta');
+}
+
 function openCommentModal(derivacionId) {
   const item = state.items.find((d) => Number(d.id) === Number(derivacionId));
   if (!item) return;
@@ -1299,7 +1557,7 @@ function renderList() {
     if (filtered.length === 0) {
       const emptyMsg =
         state.items.length === 0
-          ? 'No tienes incidencias remitidas asignadas en este momento.'
+          ? 'No hay incidencias remitidas en tu departamento en este momento.'
           : 'No hay incidencias que coincidan con el filtro aplicado.';
       listEl.innerHTML = `<div class="tec-empty">${escapeHtml(emptyMsg)}</div>`;
     } else {
@@ -1986,6 +2244,10 @@ function wireEvents() {
       openCommentModal(id);
       return undefined;
     }
+    if (action === 'detail') {
+      openDetailModal(id);
+      return undefined;
+    }
     return undefined;
   };
 
@@ -2007,6 +2269,18 @@ function wireEvents() {
     commentBackdrop.addEventListener('click', (event) => {
       if (event?.target === commentBackdrop) {
         closeCommentModal();
+      }
+    });
+  }
+
+  el('btnCloseTecDetailModal')?.addEventListener('click', () => closeDetailModal());
+  el('btnCloseTecDetailFooter')?.addEventListener('click', () => closeDetailModal());
+  el('btnTecCopyTicket')?.addEventListener('click', () => void copyDetailTicket());
+  const detailBackdrop = el('tecDetailModal');
+  if (detailBackdrop) {
+    detailBackdrop.addEventListener('click', (event) => {
+      if (event?.target === detailBackdrop) {
+        closeDetailModal();
       }
     });
   }
@@ -2063,6 +2337,9 @@ function wireEvents() {
     };
     const onKeyDown = (event) => {
       if (event?.key === 'Escape') {
+        if (state.detailId > 0) {
+          closeDetailModal();
+        }
         if (state.commentingId > 0) {
           closeCommentModal();
         }

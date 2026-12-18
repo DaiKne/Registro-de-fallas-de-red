@@ -231,6 +231,15 @@ function createPortalDom() {
     ['btnCloseTecCommentModal', createMockElement('button', 'btnCloseTecCommentModal')],
     ['btnTecCancelComment', createMockElement('button', 'btnTecCancelComment')],
     ['btnTecSaveComment', createMockElement('button', 'btnTecSaveComment')],
+    ['tecDetailModal', createMockElement('div', 'tecDetailModal', ['is-hidden'])],
+    ['tdTitle', createMockElement('h2', 'tdTitle')],
+    ['tdSubtitle', createMockElement('div', 'tdSubtitle')],
+    ['tdMeta', createMockElement('div', 'tdMeta')],
+    ['tdHistory', createMockElement('div', 'tdHistory', ['is-hidden'])],
+    ['tdTicketPrev', createMockElement('div', 'tdTicketPrev')],
+    ['btnCloseTecDetailModal', createMockElement('button', 'btnCloseTecDetailModal')],
+    ['btnCloseTecDetailFooter', createMockElement('button', 'btnCloseTecDetailFooter')],
+    ['btnTecCopyTicket', createMockElement('button', 'btnTecCopyTicket')],
     ['tecToast', createMockElement('div', 'tecToast', ['is-hidden'])],
   ]);
 
@@ -278,7 +287,7 @@ function createWindowMock(initialHash = '') {
   const listeners = new Map();
   return {
     isSecureContext: true,
-    location: { hash: initialHash, pathname: '/tecnicos', search: '?v=74' },
+    location: { hash: initialHash, pathname: '/tecnicos', search: '?v=75' },
     matchMedia: () => ({ matches: false }),
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -436,8 +445,8 @@ describe('Technician Portal (/tecnicos)', () => {
     assert.equal(html.includes('wave2026'), false);
     assert.equal(html.includes('href="manifest-tecnicos.webmanifest"'), true);
     assert.equal(html.includes('src="js/version.js"'), true);
-    assert.equal(html.includes('src="js/tecnicos.js?v=74"'), true);
-    assert.equal(html.includes('href="css/components.css?v=74"'), true);
+    assert.equal(html.includes('src="js/tecnicos.js?v=75"'), true);
+    assert.equal(html.includes('href="css/components.css?v=75"'), true);
     assert.equal(html.includes('role="switch"'), true);
     assert.equal(/\bbtn\s+sec\b/.test(html), false, 'tecnicos.html must not use .btn.sec');
     assert.equal(/\bbtn\s+sm\b/.test(html), false, 'tecnicos.html must not use .btn.sm');
@@ -1539,5 +1548,140 @@ describe('Technician Portal (/tecnicos)', () => {
     assert.equal(dom.getElementById('tecMapCount').textContent, '1');
     assert.equal(dom.getElementById('tecMapUnmapped').classList.contains('is-hidden'), false);
     assert.equal(dom.getElementById('tecMapUnmapped').innerHTML.includes('EV-I-0000302'), true);
+  });
+
+  it('8. displays extended order info, comment time, recibidoPorNombre, and opens #tecDetailModal ticket card', async () => {
+    const dom = createPortalDom();
+    const win = createWindowMock(dom);
+    const storage = createMemoryStorage();
+    const copiedTexts = [];
+
+    const item = {
+      id: 401,
+      registroId: 901,
+      correlativo: '0000401',
+      idEvento: 'EV-F-0000401',
+      registroEstado: 'FINALIZACION',
+      analistaNombre: 'David Moro',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      tarjeta: '2',
+      pon: '4',
+      cajaNap: 'NAP-401',
+      coordenadas: '10.67, -63.25',
+      usuarios: 18,
+      ticket: 'TK-401',
+      fechaInicio: '2026-12-18',
+      horaInicio: '10:00',
+      fechaAccion: '2026-12-18',
+      horaAccion: '10:30',
+      fechaActualizacion: '2026-12-18 10:30:00',
+      tiempoAfectacion: '30 min',
+      acciones: 'Revisión remota de puertos PON',
+      observacion: 'Caída total de NAP',
+      observacionDerivacion: 'Verificar empalme troncal',
+      fechaDerivacion: '2026-12-18 10:30:00',
+      areaDerivada: 'Planta Externa',
+      tecnicoNombre: 'Carlos Fibra',
+      remitidoPor: 'David Moro',
+      estado: 'EN_PROCESO',
+      vistoAt: '2026-12-18 10:32:00',
+      recibidoAt: '2026-12-18 10:35:00',
+      recibidoPorNombre: 'Luis Campo',
+      observacionArea: 'En camino con fusionadora',
+      comentarioAt: '2026-12-18 10:42:00',
+      comentarioPorNombre: 'Luis Campo',
+      registroAreaDerivada: '2026-12-18 10:42:00',
+    };
+
+    const sessionPayload = {
+      token: 'tec-token-8',
+      userId: 5,
+      nombre: 'Luis Campo',
+      area: 'Planta Externa',
+      role: 'tecnico',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+    };
+    storage.setItem(TECNICO_AUTH_STORAGE_KEY, JSON.stringify(sessionPayload));
+
+    const fetchImpl = async (url) => {
+      const u = String(url);
+      if (u.includes('/auth/me')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            user: { id: 5, nombre: 'Luis Campo', rol: 'tecnico', area: 'Planta Externa' },
+          }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('/tecnico/derivaciones/visto')) {
+        return new Response(
+          JSON.stringify({ ok: true, updatedCount: 0, vistoAt: null }),
+          { status: 200 }
+        );
+      }
+      if (u.includes('/tecnico/derivaciones')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: [item],
+            stats: { total: 1, pendiente: 0, enProceso: 1, resuelto: 0 },
+          }),
+          { status: 200 }
+        );
+      }
+      throw new Error(`Unexpected URL: ${u}`);
+    };
+
+    await bootstrapTecnicos({
+      doc: dom,
+      win,
+      storage,
+      localStorageObj: createMemoryStorage(),
+      fetchImpl,
+      navigatorObj: {
+        userAgent: 'Mozilla/5.0',
+        clipboard: {
+          writeText: async (text) => {
+            copiedTexts.push(text);
+          },
+        },
+      },
+      NotificationApi: null,
+    });
+
+    // Switch to Todos to view EN_PROCESO card
+    const allChip = dom
+      .getElementById('tecChips')
+      .querySelectorAll('[data-tec-filter]')
+      .find((c) => c.dataset.tecFilter === '');
+    await dom.getElementById('tecChips').dispatchEvent({ type: 'click', target: allChip });
+
+    const listHtml = dom.getElementById('tecList').innerHTML;
+    assert.equal(listHtml.includes('TK-401'), true);
+    assert.equal(listHtml.includes('Por: Luis Campo'), true);
+    assert.equal(listHtml.includes('Revisión remota de puertos PON'), true);
+    assert.equal(listHtml.includes('Caída total de NAP'), true);
+    assert.equal(listHtml.includes('Comentario ('), true);
+
+    // Click "Ver tarjeta" -> opens #tecDetailModal with ticket card text
+    const detailBtn = dom.getElementById('tecList').querySelectorAll('[data-tec-action="detail"]')[0];
+    assert.ok(detailBtn);
+    await dom.getElementById('tecList').dispatchEvent({ type: 'click', target: detailBtn });
+    assert.equal(dom.getElementById('tecDetailModal').classList.contains('is-hidden'), false);
+    assert.match(dom.getElementById('tdTitle').textContent, /EV-F-0000401/);
+    assert.match(dom.getElementById('tdMeta').innerHTML, /Luis Campo/);
+    assert.match(dom.getElementById('tdHistory').innerHTML, /En camino con fusionadora/);
+    assert.match(dom.getElementById('tdTicketPrev').textContent, /\*TICKET:\* TK-401/);
+    assert.match(dom.getElementById('tdTicketPrev').textContent, /\*CAJA NAP:\* NAP-401/);
+
+    await dom.getElementById('btnTecCopyTicket').dispatchEvent({ type: 'click' });
+    assert.equal(copiedTexts.length, 1);
+    assert.match(copiedTexts[0], /EV-F-0000401/);
+
+    await dom.getElementById('btnCloseTecDetailFooter').dispatchEvent({ type: 'click' });
+    assert.equal(dom.getElementById('tecDetailModal').classList.contains('is-hidden'), true);
   });
 });

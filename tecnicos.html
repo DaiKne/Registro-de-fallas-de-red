@@ -19,9 +19,9 @@
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="css/variables.css?v=74">
-  <link rel="stylesheet" href="css/layout.css?v=74">
-  <link rel="stylesheet" href="css/components.css?v=74">
+  <link rel="stylesheet" href="css/variables.css?v=75">
+  <link rel="stylesheet" href="css/layout.css?v=75">
+  <link rel="stylesheet" href="css/components.css?v=75">
 </head>
 <body class="auth-locked tec-body">
   <svg class="svg-sprite" aria-hidden="true">
@@ -111,6 +111,16 @@
       </symbol>
       <symbol id="icon-message-square" viewBox="0 0 24 24">
         <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      </symbol>
+      <symbol id="icon-copy" viewBox="0 0 24 24">
+        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+        <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+      </symbol>
+      <symbol id="icon-ticket" viewBox="0 0 24 24">
+        <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2z" />
+        <path d="M13 5v2" />
+        <path d="M13 17v2" />
+        <path d="M13 11v2" />
       </symbol>
     </defs>
   </svg>
@@ -376,9 +386,42 @@
     </div>
   </div>
 
+  <div class="tec-modal-backdrop is-hidden" id="tecDetailModal" role="dialog" aria-modal="true" aria-labelledby="tdTitle">
+    <div class="tec-modal tec-modal--detail">
+      <div class="tec-modal-head">
+        <div>
+          <span class="tec-modal-kicker">Tarjeta de incidencia</span>
+          <h2 class="tec-modal-title" id="tdTitle">Detalle de orden</h2>
+        </div>
+        <button type="button" class="auth-toggle-btn tec-modal-close" id="btnCloseTecDetailModal" aria-label="Cerrar detalle">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+
+      <div class="tec-modal-base" id="tdSubtitle"></div>
+
+      <div class="tec-modal-body tec-detail-body">
+        <div class="noc-meta-grid" id="tdMeta"></div>
+        <div class="obs-history-box is-hidden" id="tdHistory"></div>
+        <div class="tec-ticket-wrap">
+          <div class="obs-history-title">Tarjeta de información</div>
+          <div class="ticket tec-ticket-preview" id="tdTicketPrev"></div>
+        </div>
+      </div>
+
+      <div class="tec-modal-foot">
+        <button type="button" class="btn wa" id="btnTecCopyTicket">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-copy"></use></svg>
+          <span>Copiar tarjeta</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCloseTecDetailFooter">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="tecToast" role="status" aria-live="polite"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="js/tecnicos.js?v=74"></script>
+  <script type="module" src="js/tecnicos.js?v=75"></script>
 </body>
 </html>

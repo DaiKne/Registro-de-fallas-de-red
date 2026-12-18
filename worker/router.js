@@ -23,9 +23,11 @@ import {
 import {
   allocateNextCorrelativo,
   createRegistro,
+  deleteRegistroEvent,
   findRegistrosByCorrelativo,
   getRegistroStats,
   listRegistros,
+  updateRegistroEvent,
 } from './registroRepository.js';
 import { createCierre, exportCierresJson, listCierres } from './cierreRepository.js';
 import {
@@ -34,8 +36,10 @@ import {
   processNewNocOrdersForPush,
   processSmartOltStatusChangesForPush,
   sendDerivacionPushToTecnico,
+  sendOperacionesNotificationToNoc,
   upsertPushSubscription,
 } from './pushRepository.js';
+import { listNotificaciones, saveNotificacion } from './notificacionesRepository.js';
 import {
   getSmartOltSnapshot,
   saveSmartOltSnapshot,
@@ -43,7 +47,7 @@ import {
 } from './smartOltRepository.js';
 import { getAdminOltClient } from './adminOltClient.js';
 import { getAdminOltSnapshot, saveAdminOltSnapshot } from './adminOltRepository.js';
-import { listOrdenesSae, syncTrackedSaeOrders } from './ordenesSaeRepository.js';
+import { deleteOrdenSae, listOrdenesSae, syncTrackedSaeOrders } from './ordenesSaeRepository.js';
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
 import { authenticateRequest, loginWithClave, requireRoles } from './authRepository.js';
@@ -61,8 +65,63 @@ import {
   listDerivacionesForTecnico,
   markDerivacionesVistoByTecnico,
   updateDerivacionBySuperadmin,
-  updateDerivacionByTecnico,
+  updateDerivacionByTecnicoWithEvent,
 } from './derivacionesRepository.js';
+
+function buildOperacionesNotifRecordInput(derivacion, notificationEvent) {
+  const tipo = String(notificationEvent?.tipo || '');
+  const actorNombre = String(notificationEvent?.actorNombre || 'Operaciones').trim();
+  const comentario = String(notificationEvent?.comentario || '').trim();
+  const idEvento = String(
+    derivacion?.idEvento || derivacion?.correlativo || `#${derivacion?.id || ''}`
+  ).trim();
+  const contextParts = [derivacion?.tipoFalla, derivacion?.olt]
+    .map((p) => String(p || '').trim())
+    .filter(Boolean);
+  const contextSuffix = contextParts.length > 0 ? ` (${contextParts.join(' · ')})` : '';
+  const commentSuffix = comentario ? ` · "${comentario}"` : '';
+
+  let titulo = `Actualización de Operaciones · ${idEvento}`;
+  let mensaje = `${actorNombre} actualizó la orden${contextSuffix}`;
+  if (tipo === 'operaciones_finalizada') {
+    titulo = `Operaciones finalizó · ${idEvento}`;
+    mensaje = `${actorNombre} marcó como finalizada la orden${contextSuffix}${commentSuffix}`;
+  } else if (tipo === 'operaciones_recibida') {
+    titulo = `Operaciones recibió · ${idEvento}`;
+    mensaje = `${actorNombre} marcó como recibida la orden${contextSuffix}${commentSuffix}`;
+  } else if (tipo === 'operaciones_comentario') {
+    titulo = `Comentario de Operaciones · ${idEvento}`;
+    mensaje = `${actorNombre}: ${comentario}`;
+  }
+
+  return {
+    tipo,
+    categoria: 'operaciones',
+    destinoRol: 'noc',
+    titulo,
+    mensaje,
+    actorUsuarioId: notificationEvent?.actorUsuarioId ?? null,
+    actorNombre,
+    derivacionId: derivacion?.id ?? null,
+    correlativo: derivacion?.correlativo || null,
+    payload: {
+      derivacionId: derivacion?.id ?? null,
+      correlativo: derivacion?.correlativo || '',
+      idEvento: derivacion?.idEvento || '',
+      tipoFalla: derivacion?.tipoFalla || '',
+      olt: derivacion?.olt || '',
+      cajaNap: derivacion?.cajaNap || '',
+      areaDerivada: derivacion?.areaDerivada || '',
+      estado: derivacion?.estado || '',
+      actorUsuarioId: notificationEvent?.actorUsuarioId ?? null,
+      actorNombre,
+      recibidoPorNombre: derivacion?.recibidoPorNombre || null,
+      recibidoAt: derivacion?.recibidoAt || null,
+      comentario,
+      comentarioAt: derivacion?.comentarioAt || null,
+    },
+  };
+}
 
 const STATIC_ROUTES = {
   '/health': ['GET'],
@@ -73,6 +132,7 @@ const STATIC_ROUTES = {
   '/derivaciones/destinos': ['GET'],
   '/tecnico/derivaciones': ['GET'],
   '/tecnico/derivaciones/visto': ['POST'],
+  '/notificaciones': ['GET'],
   '/catalogs': ['GET'],
   '/catalogs/analistas': ['GET', 'POST'],
   '/catalogs/equipos': ['GET', 'POST'],
@@ -173,11 +233,16 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   let userIdParam = null;
   let derivacionIdParam = null;
   let tecnicoDerivIdParam = null;
+  let ordenSaeIdParam = null;
   let allowedMethods = STATIC_ROUTES[routePath] || null;
 
   if (!allowedMethods) {
+    const ordenSaeMatch = routePath.match(/^\/ordenes-sae\/([^/]+)$/);
     const tecnicoDerivMatch = routePath.match(/^\/tecnico\/derivaciones\/([^/]+)$/);
-    if (tecnicoDerivMatch) {
+    if (ordenSaeMatch) {
+      allowedMethods = ['DELETE'];
+      ordenSaeIdParam = ordenSaeMatch[1];
+    } else if (tecnicoDerivMatch) {
       allowedMethods = ['PATCH'];
       tecnicoDerivIdParam = tecnicoDerivMatch[1];
     } else {
@@ -199,7 +264,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
           } else {
             const corrMatch = routePath.match(/^\/registros\/([^/]+)$/);
             if (corrMatch) {
-              allowedMethods = ['GET'];
+              allowedMethods = ['GET', 'PUT', 'DELETE'];
               corrParam = corrMatch[1];
             }
           }
@@ -474,7 +539,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
     }
     const body = await readBody();
     const created = await createDerivacion(db, body, session);
-    if (isPushEnabled(env) && created?.derivacion?.tecnicoUsuarioId) {
+    if (created?.derivacion) {
       await runBackgroundTask(ctx, sendDerivacionPushToTecnico(db, env, created.derivacion));
     }
     return {
@@ -483,6 +548,28 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         ok: true,
         data: created.derivacion,
         registroFinalizado: created.registroFinalizado,
+      },
+    };
+  }
+
+  if (routePath === '/notificaciones') {
+    requireRoles(session, ['superadmin', 'admin', 'analista']);
+    const result = await listNotificaciones(db, {
+      sinceId: query.since_id ?? query.sinceId ?? null,
+      month: query.month ?? null,
+      date: query.date ?? null,
+      categoria: query.categoria ?? null,
+      tipo: query.tipo ?? null,
+      destino: query.destino ?? null,
+      limit: query.limit ?? null,
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        data: result.data,
+        maxId: result.maxId,
+        total: result.total,
       },
     };
   }
@@ -536,13 +623,35 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   if (tecnicoDerivIdParam !== null) {
     requireRoles(session, ['tecnico']);
     const body = await readBody();
-    const updated = await updateDerivacionByTecnico(db, tecnicoDerivIdParam, session.userId, body);
+    const result = await updateDerivacionByTecnicoWithEvent(
+      db,
+      tecnicoDerivIdParam,
+      session.userId,
+      body
+    );
+    const updated = result.derivacion;
+    if (result.notificationEvent) {
+      const notifInput = buildOperacionesNotifRecordInput(updated, result.notificationEvent);
+      const savedNotif = await saveNotificacion(db, notifInput);
+      if (isPushEnabled(env) && savedNotif) {
+        await runBackgroundTask(ctx, sendOperacionesNotificationToNoc(db, env, savedNotif));
+      }
+    }
     return {
       status: 200,
       body: {
         ok: true,
         data: updated,
       },
+    };
+  }
+
+  if (ordenSaeIdParam !== null) {
+    requireRoles(session, ['superadmin']);
+    const deletedOrden = await deleteOrdenSae(db, ordenSaeIdParam);
+    return {
+      status: 200,
+      body: { ok: true, id: deletedOrden.id, deleted: true },
     };
   }
 
@@ -703,6 +812,28 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   }
 
   if (corrParam !== null) {
+    if (method === 'PUT') {
+      requireRoles(session, ['superadmin']);
+      const body = await readBody();
+      const updatedEvent = await updateRegistroEvent(db, corrParam, body);
+      return {
+        status: 200,
+        body: { ok: true, corr: updatedEvent.corr, data: updatedEvent.data },
+      };
+    }
+    if (method === 'DELETE') {
+      requireRoles(session, ['superadmin']);
+      const deletedEvent = await deleteRegistroEvent(db, corrParam);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          corr: deletedEvent.corr,
+          deleted: true,
+          deletedRows: deletedEvent.deletedRows,
+        },
+      };
+    }
     const rows = await findRegistrosByCorrelativo(db, corrParam);
     if (rows.length === 0) {
       return errorPayload(404, 'Evento no encontrado', 'NOT_FOUND');

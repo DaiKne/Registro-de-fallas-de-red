@@ -1,4 +1,5 @@
 import { HttpError } from './errors.js';
+import { parseRequiredPositiveId } from './catalogRepository.js';
 import { nowCaracasSql } from './mappers.js';
 import { parseOrderCreationTimestamp } from './saePlusClient.js';
 import { filterNocScopedOrders } from '../js/domain/nocOrders.js';
@@ -761,4 +762,26 @@ export async function listOrdenesSae(
       outsideSla,
     },
   };
+}
+
+/**
+ * Superadmin-only: permanently deletes a finalized order saved in `ordenes_sae`.
+ * The tracking row is kept (detached) so the same order is never saved again.
+ */
+export async function deleteOrdenSae(db, id) {
+  await ensureOrdenesSaeTables(db);
+  const numericId = parseRequiredPositiveId(id, 'El ID de la orden SAE es inválido', 'INVALID_ID');
+
+  const existing = await db.prepare('SELECT id FROM ordenes_sae WHERE id = ? LIMIT 1').bind(numericId).first();
+  if (!existing) {
+    throw new HttpError(404, 'Orden SAE no encontrada', 'NOT_FOUND');
+  }
+
+  await db
+    .prepare('UPDATE ordenes_sae_seguimiento SET ordenes_sae_id = NULL WHERE ordenes_sae_id = ?')
+    .bind(numericId)
+    .run();
+  await db.prepare('DELETE FROM ordenes_sae WHERE id = ?').bind(numericId).run();
+
+  return { id: numericId };
 }

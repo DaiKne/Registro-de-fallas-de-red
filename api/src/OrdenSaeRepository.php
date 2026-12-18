@@ -702,6 +702,35 @@ SQL);
     }
 
     /**
+     * Superadmin-only: permanently deletes a finalized order saved in `ordenes_sae`.
+     * The tracking row is kept (detached) so the same order is never saved again.
+     *
+     * @return array{id: int}
+     */
+    public static function deleteOrden(PDO $pdo, mixed $id): array
+    {
+        self::ensureTables($pdo);
+        $orderId = CatalogRepository::parseRequiredPositiveId($id, 'El ID de la orden SAE es inválido', 'INVALID_ID');
+
+        $existStmt = $pdo->prepare('SELECT id FROM ordenes_sae WHERE id = :id LIMIT 1');
+        $existStmt->bindValue(':id', $orderId, PDO::PARAM_INT);
+        $existStmt->execute();
+        if ($existStmt->fetch(PDO::FETCH_ASSOC) === false) {
+            throw new HttpException(404, 'Orden SAE no encontrada', 'NOT_FOUND');
+        }
+
+        $detachStmt = $pdo->prepare('UPDATE ordenes_sae_seguimiento SET ordenes_sae_id = NULL WHERE ordenes_sae_id = :id');
+        $detachStmt->bindValue(':id', $orderId, PDO::PARAM_INT);
+        $detachStmt->execute();
+
+        $delStmt = $pdo->prepare('DELETE FROM ordenes_sae WHERE id = :id');
+        $delStmt->bindValue(':id', $orderId, PDO::PARAM_INT);
+        $delStmt->execute();
+
+        return ['id' => $orderId];
+    }
+
+    /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
      */

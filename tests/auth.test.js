@@ -11,6 +11,7 @@ import {
   DEFAULT_API_BASE,
   NOC_POLL_INTERVAL_MS,
   POLL_INTERVAL_MS,
+  REMITIDOS_NOTIF_POLL_INTERVAL_MS,
   ROLE_ALLOWED_PAGES,
   SMARTOLT_POLL_INTERVAL_MS,
   STORAGE_KEY,
@@ -1243,7 +1244,13 @@ describe('auth UI & bootstrap session lifecycle', () => {
     // Polling started after authentication
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [POLL_INTERVAL_MS, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
+      [
+        POLL_INTERVAL_MS,
+        NOC_POLL_INTERVAL_MS,
+        ADMINOLT_POLL_INTERVAL_MS,
+        SMARTOLT_POLL_INTERVAL_MS,
+        REMITIDOS_NOTIF_POLL_INTERVAL_MS,
+      ]
     );
     assert.ok(fetchCalls.length > 0);
   });
@@ -1311,7 +1318,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
     assert.equal(mockDoc.getElementById('authGate').classList.contains('is-hidden'), false);
     assert.equal(mockDoc.getElementById('registerModal').classList.contains('show'), false);
-    assert.equal(clearedIntervals.length, 4);
+    assert.equal(clearedIntervals.length, 5);
 
     // Re-login as Analista in the same document without duplicating polling intervals
     intervalCalls.length = 0;
@@ -1324,7 +1331,13 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(mockDoc.getElementById('btnQuickExport').classList.contains('is-hidden'), true);
     assert.deepEqual(
       intervalCalls.map((c) => c.ms),
-      [POLL_INTERVAL_MS, NOC_POLL_INTERVAL_MS, ADMINOLT_POLL_INTERVAL_MS, SMARTOLT_POLL_INTERVAL_MS]
+      [
+        POLL_INTERVAL_MS,
+        NOC_POLL_INTERVAL_MS,
+        ADMINOLT_POLL_INTERVAL_MS,
+        SMARTOLT_POLL_INTERVAL_MS,
+        REMITIDOS_NOTIF_POLL_INTERVAL_MS,
+      ]
     );
   });
 
@@ -1346,7 +1359,7 @@ describe('auth UI & bootstrap session lifecycle', () => {
     assert.equal(memorySessionStorage.getItem(AUTH_STORAGE_KEY), null);
     assert.equal(mockDoc.body.classList.contains('auth-locked'), true);
     assert.match(mockDoc.getElementById('authError').textContent, /6 horas/);
-    assert.equal(clearedIntervals.length, 4);
+    assert.equal(clearedIntervals.length, 5);
 
     // Re-authenticate, then simulate session expiry detected on visibilitychange
     mockDoc.getElementById('authPinInput').value = 'wave123';

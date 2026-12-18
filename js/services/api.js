@@ -552,6 +552,34 @@ export async function unsubscribePush(
 }
 
 /**
+ * Lists persisted notifications in JSON format from GET /notificaciones.
+ */
+export async function fetchNotificaciones(
+  apiBase,
+  { sinceId = '', month = '', date = '', categoria = '', tipo = '', destino = '', limit = 200 } = {},
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/notificaciones', {
+    since_id: sinceId,
+    month,
+    date,
+    categoria,
+    tipo,
+    destino,
+    limit,
+    t: Date.now(),
+  });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  const data = Array.isArray(body?.data) ? body.data : [];
+  return {
+    ok: body?.ok !== false,
+    data,
+    maxId: Number(body?.maxId ?? 0),
+    total: Number(body?.total ?? data.length),
+  };
+}
+
+/**
  * Authenticates an access key via POST /auth/login for the given portal scope ('noc' | 'tecnico').
  */
 export async function loginAuth(
@@ -748,5 +776,49 @@ export async function createDerivacion(
     ok: body?.ok !== false,
     data: body?.data ?? null,
     registroFinalizado: body?.registroFinalizado ?? null,
+  };
+}
+
+/**
+ * Deletes a persisted finalized order from `ordenes_sae` via DELETE /ordenes-sae/{id} (superadmin only).
+ */
+export async function deleteOrdenSae(apiBase, id, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, `/ordenes-sae/${encodeURIComponent(id)}`);
+  const { body } = await requestJson(url, { method: 'DELETE' }, fetchImpl);
+  return {
+    ok: body?.ok !== false,
+    id: body?.id ?? id,
+    deleted: body?.deleted !== false,
+  };
+}
+
+/**
+ * Updates shared fields and/or latest estado of an event via PUT /registros/{corr} (superadmin only).
+ */
+export async function updateRegistroEvent(apiBase, corr, payload, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, `/registros/${encodeURIComponent(corr)}`);
+  const { body } = await requestJson(
+    url,
+    { method: 'PUT', body: payload ?? {} },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    corr: body?.corr ?? corr,
+    data: Array.isArray(body?.data) ? body.data : [],
+  };
+}
+
+/**
+ * Permanently deletes an entire event and its history rows via DELETE /registros/{corr} (superadmin only).
+ */
+export async function deleteRegistroEvent(apiBase, corr, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, `/registros/${encodeURIComponent(corr)}`);
+  const { body } = await requestJson(url, { method: 'DELETE' }, fetchImpl);
+  return {
+    ok: body?.ok !== false,
+    corr: body?.corr ?? corr,
+    deleted: body?.deleted !== false,
+    deletedRows: Number(body?.deletedRows ?? 0),
   };
 }

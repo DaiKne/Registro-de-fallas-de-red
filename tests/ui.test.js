@@ -995,11 +995,11 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=74/);
-    assert.match(html, /css\/layout\.css\?v=74/);
-    assert.match(html, /css\/components\.css\?v=74/);
-    assert.match(html, /js\/main\.js\?v=74/);
-    assert.doesNotMatch(html, /\?v=73/);
+    assert.match(html, /css\/variables\.css\?v=75/);
+    assert.match(html, /css\/layout\.css\?v=75/);
+    assert.match(html, /css\/components\.css\?v=75/);
+    assert.match(html, /js\/main\.js\?v=75/);
+    assert.doesNotMatch(html, /\?v=74/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
     assert.match(html, /id="nocKpiGrid"/);

@@ -17,6 +17,7 @@ describe('D1 SQLite migrations and catalog seeds', () => {
           'correlativo_secuencia',
           'derivaciones',
           'equipo_hub_olt',
+          'notificaciones',
           'push_adminolt_state',
           'push_noc_state',
           'push_subscriptions',
@@ -44,6 +45,11 @@ describe('D1 SQLite migrations and catalog seeds', () => {
           'visto_at',
           'recibido_at',
           'oculto',
+          'recibido_por_usuario_id',
+          'recibido_por_nombre',
+          'comentario_at',
+          'comentario_por_usuario_id',
+          'comentario_por_nombre',
         ]
       );
 

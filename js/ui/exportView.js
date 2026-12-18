@@ -8,6 +8,8 @@ import {
   buildCsv,
   buildExportFilename,
   buildJson,
+  buildNotificacionesExportFilename,
+  buildNotificacionesJson,
   buildOrdenesSaeCsv,
   buildOrdenesSaeExportFilename,
   buildOrdenesSaeJson,
@@ -20,7 +22,7 @@ import {
   getAvailableMonths,
   getLocalMonthKey,
 } from '../domain/records.js';
-import { fetchCierres, fetchOrdenesSae } from '../services/api.js';
+import { fetchCierres, fetchNotificaciones, fetchOrdenesSae } from '../services/api.js';
 import { getConsolidated, store } from '../state/store.js';
 import { $, showToast, syncMonthSelectOptions, triggerDownload } from './dom.js';
 
@@ -33,12 +35,18 @@ let isExportingOrdenesSae = false;
 let cachedOrdenesSae = [];
 let hasLoadedOrdenesSae = false;
 
+let isExportingNotificaciones = false;
+let cachedNotificaciones = [];
+let hasLoadedNotificaciones = false;
+
 export function resetExportCierresCache() {
   cachedCierres = [];
   hasLoadedCierres = false;
   migrationRequiredCierres = false;
   cachedOrdenesSae = [];
   hasLoadedOrdenesSae = false;
+  cachedNotificaciones = [];
+  hasLoadedNotificaciones = false;
 }
 
 function resolveCierreFechaIso(item) {
@@ -134,6 +142,7 @@ export function updateExportSummary() {
     summaryEl.textContent = `${records.length} ${label}${monthSuffix} listo(s) para descargar.`;
   }
   updateCierreExportSummary();
+  updateNotificacionesExportSummary();
 }
 
 function syncExportCierreMonthOptions() {
@@ -331,6 +340,10 @@ export function initExportView() {
   $('btnExportOrdenesSaeExcel')?.addEventListener('click', () => exportOrdenesSaeDataset('xlsx'));
   $('btnExportOrdenesSaeCsv')?.addEventListener('click', () => exportOrdenesSaeDataset('csv'));
   $('btnExportOrdenesSaeJson')?.addEventListener('click', () => exportOrdenesSaeDataset('json'));
+  $('eNotifMonth')?.addEventListener('change', updateNotificacionesExportSummary);
+  $('eNotifCategoria')?.addEventListener('change', updateNotificacionesExportSummary);
+  $('eNotifDate')?.addEventListener('change', updateNotificacionesExportSummary);
+  $('btnExportNotificacionesJson')?.addEventListener('click', () => exportNotificacionesJson());
   updateExportSummary();
 }
 
@@ -515,6 +528,149 @@ async function exportOrdenesSaeDataset(format) {
     isExportingOrdenesSae = false;
     if (excelBtn) excelBtn.disabled = false;
     if (csvBtn) csvBtn.disabled = false;
+    if (jsonBtn) jsonBtn.disabled = false;
+  }
+}
+
+function getNotifDateIso(item) {
+  const created = String(item?.createdAt || '').trim();
+  const match = created.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : '';
+}
+
+function syncExportNotificacionesOptions() {
+  const monthEl = $('eNotifMonth');
+  let selectedMonth = monthEl?.value || '';
+  if (monthEl) {
+    const monthSet = new Set([getLocalMonthKey()]);
+    for (const item of cachedNotificaciones) {
+      const m = getNotifDateIso(item).slice(0, 7);
+      if (/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) {
+        monthSet.add(m);
+      }
+    }
+    const months = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+    selectedMonth = syncMonthSelectOptions(monthEl, months, {
+      selectedValue: selectedMonth,
+      allLabel: 'Todos los meses',
+      allPosition: 'first',
+      currentMonth: getLocalMonthKey(),
+    });
+  }
+  const categoria = ($('eNotifCategoria')?.value || '').trim();
+  const date = ($('eNotifDate')?.value || '').trim();
+  return { month: selectedMonth, categoria, date };
+}
+
+function filterCachedNotificaciones(items, { month = '', categoria = '', date = '' } = {}) {
+  return (Array.isArray(items) ? items : []).filter((item) => {
+    const iso = getNotifDateIso(item);
+    if (date && iso !== date) return false;
+    if (!date && month && iso.slice(0, 7) !== month) return false;
+    if (categoria && String(item?.categoria || '').trim().toLowerCase() !== categoria) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function updateNotificacionesExportSummary() {
+  const { month, categoria, date } = syncExportNotificacionesOptions();
+  const summaryEl = $('eNotifSummary');
+  if (!summaryEl) return;
+
+  if (hasLoadedNotificaciones) {
+    const filtered = filterCachedNotificaciones(cachedNotificaciones, {
+      month,
+      categoria,
+      date,
+    });
+    if (filtered.length === 0) {
+      summaryEl.textContent =
+        month || categoria || date
+          ? 'No hay notificaciones guardadas para el filtro seleccionado.'
+          : 'Aún no hay notificaciones registradas.';
+      return;
+    }
+    if (date) {
+      summaryEl.textContent = `${filtered.length} notificación(es) encontrada(s) para la fecha ${date}, lista(s) para descargar en JSON.`;
+      return;
+    }
+    if (month) {
+      summaryEl.textContent = `${filtered.length} notificación(es) guardada(s) (${formatMonthLabel(month)}), lista(s) para descargar en JSON.`;
+      return;
+    }
+    summaryEl.textContent = `${filtered.length} notificación(es) guardada(s) lista(s) para descargar en JSON.`;
+    return;
+  }
+
+  if (date) {
+    summaryEl.textContent = `Notificaciones filtradas por fecha ${date} listas para descargar en JSON.`;
+    return;
+  }
+  if (month) {
+    summaryEl.textContent = `Notificaciones (${formatMonthLabel(month)}) listas para descargar en JSON.`;
+    return;
+  }
+  summaryEl.textContent = 'Todas las notificaciones guardadas listas para descargar en JSON.';
+}
+
+export async function refreshNotificacionesAvailability() {
+  try {
+    const res = await fetchNotificaciones(store.apiBaseUrl, { limit: 1000 });
+    cachedNotificaciones = Array.isArray(res?.data) ? res.data : [];
+    hasLoadedNotificaciones = true;
+    updateNotificacionesExportSummary();
+  } catch {
+    // Keep existing summary when offline or unavailable
+  }
+}
+
+async function exportNotificacionesJson() {
+  if (isExportingNotificaciones) return;
+  const jsonBtn = $('btnExportNotificacionesJson');
+  const selectedMonth = ($('eNotifMonth')?.value || '').trim();
+  const selectedCategoria = ($('eNotifCategoria')?.value || '').trim();
+  const selectedDate = ($('eNotifDate')?.value || '').trim();
+  const queryMonth = selectedDate ? '' : selectedMonth;
+
+  isExportingNotificaciones = true;
+  if (jsonBtn) jsonBtn.disabled = true;
+
+  try {
+    const res = await fetchNotificaciones(store.apiBaseUrl, {
+      limit: 1000,
+      ...(queryMonth ? { month: queryMonth } : {}),
+      ...(selectedDate ? { date: selectedDate } : {}),
+      ...(selectedCategoria ? { categoria: selectedCategoria } : {}),
+    });
+    const items = Array.isArray(res?.data) ? res.data : [];
+    if (!queryMonth && !selectedDate && !selectedCategoria) {
+      cachedNotificaciones = items;
+      hasLoadedNotificaciones = true;
+      updateNotificacionesExportSummary();
+    }
+    if (!items.length) {
+      showToast('No hay notificaciones guardadas para el filtro seleccionado', 'alert-triangle');
+      return;
+    }
+
+    const json = buildNotificacionesJson(items, {
+      month: selectedMonth || null,
+      date: selectedDate || null,
+      categoria: selectedCategoria || null,
+    });
+    const filename = buildNotificacionesExportFilename('json', {
+      month: selectedMonth,
+      date: selectedDate,
+      categoria: selectedCategoria,
+    });
+    triggerDownload(json, filename, 'application/json;charset=utf-8;');
+    showToast(`Exportadas ${items.length} notificación(es) en JSON`, 'download');
+  } catch (err) {
+    showToast(err?.message || 'Error al exportar notificaciones', 'alert-triangle');
+  } finally {
+    isExportingNotificaciones = false;
     if (jsonBtn) jsonBtn.disabled = false;
   }
 }

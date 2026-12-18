@@ -32,16 +32,32 @@ import {
 } from './ui/authView.js';
 import { initCierreView, prepareCierre, refreshCierreEvents } from './ui/cierreView.js';
 import { $, showToast } from './ui/dom.js';
-import { initExportView, refreshCierresAvailability, refreshOrdenesSaeAvailability, updateExportSummary } from './ui/exportView.js';
+import {
+  initExportView,
+  refreshCierresAvailability,
+  refreshNotificacionesAvailability,
+  refreshOrdenesSaeAvailability,
+  updateExportSummary,
+} from './ui/exportView.js';
 import {
   initGestionView,
   renderGestionView,
 } from './ui/gestionView.js';
 import {
+  initOrdenesSaeGestion,
+  loadOrdenesSaeGestion,
+  resetOrdenesSaeGestionState,
+} from './ui/ordenesSaeGestion.js';
+import {
   initRemitidosGestion,
   loadRemitidosGestion,
   resetRemitidosGestionState,
 } from './ui/remitidosGestion.js';
+import {
+  initReportesGestion,
+  resetReportesGestionState,
+  syncReportesGestionCountBadge,
+} from './ui/reportesGestion.js';
 import {
   initUsuariosGestion,
   loadUsuariosGestion,
@@ -77,7 +93,11 @@ import {
 import {
   initRemitidosView,
   loadRemitidos,
+  openRemitidoDetailModal,
+  pollOperacionesNotifications,
   resetRemitidosViewState,
+  startRemitidosNotificationsPolling,
+  stopRemitidosNotificationsPolling,
 } from './ui/remitidosView.js';
 import {
   fillDefaultDateTime,
@@ -178,9 +198,12 @@ function stopAllBackgroundActivity() {
   stopNocPolling();
   stopAdminOltPolling();
   stopSmartOltPolling();
+  stopRemitidosNotificationsPolling();
   resetOrdenesSaeViewState();
   resetRemitidosViewState();
   resetRemitidosGestionState();
+  resetOrdenesSaeGestionState();
+  resetReportesGestionState();
   resetRemitirModalState();
 }
 
@@ -274,12 +297,15 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
     updateExportSummary();
     void refreshCierresAvailability();
     void refreshOrdenesSaeAvailability();
+    void refreshNotificacionesAvailability();
   } else if (pageName === 'gestion') {
     renderGestionView();
     loadCatalogsFromApi();
     void loadUsuariosGestion();
     if (activeSession?.role === AUTH_ROLES.SUPERADMIN) {
       void loadRemitidosGestion();
+      void loadOrdenesSaeGestion();
+      syncReportesGestionCountBadge();
     }
   }
 
@@ -312,6 +338,11 @@ function refreshAllViews() {
   updateExportSummary();
   if ($('pCierre')?.classList.contains('on')) {
     refreshCierreEvents();
+  }
+  if ($('pGestion')?.classList.contains('on')) {
+    renderGestionView();
+  } else {
+    syncReportesGestionCountBadge();
   }
 }
 
@@ -450,6 +481,18 @@ function handlePushDeepLinkData(data) {
   }
   if (data.type === 'smartolt') {
     navigateTo('smartolt');
+    return;
+  }
+  if (data.type === 'derivacion-noc') {
+    navigateTo('remitidos');
+    const derivId = Number(data.derivacionId || 0);
+    if (derivId > 0) {
+      if (!openRemitidoDetailModal(derivId)) {
+        void loadRemitidos({ manual: false }).then((ok) => {
+          if (ok) openRemitidoDetailModal(derivId);
+        });
+      }
+    }
   }
 }
 
@@ -469,6 +512,9 @@ function parseInitialPushHash() {
   }
   if (target === 'smartolt') {
     return { type: 'smartolt' };
+  }
+  if (target === 'remitidos') {
+    return { type: 'derivacion-noc', derivacionId: params.get('id') || '' };
   }
   return null;
 }
@@ -513,6 +559,7 @@ function initAppViewsOnce() {
 
   initRemitidosView({
     onOpenTicket: (corr) => openTicketFor(corr),
+    onNavigateToRemitidos: () => navigateTo('remitidos'),
   });
 
   initRegisterView({
@@ -568,6 +615,9 @@ function initAppViewsOnce() {
         void loadAdminOltStatus({ manual: false, forceRefresh: false });
       } else if (data?.type === 'smartolt') {
         void refreshSmartOltView({ manual: false });
+      } else if (data?.type === 'derivacion-noc') {
+        void pollOperacionesNotifications({ fromPush: true });
+        void loadRemitidos({ manual: false });
       } else {
         void sync(false);
       }
@@ -608,6 +658,34 @@ function initAppViewsOnce() {
     getRole: () => activeSession?.role || '',
     onRemitidosChanged: () => {
       void loadRemitidos({ manual: false });
+    },
+    onUnauthorized: () => {
+      lockApp({
+        message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
+      });
+    },
+  });
+  initOrdenesSaeGestion({
+    getRole: () => activeSession?.role || '',
+    onOrdenesChanged: () => {
+      void loadOrdenesSae({ manual: false });
+      void refreshOrdenesSaeAvailability();
+    },
+    onUnauthorized: () => {
+      lockApp({
+        message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
+      });
+    },
+  });
+  initReportesGestion({
+    getRole: () => activeSession?.role || '',
+    onReportesChanged: async () => {
+      await sync(true, { manual: false });
+      renderGestionView();
+      void loadRemitidos({ manual: false });
+      if (activeSession?.role === AUTH_ROLES.SUPERADMIN) {
+        void loadRemitidosGestion();
+      }
     },
     onUnauthorized: () => {
       lockApp({
@@ -667,6 +745,7 @@ function startAuthenticatedSession(session) {
   startNocPolling();
   startAdminOltPolling();
   startSmartOltPolling();
+  startRemitidosNotificationsPolling();
 }
 
 function bindLifecycleListenersOnce() {

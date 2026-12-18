@@ -4172,6 +4172,26 @@ a.tec-btn-maps,
   border-top: 1px solid var(--border-subtle);
 }
 
+.tec-modal--detail {
+  max-width: 680px;
+}
+
+.tec-detail-body {
+  gap: 14px;
+}
+
+.tec-ticket-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tec-ticket-preview {
+  margin: 0;
+  max-height: 280px;
+  overflow-y: auto;
+}
+
 #tecToast {
   z-index: 95;
 }

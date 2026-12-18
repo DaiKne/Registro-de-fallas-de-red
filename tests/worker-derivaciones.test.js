@@ -976,4 +976,180 @@ describe('worker derivaciones, atomic remit, and technician isolation', () => {
       close();
     }
   });
+
+  it('shares department orders across same-area technicians, records recibidoPor/comentarioAt/extended fields, and persists JSON notifications for NOC', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const env = makeEnv(db);
+
+    try {
+      const ctx = await seedTechniciansAndReport(env);
+
+      // Create a second technician in the SAME department ('Planta Externa') as techA
+      const createTechA2 = await worker.fetch(
+        makeRequest('/api/usuarios', {
+          method: 'POST',
+          token: ctx.adminToken,
+          body: {
+            nombre: 'Técnico Planta A2',
+            rol: 'tecnico',
+            area: 'Planta Externa',
+            clave: 'techa2-2026',
+          },
+        }),
+        env
+      );
+      assert.equal(createTechA2.status, 201);
+      const techA2 = (await createTechA2.json()).data;
+      const techA2Login = await loginAs(env, 'techa2-2026', 'tecnico');
+      const techA2Token = techA2Login.json.token;
+
+      // Create a report with ticket, acciones, etc., and remit it to techA (Planta Externa)
+      const rep = await ctx.createReport({
+        ticket: 'TK-9001',
+        observacion: 'Fibra cortada en poste 12',
+        acciones: 'Verificación de potencia en OLT',
+      });
+      const derivRes = await worker.fetch(
+        makeRequest('/api/derivaciones', {
+          method: 'POST',
+          token: ctx.analistaToken,
+          body: {
+            corr: rep.corr,
+            tecnicoUsuarioId: ctx.techA.id,
+            observacionDerivacion: 'Atender empalme en campo',
+            acciones: 'Verificación inicial NOC',
+          },
+        }),
+        env
+      );
+      assert.equal(derivRes.status, 201);
+      const deriv = (await derivRes.json()).data;
+
+      // Tech A2 (same department 'Planta Externa') sees the derivation and extended fields
+      const listA2 = await worker.fetch(
+        makeRequest('/api/tecnico/derivaciones', { token: techA2Token }),
+        env
+      );
+      assert.equal(listA2.status, 200);
+      const listA2Json = await listA2.json();
+      assert.equal(listA2Json.data.length, 1);
+      assert.equal(listA2Json.data[0].id, deriv.id);
+      assert.equal(listA2Json.data[0].ticket, 'TK-9001');
+      assert.equal(listA2Json.data[0].acciones, 'Verificación inicial NOC');
+      assert.equal(listA2Json.data[0].registroEstado, 'FINALIZACION');
+
+      // Tech B (different department 'Empalme') still does NOT see it
+      const listB = await worker.fetch(
+        makeRequest('/api/tecnico/derivaciones', { token: ctx.techBToken }),
+        env
+      );
+      assert.equal((await listB.json()).data.length, 0);
+
+      // Tech A2 marks visto and recibido -> records recibidoPorNombre = 'Técnico Planta A2' and emits notification
+      const vistoA2 = await worker.fetch(
+        makeRequest('/api/tecnico/derivaciones/visto', {
+          method: 'POST',
+          token: techA2Token,
+          body: { ids: [deriv.id] },
+        }),
+        env
+      );
+      assert.equal(vistoA2.status, 200);
+      assert.equal((await vistoA2.json()).updatedCount, 1);
+
+      const recibidoRes = await worker.fetch(
+        makeRequest(`/api/tecnico/derivaciones/${deriv.id}`, {
+          method: 'PATCH',
+          token: techA2Token,
+          body: { recibido: true },
+        }),
+        env
+      );
+      assert.equal(recibidoRes.status, 200);
+      const recibidoData = (await recibidoRes.json()).data;
+      assert.equal(recibidoData.estado, 'EN_PROCESO');
+      assert.equal(recibidoData.recibidoPorUsuarioId, techA2.id);
+      assert.equal(recibidoData.recibidoPorNombre, 'Técnico Planta A2');
+      assert.ok(recibidoData.recibidoAt);
+
+      // Tech A adds a comment -> records comentarioAt & comentarioPorNombre without overwriting recibidoPorNombre
+      const commentRes = await worker.fetch(
+        makeRequest(`/api/tecnico/derivaciones/${deriv.id}`, {
+          method: 'PATCH',
+          token: ctx.techAToken,
+          body: { observacionArea: 'Cuadrilla en sitio revisando manga' },
+        }),
+        env
+      );
+      assert.equal(commentRes.status, 200);
+      const commentData = (await commentRes.json()).data;
+      assert.equal(commentData.recibidoPorNombre, 'Técnico Planta A2');
+      assert.equal(commentData.comentarioPorNombre, 'Técnico Planta A');
+      assert.ok(commentData.comentarioAt);
+
+      // Tech A2 marks as finalizada
+      const finRes = await worker.fetch(
+        makeRequest(`/api/tecnico/derivaciones/${deriv.id}`, {
+          method: 'PATCH',
+          token: techA2Token,
+          body: { finalizado: true },
+        }),
+        env
+      );
+      assert.equal(finRes.status, 200);
+      assert.equal((await finRes.json()).data.estado, 'RESUELTO');
+
+      // NOC sees recibidoPorNombre and comentarioAt in GET /api/derivaciones
+      const nocDeriv = await worker.fetch(
+        makeRequest('/api/derivaciones', { token: ctx.analistaToken }),
+        env
+      );
+      assert.equal(nocDeriv.status, 200);
+      const nocItem = (await nocDeriv.json()).data.find((d) => d.id === deriv.id);
+      assert.equal(nocItem.recibidoPorNombre, 'Técnico Planta A2');
+      assert.equal(nocItem.comentarioPorNombre, 'Técnico Planta A');
+      assert.ok(nocItem.comentarioAt);
+
+      // Technician is blocked from GET /api/notificaciones
+      const denyNotifs = await worker.fetch(
+        makeRequest('/api/notificaciones', { token: techA2Token }),
+        env
+      );
+      assert.equal(denyNotifs.status, 403);
+
+      // NOC can query GET /api/notificaciones (JSON records for recibida, comentario, finalizada)
+      const notifsRes = await worker.fetch(
+        makeRequest('/api/notificaciones?categoria=operaciones&destino=noc', {
+          token: ctx.analistaToken,
+        }),
+        env
+      );
+      assert.equal(notifsRes.status, 200);
+      const notifsJson = await notifsRes.json();
+      assert.equal(notifsJson.ok, true);
+      assert.equal(notifsJson.data.length, 3);
+      assert.deepEqual(
+        notifsJson.data.map((n) => n.tipo),
+        ['operaciones_finalizada', 'operaciones_comentario', 'operaciones_recibida']
+      );
+      assert.equal(notifsJson.data[0].payload.derivacionId, deriv.id);
+      assert.equal(notifsJson.data[0].payload.recibidoPorNombre, 'Técnico Planta A2');
+      assert.equal(notifsJson.data[1].payload.comentario, 'Cuadrilla en sitio revisando manga');
+
+      // since_id filter works incrementally
+      const minId = notifsJson.data[2].id;
+      const incRes = await worker.fetch(
+        makeRequest(`/api/notificaciones?categoria=operaciones&since_id=${minId}`, {
+          token: ctx.adminToken,
+        }),
+        env
+      );
+      assert.equal(incRes.status, 200);
+      const incJson = await incRes.json();
+      assert.equal(incJson.data.length, 2);
+      assert.equal(incJson.maxId, notifsJson.data[0].id);
+    } finally {
+      close();
+    }
+  });
 });

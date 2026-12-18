@@ -905,4 +905,128 @@ describe('Scoped Web Push notifications (NOC vs Técnico)', () => {
     assert.equal(nocFetchCalls.length, 1);
     assert.match(nocFetchCalls[0].url, /\/api\/push\/subscribe$/);
   });
+
+  it('pushes new remissions to all department technicians and pushes Operaciones updates exclusively to NOC', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const sentMessages = [];
+    const env = makeEnv(db, sentMessages);
+
+    try {
+      const seeded = await seedUsersAndReport(env);
+
+      // Add Tech A2 in the same department ('Planta Externa') as Tech A
+      const resTechA2 = await worker.fetch(
+        makeRequest('/api/usuarios', {
+          method: 'POST',
+          token: seeded.adminLogin.token,
+          body: {
+            nombre: 'Técnico A2',
+            rol: 'tecnico',
+            area: 'Planta Externa',
+            clave: 'techa2-push-1',
+          },
+        }),
+        env
+      );
+      assert.equal(resTechA2.status, 201);
+      const techA2Login = await loginAs(env, 'techa2-push-1', 'tecnico');
+
+      const nocSub = makeFakeSubscription('https://push.example/sub/noc-ops');
+      const techASub = makeFakeSubscription('https://push.example/sub/techa-dept');
+      const techA2Sub = makeFakeSubscription('https://push.example/sub/techa2-dept');
+      const techBSub = makeFakeSubscription('https://push.example/sub/techb-other');
+
+      await worker.fetch(
+        makeRequest('/api/push/subscribe', {
+          method: 'POST',
+          token: seeded.analistaLogin.token,
+          body: nocSub,
+        }),
+        env
+      );
+      await worker.fetch(
+        makeRequest('/api/push/subscribe', {
+          method: 'POST',
+          token: seeded.techALogin.token,
+          body: techASub,
+        }),
+        env
+      );
+      await worker.fetch(
+        makeRequest('/api/push/subscribe', {
+          method: 'POST',
+          token: techA2Login.token,
+          body: techA2Sub,
+        }),
+        env
+      );
+      await worker.fetch(
+        makeRequest('/api/push/subscribe', {
+          method: 'POST',
+          token: seeded.techBLogin.token,
+          body: techBSub,
+        }),
+        env
+      );
+
+      // 1) NOC remits to Tech A -> both Tech A and Tech A2 (same department) receive push, NOT Tech B or NOC
+      sentMessages.length = 0;
+      const remitRes = await worker.fetch(
+        makeRequest('/api/derivaciones', {
+          method: 'POST',
+          token: seeded.analistaLogin.token,
+          body: {
+            corr: seeded.report.corr,
+            tecnicoUsuarioId: seeded.techA.id,
+            observacionDerivacion: 'Atender corte en troncal',
+          },
+        }),
+        env
+      );
+      assert.equal(remitRes.status, 201);
+      const deriv = (await remitRes.json()).data;
+
+      const deptEndpoints = sentMessages.map((m) => m.endpoint).sort();
+      assert.deepEqual(deptEndpoints, [techA2Sub.endpoint, techASub.endpoint].sort());
+
+      // 2) Tech A2 marks recibida + comment -> ONLY NOC subscription receives push (data.type = 'derivacion-noc')
+      sentMessages.length = 0;
+      const patchRes = await worker.fetch(
+        makeRequest(`/api/tecnico/derivaciones/${deriv.id}`, {
+          method: 'PATCH',
+          token: techA2Login.token,
+          body: { recibido: true, observacionArea: 'Saliendo al sitio' },
+        }),
+        env
+      );
+      assert.equal(patchRes.status, 200);
+      assert.equal(sentMessages.length, 1);
+      assert.equal(sentMessages[0].endpoint, nocSub.endpoint);
+      assert.equal(sentMessages[0].payload.data.type, 'derivacion-noc');
+      assert.equal(sentMessages[0].payload.data.derivacionId, deriv.id);
+      assert.match(sentMessages[0].payload.title, /Operaciones recibió/);
+      assert.match(sentMessages[0].payload.body, /Técnico A2/);
+
+      // 3) sw.js routes derivacion-noc strictly to NOC window (not /tecnicos)
+      const swNoc = loadServiceWorker({
+        scope: 'https://noc.example/',
+        openClients: [
+          { url: 'https://noc.example/' },
+          { url: 'https://noc.example/tecnicos.html' },
+        ],
+      });
+      await swNoc.dispatchPush(sentMessages[0].payload);
+      assert.deepEqual(swNoc.postedMessages, [
+        {
+          url: 'https://noc.example/',
+          msg: {
+            type: 'NOC_PUSH_RECEIVED',
+            data: sentMessages[0].payload.data,
+          },
+        },
+      ]);
+    } finally {
+      close();
+    }
+  });
 });

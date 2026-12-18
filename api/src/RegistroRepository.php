@@ -450,6 +450,274 @@ final class RegistroRepository
         ];
     }
 
+    /**
+     * Superadmin-only: edits shared fields of every row of an event (and the estado of its latest row).
+     *
+     * @param array<string, mixed> $input
+     * @param array<string, mixed> $capabilities
+     * @return array{corr: string, data: array<int, array<string, mixed>>}
+     */
+    public static function updateEvent(
+        PDO $pdo,
+        string $corr,
+        array $input,
+        array $capabilities,
+        string $timezone = 'America/Caracas'
+    ): array {
+        $corrNum = RecordMapper::extractCorrelativo($corr);
+        if ($corrNum <= 0) {
+            throw new HttpException(400, 'ID de evento inválido', 'INVALID_EVENT_ID');
+        }
+
+        $rows = self::fetchJoinedRowsByCorrelativo($pdo, $corrNum);
+        if ($rows === []) {
+            throw new HttpException(404, 'Evento no encontrado', 'NOT_FOUND');
+        }
+
+        $has = static function (string ...$keys) use ($input): bool {
+            foreach ($keys as $key) {
+                if (array_key_exists($key, $input)) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
+        /** @var array<string, mixed> $sets */
+        $sets = [];
+
+        if ($has('analistaId', 'analista')) {
+            $sets['analista_id'] = CatalogRepository::resolveAnalistaId(
+                $pdo,
+                $input['analistaId'] ?? null,
+                $input['analista'] ?? null
+            );
+        }
+
+        if ($has('tipoFallaId', 'tipoFalla')) {
+            $tipoFallaId = CatalogRepository::resolveTipoFallaId(
+                $pdo,
+                $input['tipoFallaId'] ?? null,
+                $input['tipoFalla'] ?? null
+            );
+            if ($tipoFallaId === null) {
+                throw new HttpException(400, 'Falta completar: Tipo de falla', 'MISSING_REQUIRED_FIELDS');
+            }
+            $sets['tipo_falla_id'] = $tipoFallaId;
+        }
+
+        if ($has('equipoId', 'olt')) {
+            $equipoMax = array_key_exists('equipoDescMaxLength', $capabilities)
+                ? ($capabilities['equipoDescMaxLength'] !== null ? (int) $capabilities['equipoDescMaxLength'] : null)
+                : 150;
+            $equipoId = CatalogRepository::resolveOrCreateEquipoId(
+                $pdo,
+                $input['equipoId'] ?? null,
+                $input['olt'] ?? null,
+                $equipoMax
+            );
+            if ($equipoId === null) {
+                throw new HttpException(400, 'Falta completar: HUB / OLT', 'MISSING_REQUIRED_FIELDS');
+            }
+            $sets['equipo_id'] = $equipoId;
+        }
+
+        if ($has('tarjeta')) {
+            $sets['tarjeta'] = self::normalizeOptionalText($input['tarjeta'], 50, 'Tarjeta');
+        }
+        if ($has('pon')) {
+            $sets['pon'] = self::normalizeOptionalText($input['pon'], 50, 'PON');
+        }
+        if ($has('cajaNap')) {
+            $sets['caja_nap'] = self::normalizeOptionalText($input['cajaNap'], null, 'Caja NAP');
+        }
+        if ($has('coordenadasNap')) {
+            $sets['coordenadas'] = self::normalizeOptionalText($input['coordenadasNap'], null, 'Coordenadas NAP');
+        }
+        if ($has('ticket')) {
+            $sets['ticket'] = self::normalizeOptionalText($input['ticket'], 50, 'Ticket');
+        }
+        if ($has('tiempoAfectacion')) {
+            $sets['tiempo_afectacion'] = self::normalizeOptionalText(
+                $input['tiempoAfectacion'],
+                50,
+                'Tiempo de afectación'
+            );
+        }
+        if ($has('usuarios')) {
+            $sets['usuarios'] = self::parseOptionalNonNegativeInt($input['usuarios']);
+        }
+
+        if ($has('observacion')) {
+            $observacion = CatalogRepository::readScalarString($input['observacion'], 'observacion');
+            if ($observacion === '') {
+                throw new HttpException(400, 'Falta completar: Observación', 'MISSING_REQUIRED_FIELDS');
+            }
+            $sets['observacion'] = $observacion;
+        }
+
+        $ids = array_map(static fn (array $row): int => (int) $row['id'], $rows);
+        $latestRow = $rows[count($rows) - 1];
+        $estadoUpdate = null;
+
+        if ($has('estado')) {
+            $nextEstado = strtoupper(CatalogRepository::readScalarString($input['estado'], 'estado'));
+            if (!in_array($nextEstado, self::VALID_ESTADOS, true)) {
+                throw new HttpException(
+                    400,
+                    'Estado de evento inválido; usa INICIO, ACTUALIZACION o FINALIZACION',
+                    'INVALID_ESTADO'
+                );
+            }
+            $currentEstado = strtoupper(trim((string) ($latestRow['estado'] ?? '')));
+            if ($nextEstado !== $currentEstado) {
+                if ($nextEstado === 'FINALIZACION') {
+                    foreach ($rows as $row) {
+                        if (
+                            (int) $row['id'] !== (int) $latestRow['id']
+                            && strtoupper(trim((string) ($row['estado'] ?? ''))) === 'FINALIZACION'
+                        ) {
+                            throw new HttpException(
+                                409,
+                                'Este evento ya se encuentra finalizado',
+                                'EVENT_ALREADY_FINALIZED',
+                                ['corr' => RecordMapper::padCorrelativo($corrNum)]
+                            );
+                        }
+                    }
+                }
+                $estadoUpdate = [
+                    'id' => (int) $latestRow['id'],
+                    'estado' => $nextEstado,
+                    'idEvento' => RecordMapper::formatEventId($nextEstado, $corrNum),
+                ];
+            }
+        }
+
+        $startedTransaction = false;
+        if (!$pdo->inTransaction()) {
+            $pdo->beginTransaction();
+            $startedTransaction = true;
+        }
+
+        try {
+            if ($sets !== []) {
+                $columns = array_keys($sets);
+                $sql = 'UPDATE registros SET '
+                    . implode(', ', array_map(static fn (string $col): string => $col . ' = ?', $columns))
+                    . ' WHERE id IN (' . implode(', ', array_fill(0, count($ids), '?')) . ')';
+                $stmt = $pdo->prepare($sql);
+                $position = 1;
+                foreach ($columns as $column) {
+                    self::bindPositionalValue($stmt, $position++, $sets[$column]);
+                }
+                foreach ($ids as $id) {
+                    $stmt->bindValue($position++, $id, PDO::PARAM_INT);
+                }
+                $stmt->execute();
+            }
+
+            if ($estadoUpdate !== null) {
+                $estadoStmt = $pdo->prepare('UPDATE registros SET estado = :estado, id_evento = :id_evento WHERE id = :id');
+                $estadoStmt->bindValue(':estado', $estadoUpdate['estado'], PDO::PARAM_STR);
+                $estadoStmt->bindValue(':id_evento', $estadoUpdate['idEvento'], PDO::PARAM_STR);
+                $estadoStmt->bindValue(':id', $estadoUpdate['id'], PDO::PARAM_INT);
+                $estadoStmt->execute();
+            }
+
+            if ($startedTransaction && $pdo->inTransaction()) {
+                $pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($startedTransaction && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        $updatedRows = self::fetchJoinedRowsByCorrelativo($pdo, $corrNum);
+        return [
+            'corr' => RecordMapper::padCorrelativo($corrNum),
+            'data' => array_map(
+                static fn (array $row): array => RecordMapper::mapRowToFrontend($row, $timezone),
+                $updatedRows
+            ),
+        ];
+    }
+
+    /**
+     * Superadmin-only: permanently deletes every row of an event (and its derivaciones).
+     *
+     * @return array{corr: string, deletedRows: int}
+     */
+    public static function deleteEvent(PDO $pdo, string $corr): array
+    {
+        $corrNum = RecordMapper::extractCorrelativo($corr);
+        if ($corrNum <= 0) {
+            throw new HttpException(400, 'ID de evento inválido', 'INVALID_EVENT_ID');
+        }
+
+        $rows = self::fetchJoinedRowsByCorrelativo($pdo, $corrNum);
+        if ($rows === []) {
+            throw new HttpException(404, 'Evento no encontrado', 'NOT_FOUND');
+        }
+
+        $ids = array_map(static fn (array $row): int => (int) $row['id'], $rows);
+        $placeholders = implode(', ', array_fill(0, count($ids), '?'));
+
+        $startedTransaction = false;
+        if (!$pdo->inTransaction()) {
+            $pdo->beginTransaction();
+            $startedTransaction = true;
+        }
+
+        try {
+            try {
+                $derivStmt = $pdo->prepare('DELETE FROM derivaciones WHERE registro_id IN (' . $placeholders . ')');
+                foreach ($ids as $index => $id) {
+                    $derivStmt->bindValue($index + 1, $id, PDO::PARAM_INT);
+                }
+                $derivStmt->execute();
+            } catch (PDOException $e) {
+                // The derivaciones table may not exist in legacy schemas.
+                if (stripos($e->getMessage(), 'derivaciones') === false) {
+                    throw $e;
+                }
+            }
+
+            $delStmt = $pdo->prepare('DELETE FROM registros WHERE id IN (' . $placeholders . ')');
+            foreach ($ids as $index => $id) {
+                $delStmt->bindValue($index + 1, $id, PDO::PARAM_INT);
+            }
+            $delStmt->execute();
+
+            if ($startedTransaction && $pdo->inTransaction()) {
+                $pdo->commit();
+            }
+        } catch (Throwable $e) {
+            if ($startedTransaction && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $e;
+        }
+
+        return [
+            'corr' => RecordMapper::padCorrelativo($corrNum),
+            'deletedRows' => count($ids),
+        ];
+    }
+
+    private static function bindPositionalValue(PDOStatement $stmt, int $position, mixed $value): void
+    {
+        if ($value === null) {
+            $stmt->bindValue($position, null, PDO::PARAM_NULL);
+        } elseif (is_int($value)) {
+            $stmt->bindValue($position, $value, PDO::PARAM_INT);
+        } else {
+            $stmt->bindValue($position, (string) $value, PDO::PARAM_STR);
+        }
+    }
+
     private static function baseSelectSql(): string
     {
         return 'SELECT r.*, a.nombre AS analista_nombre, tf.descripcion AS tipo_falla_desc, e.descripcion AS equipo_desc '

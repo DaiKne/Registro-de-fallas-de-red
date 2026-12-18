@@ -49,6 +49,31 @@ async function ensureDerivacionesTimestamps(db) {
       .prepare('ALTER TABLE derivaciones ADD COLUMN oculto INTEGER NOT NULL DEFAULT 0')
       .run();
   }
+  if (!cols.has('recibido_por_usuario_id')) {
+    await db
+      .prepare('ALTER TABLE derivaciones ADD COLUMN recibido_por_usuario_id INTEGER DEFAULT NULL')
+      .run();
+  }
+  if (!cols.has('recibido_por_nombre')) {
+    await db
+      .prepare('ALTER TABLE derivaciones ADD COLUMN recibido_por_nombre TEXT DEFAULT NULL')
+      .run();
+  }
+  if (!cols.has('comentario_at')) {
+    await db
+      .prepare('ALTER TABLE derivaciones ADD COLUMN comentario_at TEXT DEFAULT NULL')
+      .run();
+  }
+  if (!cols.has('comentario_por_usuario_id')) {
+    await db
+      .prepare('ALTER TABLE derivaciones ADD COLUMN comentario_por_usuario_id INTEGER DEFAULT NULL')
+      .run();
+  }
+  if (!cols.has('comentario_por_nombre')) {
+    await db
+      .prepare('ALTER TABLE derivaciones ADD COLUMN comentario_por_nombre TEXT DEFAULT NULL')
+      .run();
+  }
   ensuredTimestampsDbs.add(db);
 }
 
@@ -56,8 +81,12 @@ const BASE_DERIVACION_SELECT =
   'SELECT ' +
   'd.*, ' +
   'r.id_evento, ' +
+  'r.estado AS registro_estado, ' +
   'r.fecha_inicio, ' +
   'r.hora_inicio, ' +
+  'r.fecha_accion, ' +
+  'r.hora_accion, ' +
+  'r.fecha_actualizacion, ' +
   'r.tarjeta, ' +
   'r.pon, ' +
   'r.caja_nap, ' +
@@ -67,14 +96,48 @@ const BASE_DERIVACION_SELECT =
   'r.tiempo_afectacion, ' +
   'r.observacion, ' +
   'r.observacion_actualizacion, ' +
+  'r.acciones, ' +
+  'a.nombre AS analista_nombre, ' +
   'tf.descripcion AS tipo_falla_desc, ' +
   'e.descripcion AS equipo_desc, ' +
-  'u.nombre AS tecnico_nombre ' +
+  'u.nombre AS tecnico_nombre, ' +
+  'u.area AS tecnico_area ' +
   'FROM derivaciones d ' +
   'INNER JOIN registros r ON r.id = d.registro_id ' +
+  'LEFT JOIN analistas a ON a.id = r.analista_id ' +
   'LEFT JOIN tipos_de_fallas tf ON tf.id = r.tipo_falla_id ' +
   'LEFT JOIN equipo_hub_olt e ON e.id = r.equipo_id ' +
   'LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id';
+
+function normalizeAreaKey(value) {
+  return String(value ?? '').trim().toLowerCase();
+}
+
+const EFFECTIVE_AREA_EXPR =
+  "LOWER(TRIM(COALESCE(NULLIF(TRIM(d.area_derivada), ''), u.area, '')))";
+
+async function resolveTecnicoUser(db, tecnicoUserId) {
+  const id = parseRequiredPositiveId(
+    tecnicoUserId,
+    'El ID del técnico es inválido',
+    'INVALID_TECNICO_ID'
+  );
+  const row = await db
+    .prepare('SELECT id, nombre, rol, area, activo FROM usuarios WHERE id = ? LIMIT 1')
+    .bind(id)
+    .first();
+  if (!row) {
+    throw new HttpError(404, 'Técnico no encontrado', 'NOT_FOUND');
+  }
+  return {
+    id: Number(row.id),
+    nombre: String(row.nombre ?? '').trim() || 'Técnico',
+    rol: String(row.rol ?? '').trim().toLowerCase(),
+    area: String(row.area ?? '').trim(),
+    areaKey: normalizeAreaKey(row.area),
+    activo: Number(row.activo) === 1,
+  };
+}
 
 function withCorrelativoLock(db, paddedCorr, taskFn) {
   let lockMap = dbCorrelativoLocks.get(db);
@@ -131,12 +194,63 @@ function mapDerivacionRow(row) {
       : estado.toUpperCase() === 'RESUELTO'
         ? regAreaClean
         : null;
+  const observacionArea = String(row.observacion_area ?? '').trim();
+  const tecnicoNombre = String(row.tecnico_nombre ?? '').trim();
+
+  const rawRecibidoPorId = row?.recibido_por_usuario_id;
+  const recibidoPorUsuarioId =
+    rawRecibidoPorId !== null && rawRecibidoPorId !== undefined && Number(rawRecibidoPorId) > 0
+      ? Number(rawRecibidoPorId)
+      : null;
+  const rawRecibidoPorNombre =
+    row?.recibido_por_nombre !== null &&
+    row?.recibido_por_nombre !== undefined &&
+    String(row.recibido_por_nombre).trim() !== ''
+      ? String(row.recibido_por_nombre).trim()
+      : null;
+  const recibidoPorNombre =
+    rawRecibidoPorNombre !== null
+      ? rawRecibidoPorNombre
+      : recibidoAt !== null && tecnicoNombre !== ''
+        ? tecnicoNombre
+        : null;
+
+  const rawComentarioAt = row?.comentario_at;
+  const comentarioAtExplicit =
+    rawComentarioAt !== null && rawComentarioAt !== undefined && String(rawComentarioAt).trim() !== ''
+      ? String(rawComentarioAt).trim()
+      : null;
+  const comentarioAt =
+    comentarioAtExplicit !== null
+      ? comentarioAtExplicit
+      : observacionArea !== ''
+        ? regAreaClean
+        : null;
+  const rawComentarioPorId = row?.comentario_por_usuario_id;
+  const comentarioPorUsuarioId =
+    rawComentarioPorId !== null && rawComentarioPorId !== undefined && Number(rawComentarioPorId) > 0
+      ? Number(rawComentarioPorId)
+      : null;
+  const rawComentarioPorNombre =
+    row?.comentario_por_nombre !== null &&
+    row?.comentario_por_nombre !== undefined &&
+    String(row.comentario_por_nombre).trim() !== ''
+      ? String(row.comentario_por_nombre).trim()
+      : null;
+  const comentarioPorNombre =
+    rawComentarioPorNombre !== null
+      ? rawComentarioPorNombre
+      : observacionArea !== '' && tecnicoNombre !== ''
+        ? tecnicoNombre
+        : null;
 
   return {
     id: Number(row.id),
     registroId: Number(row.registro_id),
     correlativo: String(row.correlativo ?? ''),
     idEvento: String(row.id_evento ?? ''),
+    registroEstado: String(row.registro_estado ?? ''),
+    analistaNombre: String(row.analista_nombre ?? ''),
     tipoFalla: String(row.tipo_falla_desc ?? ''),
     olt: String(row.equipo_desc ?? ''),
     tarjeta: String(row.tarjeta ?? ''),
@@ -147,12 +261,17 @@ function mapDerivacionRow(row) {
     ticket: String(row.ticket ?? ''),
     fechaInicio: String(row.fecha_inicio ?? ''),
     horaInicio: normalizeTime(row.hora_inicio),
+    fechaAccion: String(row.fecha_accion ?? ''),
+    horaAccion: normalizeTime(row.hora_accion),
+    fechaActualizacion: String(row.fecha_actualizacion ?? ''),
     tiempoAfectacion: String(row.tiempo_afectacion ?? ''),
+    acciones: String(row.acciones ?? ''),
     tecnicoUsuarioId:
       row.tecnico_usuario_id !== null && row.tecnico_usuario_id !== undefined
         ? Number(row.tecnico_usuario_id)
         : null,
     tecnicoNombre: String(row.tecnico_nombre ?? ''),
+    tecnicoArea: String(row.tecnico_area ?? ''),
     areaDerivada: String(row.area_derivada ?? ''),
     remitidoPor: String(row.remitido_por ?? ''),
     observacionDerivacion: String(row.observacion_derivacion ?? ''),
@@ -160,8 +279,13 @@ function mapDerivacionRow(row) {
     estado,
     vistoAt,
     recibidoAt,
+    recibidoPorUsuarioId,
+    recibidoPorNombre,
     registroAreaDerivada: regAreaClean,
     observacionArea: String(row.observacion_area ?? ''),
+    comentarioAt,
+    comentarioPorUsuarioId,
+    comentarioPorNombre,
     oculto: Boolean(Number(row?.oculto ?? 0)),
     observacion: String(row.observacion ?? ''),
     observacionActualizacion: String(row.observacion_actualizacion ?? ''),
@@ -263,6 +387,7 @@ function buildSearchWhereClause(q, params) {
     "COALESCE(d.remitido_por, '') LIKE ? ESCAPE '!'",
     "COALESCE(d.observacion_derivacion, '') LIKE ? ESCAPE '!'",
     "COALESCE(d.observacion_area, '') LIKE ? ESCAPE '!'",
+    "COALESCE(d.recibido_por_nombre, '') LIKE ? ESCAPE '!'",
     "COALESCE(u.nombre, '') LIKE ? ESCAPE '!'",
   ];
   for (let i = 0; i < searchCols.length; i++) {
@@ -272,7 +397,7 @@ function buildSearchWhereClause(q, params) {
 }
 
 async function computeDerivacionStats(db, whereSql = '', params = []) {
-  const sql = `SELECT d.estado, COALESCE(d.oculto, 0) AS is_oculto, COUNT(*) AS cnt FROM derivaciones d ${whereSql} GROUP BY d.estado, COALESCE(d.oculto, 0)`;
+  const sql = `SELECT d.estado, COALESCE(d.oculto, 0) AS is_oculto, COUNT(*) AS cnt FROM derivaciones d LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ${whereSql} GROUP BY d.estado, COALESCE(d.oculto, 0)`;
   const { results } = await db.prepare(sql).bind(...params).all();
   let total = 0;
   let pendiente = 0;
@@ -586,24 +711,26 @@ export async function listDerivaciones(db, filters = {}) {
 }
 
 /**
- * Lists derivations strictly assigned to the authenticated technician user.
+ * Lists derivations visible to the authenticated technician user or their department (`area`).
  */
 export async function listDerivacionesForTecnico(db, tecnicoUserId, filters = {}) {
   await ensureDerivacionesTimestamps(db);
-  const tecnicoId = parseRequiredPositiveId(
-    tecnicoUserId,
-    'El ID del técnico es inválido',
-    'INVALID_TECNICO_ID'
-  );
+  const actor = await resolveTecnicoUser(db, tecnicoUserId);
+
+  const scopeClause =
+    actor.areaKey !== ''
+      ? `(d.tecnico_usuario_id = ? OR ${EFFECTIVE_AREA_EXPR} = ?)`
+      : 'd.tecnico_usuario_id = ?';
+  const scopeParams = actor.areaKey !== '' ? [actor.id, actor.areaKey] : [actor.id];
 
   const stats = await computeDerivacionStats(
     db,
-    'WHERE d.tecnico_usuario_id = ? AND COALESCE(d.oculto, 0) = 0',
-    [tecnicoId]
+    `WHERE ${scopeClause} AND COALESCE(d.oculto, 0) = 0`,
+    scopeParams
   );
 
-  const whereClauses = ['d.tecnico_usuario_id = ?', 'COALESCE(d.oculto, 0) = 0'];
-  const params = [tecnicoId];
+  const whereClauses = [scopeClause, 'COALESCE(d.oculto, 0) = 0'];
+  const params = [...scopeParams];
 
   const estado = parseOptionalEstadoFilter(filters?.estado);
   if (estado !== '') {
@@ -626,7 +753,7 @@ export async function listDerivacionesForTecnico(db, tecnicoUserId, filters = {}
 }
 
 /**
- * Stamps `visto_at` (first-seen timestamp) on one or more derivations owned by the technician.
+ * Stamps `visto_at` (first-seen timestamp) on one or more derivations visible to the technician/department.
  */
 export async function markDerivacionesVistoByTecnico(
   db,
@@ -635,11 +762,7 @@ export async function markDerivacionesVistoByTecnico(
   nowDate = new Date()
 ) {
   await ensureDerivacionesTimestamps(db);
-  const tecnicoId = parseRequiredPositiveId(
-    tecnicoUserId,
-    'El ID del técnico es inválido',
-    'INVALID_TECNICO_ID'
-  );
+  const actor = await resolveTecnicoUser(db, tecnicoUserId);
 
   const rawList = Array.isArray(body?.ids)
     ? body.ids
@@ -662,14 +785,36 @@ export async function markDerivacionesVistoByTecnico(
     return { updatedCount: 0, vistoAt: null };
   }
 
-  const nowSql = nowCaracasSql(nowDate);
+  const scopeClause =
+    actor.areaKey !== ''
+      ? `(d.tecnico_usuario_id = ? OR ${EFFECTIVE_AREA_EXPR} = ?)`
+      : 'd.tecnico_usuario_id = ?';
+  const scopeParams = actor.areaKey !== '' ? [actor.id, actor.areaKey] : [actor.id];
   const placeholders = cleanIds.map(() => '?').join(', ');
+
+  const eligibleRes = await db
+    .prepare(
+      'SELECT d.id FROM derivaciones d ' +
+        'LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ' +
+        `WHERE ${scopeClause} AND COALESCE(d.oculto, 0) = 0 AND d.visto_at IS NULL AND d.id IN (${placeholders})`
+    )
+    .bind(...scopeParams, ...cleanIds)
+    .all();
+  const eligibleIds = (Array.isArray(eligibleRes?.results) ? eligibleRes.results : [])
+    .map((r) => Number(r?.id ?? 0))
+    .filter((id) => id > 0);
+
+  if (eligibleIds.length === 0) {
+    return { updatedCount: 0, vistoAt: null };
+  }
+
+  const nowSql = nowCaracasSql(nowDate);
+  const updPlaceholders = eligibleIds.map(() => '?').join(', ');
   const res = await db
     .prepare(
-      `UPDATE derivaciones SET visto_at = ? ` +
-        `WHERE tecnico_usuario_id = ? AND COALESCE(oculto, 0) = 0 AND visto_at IS NULL AND id IN (${placeholders})`
+      `UPDATE derivaciones SET visto_at = ? WHERE visto_at IS NULL AND id IN (${updPlaceholders})`
     )
-    .bind(nowSql, tecnicoId, ...cleanIds)
+    .bind(nowSql, ...eligibleIds)
     .run();
 
   return {
@@ -679,9 +824,9 @@ export async function markDerivacionesVistoByTecnico(
 }
 
 /**
- * Allows an authenticated technician to confirm receipt or update status/observacionArea on their own derivation.
+ * Updates a derivation by an authorized technician (owner or same department) and returns `{ derivacion, notificationEvent }`.
  */
-export async function updateDerivacionByTecnico(
+export async function updateDerivacionByTecnicoWithEvent(
   db,
   derivacionId,
   tecnicoUserId,
@@ -694,11 +839,7 @@ export async function updateDerivacionByTecnico(
     'El ID de la derivación es inválido',
     'INVALID_ID'
   );
-  const tecnicoId = parseRequiredPositiveId(
-    tecnicoUserId,
-    'El ID del técnico es inválido',
-    'INVALID_TECNICO_ID'
-  );
+  const actor = await resolveTecnicoUser(db, tecnicoUserId);
 
   const isRecibidoFlag = body?.recibido === true || body?.recibido === 1 || body?.recibido === '1';
   const isFinalizadoFlag =
@@ -726,7 +867,13 @@ export async function updateDerivacionByTecnico(
 
   const existing = await db
     .prepare(
-      'SELECT id, tecnico_usuario_id, estado, observacion_area, oculto FROM derivaciones WHERE id = ? LIMIT 1'
+      'SELECT d.id, d.tecnico_usuario_id, d.area_derivada, d.estado, d.observacion_area, ' +
+        'd.recibido_at, d.recibido_por_usuario_id, d.recibido_por_nombre, ' +
+        'd.comentario_at, d.comentario_por_usuario_id, d.comentario_por_nombre, ' +
+        'd.oculto, u.area AS tecnico_area ' +
+        'FROM derivaciones d ' +
+        'LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ' +
+        'WHERE d.id = ? LIMIT 1'
     )
     .bind(id)
     .first();
@@ -734,7 +881,11 @@ export async function updateDerivacionByTecnico(
     throw new HttpError(404, 'Derivación no encontrada', 'NOT_FOUND');
   }
 
-  if (Number(existing.tecnico_usuario_id) !== tecnicoId) {
+  const derivAreaKey = normalizeAreaKey(existing.area_derivada || existing.tecnico_area);
+  const isOwner = Number(existing.tecnico_usuario_id) === actor.id;
+  const isSameDepartment =
+    actor.areaKey !== '' && derivAreaKey !== '' && actor.areaKey === derivAreaKey;
+  if (!isOwner && !isSameDepartment) {
     throw new HttpError(
       403,
       'No tienes permisos para actualizar esta derivación',
@@ -742,13 +893,20 @@ export async function updateDerivacionByTecnico(
     );
   }
 
+  const prevEstado = String(existing.estado || 'PENDIENTE').trim().toUpperCase() || 'PENDIENTE';
+  const prevObsArea = String(existing.observacion_area ?? '').trim();
+
   let nextObservacionArea = existing.observacion_area ?? null;
+  let commentChanged = false;
+  let nextCommentAddedOrEdited = false;
   if (hasObservacionField) {
     const obsText = validateOptionalText(
       body?.observacionArea ?? body?.observacion_area,
       'observacionArea'
     );
     nextObservacionArea = obsText !== '' ? obsText : null;
+    commentChanged = obsText !== prevObsArea;
+    nextCommentAddedOrEdited = obsText !== '' && commentChanged;
   }
 
   const nextEstado =
@@ -758,33 +916,135 @@ export async function updateDerivacionByTecnico(
         ? 'RESUELTO'
         : isRecibidoFlag
           ? 'EN_PROCESO'
-          : String(existing.estado || 'PENDIENTE').toUpperCase();
-  const shouldStampRecibido = isRecibidoFlag || nextEstado === 'RESUELTO';
+          : prevEstado;
+  const shouldStampRecibido =
+    isRecibidoFlag || nextEstado === 'EN_PROCESO' || nextEstado === 'RESUELTO';
 
   const nowSql = nowCaracasSql(nowDate);
+
+  let nextComentarioAt = existing.comentario_at ?? null;
+  let nextComentarioPorId =
+    existing.comentario_por_usuario_id !== null && existing.comentario_por_usuario_id !== undefined
+      ? Number(existing.comentario_por_usuario_id)
+      : null;
+  let nextComentarioPorNombre = existing.comentario_por_nombre ?? null;
+
+  if (hasObservacionField) {
+    if (nextObservacionArea === null) {
+      nextComentarioAt = null;
+      nextComentarioPorId = null;
+      nextComentarioPorNombre = null;
+    } else if (commentChanged) {
+      nextComentarioAt = nowSql;
+      nextComentarioPorId = actor.id;
+      nextComentarioPorNombre = actor.nombre;
+    }
+  }
+
   if (shouldStampRecibido) {
     await db
       .prepare(
         'UPDATE derivaciones ' +
           'SET estado = ?, observacion_area = ?, registro_area_derivada = ?, ' +
-          'visto_at = COALESCE(visto_at, ?), recibido_at = COALESCE(recibido_at, ?) ' +
+          'visto_at = COALESCE(visto_at, ?), ' +
+          'recibido_at = COALESCE(recibido_at, ?), ' +
+          'recibido_por_usuario_id = COALESCE(recibido_por_usuario_id, ?), ' +
+          'recibido_por_nombre = COALESCE(recibido_por_nombre, ?), ' +
+          'comentario_at = ?, comentario_por_usuario_id = ?, comentario_por_nombre = ? ' +
           'WHERE id = ?'
       )
-      .bind(nextEstado, nextObservacionArea, nowSql, nowSql, nowSql, id)
+      .bind(
+        nextEstado,
+        nextObservacionArea,
+        nowSql,
+        nowSql,
+        nowSql,
+        actor.id,
+        actor.nombre,
+        nextComentarioAt,
+        nextComentarioPorId,
+        nextComentarioPorNombre,
+        id
+      )
       .run();
   } else {
     await db
       .prepare(
         'UPDATE derivaciones ' +
           'SET estado = ?, observacion_area = ?, registro_area_derivada = ?, ' +
-          'visto_at = COALESCE(visto_at, ?) ' +
+          'visto_at = COALESCE(visto_at, ?), ' +
+          'comentario_at = ?, comentario_por_usuario_id = ?, comentario_por_nombre = ? ' +
           'WHERE id = ?'
       )
-      .bind(nextEstado, nextObservacionArea, nowSql, nowSql, id)
+      .bind(
+        nextEstado,
+        nextObservacionArea,
+        nowSql,
+        nowSql,
+        nextComentarioAt,
+        nextComentarioPorId,
+        nextComentarioPorNombre,
+        id
+      )
       .run();
   }
 
-  return fetchDerivacionById(db, id);
+  const updated = await fetchDerivacionById(db, id);
+
+  const markedFinalizado = prevEstado !== 'RESUELTO' && nextEstado === 'RESUELTO';
+  const markedRecibido =
+    !markedFinalizado &&
+    shouldStampRecibido &&
+    (!existing.recibido_at || prevEstado === 'PENDIENTE');
+
+  let notificationEvent = null;
+  if (markedFinalizado) {
+    notificationEvent = {
+      tipo: 'operaciones_finalizada',
+      actorUsuarioId: actor.id,
+      actorNombre: actor.nombre,
+      comentario: nextObservacionArea || '',
+    };
+  } else if (markedRecibido) {
+    notificationEvent = {
+      tipo: 'operaciones_recibida',
+      actorUsuarioId: actor.id,
+      actorNombre: actor.nombre,
+      comentario: nextObservacionArea || '',
+    };
+  } else if (nextCommentAddedOrEdited) {
+    notificationEvent = {
+      tipo: 'operaciones_comentario',
+      actorUsuarioId: actor.id,
+      actorNombre: actor.nombre,
+      comentario: nextObservacionArea || '',
+    };
+  }
+
+  return {
+    derivacion: updated,
+    notificationEvent,
+  };
+}
+
+/**
+ * Allows an authenticated technician (or department member) to update status/observacionArea on a derivation.
+ */
+export async function updateDerivacionByTecnico(
+  db,
+  derivacionId,
+  tecnicoUserId,
+  body = {},
+  nowDate = new Date()
+) {
+  const result = await updateDerivacionByTecnicoWithEvent(
+    db,
+    derivacionId,
+    tecnicoUserId,
+    body,
+    nowDate
+  );
+  return result.derivacion;
 }
 
 function coerceOcultoFlag(raw) {
@@ -914,6 +1174,12 @@ export async function updateDerivacionBySuperadmin(
   let nextEstado = String(existing.estado ?? 'PENDIENTE').trim().toUpperCase() || 'PENDIENTE';
   let nextRecibidoAt = existing.recibido_at ?? null;
   let nextRegistroArea = existing.registro_area_derivada ?? null;
+  let nextRecibidoPorId =
+    existing.recibido_por_usuario_id !== null && existing.recibido_por_usuario_id !== undefined
+      ? Number(existing.recibido_por_usuario_id)
+      : null;
+  let nextRecibidoPorNombre = existing.recibido_por_nombre ?? null;
+  const nowSql = nowCaracasSql(nowDate);
 
   if (hasEstado) {
     const rawEstado = readScalarString(body?.estado, 'estado').toUpperCase();
@@ -929,10 +1195,11 @@ export async function updateDerivacionBySuperadmin(
       });
     }
     nextEstado = normalized;
-    const nowSql = nowCaracasSql(nowDate);
     if (nextEstado === 'PENDIENTE') {
       nextRecibidoAt = null;
       nextRegistroArea = null;
+      nextRecibidoPorId = null;
+      nextRecibidoPorNombre = null;
     } else if (nextEstado === 'EN_PROCESO') {
       nextRecibidoAt = existing.recibido_at || nowSql;
       nextRegistroArea = null;
@@ -952,12 +1219,26 @@ export async function updateDerivacionBySuperadmin(
   }
 
   let nextObsArea = existing.observacion_area ?? null;
+  let nextComentarioAt = existing.comentario_at ?? null;
+  let nextComentarioPorId =
+    existing.comentario_por_usuario_id !== null && existing.comentario_por_usuario_id !== undefined
+      ? Number(existing.comentario_por_usuario_id)
+      : null;
+  let nextComentarioPorNombre = existing.comentario_por_nombre ?? null;
+
   if (hasObsArea) {
     const txt = validateOptionalText(
       body?.observacionArea ?? body?.observacion_area,
       'observacionArea'
     );
     nextObsArea = txt !== '' ? txt : null;
+    if (nextObsArea === null) {
+      nextComentarioAt = null;
+      nextComentarioPorId = null;
+      nextComentarioPorNombre = null;
+    } else if (txt !== String(existing.observacion_area ?? '').trim()) {
+      nextComentarioAt = nowSql;
+    }
   }
 
   const nextOculto = hasOculto ? coerceOcultoFlag(body.oculto) : Number(existing.oculto ?? 0);
@@ -967,6 +1248,8 @@ export async function updateDerivacionBySuperadmin(
       'UPDATE derivaciones ' +
         'SET tecnico_usuario_id = ?, area_derivada = ?, remitido_por = ?, estado = ?, ' +
         'observacion_derivacion = ?, observacion_area = ?, recibido_at = ?, ' +
+        'recibido_por_usuario_id = ?, recibido_por_nombre = ?, ' +
+        'comentario_at = ?, comentario_por_usuario_id = ?, comentario_por_nombre = ?, ' +
         'registro_area_derivada = ?, oculto = ? ' +
         'WHERE id = ?'
     )
@@ -978,6 +1261,11 @@ export async function updateDerivacionBySuperadmin(
       nextObsDeriv,
       nextObsArea,
       nextRecibidoAt,
+      nextRecibidoPorId,
+      nextRecibidoPorNombre,
+      nextComentarioAt,
+      nextComentarioPorId,
+      nextComentarioPorNombre,
       nextRegistroArea,
       nextOculto,
       id

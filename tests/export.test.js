@@ -17,6 +17,8 @@ import {
   buildCierresExportFilename,
   buildReportesXlsx,
   buildCierresXlsx,
+  buildNotificacionesJson,
+  buildNotificacionesExportFilename,
 } from '../js/domain/export.js';
 import { crc32 } from '../js/domain/xlsx.js';
 
@@ -569,14 +571,58 @@ describe('export domain logic', () => {
     assert.match(workbookXml, /name="Resumen"/);
   });
 
-  it('organizes #pExport cards into a responsive 2-column .export-grid', () => {
+  it('organizes #pExport cards into a responsive 2-column .export-grid and supports JSON notification export', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
     const css = fs.readFileSync(path.join(process.cwd(), 'css/components.css'), 'utf8');
 
     const pExportMatch = html.match(/<section class="page" id="pExport">([\s\S]*?)<\/section>/);
     assert.ok(pExportMatch, 'Expected #pExport section in index.html');
     assert.match(pExportMatch[1], /<div class="export-grid">/);
-    assert.equal((pExportMatch[1].match(/class="panel-card panel-card--padded export-card"/g) || []).length, 3);
+    assert.equal((pExportMatch[1].match(/class="panel-card panel-card--padded export-card"/g) || []).length, 4);
+    assert.match(pExportMatch[1], /id="eNotifMonth"/);
+    assert.match(pExportMatch[1], /id="eNotifCategoria"/);
+    assert.match(pExportMatch[1], /id="eNotifDate"/);
+    assert.match(pExportMatch[1], /id="btnExportNotificacionesJson"/);
     assert.match(css, /\.export-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+
+    const jsonText = buildNotificacionesJson(
+      [
+        {
+          id: 10,
+          tipo: 'operaciones_recibida',
+          categoria: 'operaciones',
+          titulo: 'Operaciones recibió · EV-F-0000001',
+          mensaje: 'Técnico A marcó como recibida la orden',
+          createdAt: '2026-12-18 13:10:00',
+        },
+      ],
+      {
+        month: '2026-12',
+        date: '2026-12-18',
+        categoria: 'operaciones',
+        exportedAt: '2026-12-18T17:15:00.000Z',
+      }
+    );
+    const parsed = JSON.parse(jsonText);
+    assert.equal(parsed.exportedAt, '2026-12-18T17:15:00.000Z');
+    assert.equal(parsed.month, '2026-12');
+    assert.equal(parsed.date, '2026-12-18');
+    assert.equal(parsed.categoria, 'operaciones');
+    assert.equal(parsed.count, 1);
+    assert.equal(parsed.notificaciones[0].tipo, 'operaciones_recibida');
+
+    assert.equal(buildNotificacionesExportFilename('json'), 'notificaciones_noc.json');
+    assert.equal(
+      buildNotificacionesExportFilename('json', { month: '2026-12', categoria: 'operaciones' }),
+      'notificaciones_noc_operaciones_2026-12.json'
+    );
+    assert.equal(
+      buildNotificacionesExportFilename('json', {
+        month: '2026-12',
+        date: '2026-12-18',
+        categoria: 'operaciones',
+      }),
+      'notificaciones_noc_operaciones_2026-12-18.json'
+    );
   });
 });

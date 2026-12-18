@@ -17,6 +17,7 @@ require_once $srcDir . '/SaePlusClient.php';
 require_once $srcDir . '/AdminOltClient.php';
 require_once $srcDir . '/AuthRepository.php';
 require_once $srcDir . '/UserRepository.php';
+require_once $srcDir . '/NotificacionesRepository.php';
 require_once $srcDir . '/DerivacionesRepository.php';
 require_once $srcDir . '/Router.php';
 require_once __DIR__ . '/RouterTest.php';
@@ -325,4 +326,193 @@ test('PHP DerivacionesRepository: atomic remit, 409 duplicate, technician scopin
 
     $afterDel = Router::dispatch('GET', '/derivaciones', ['include_hidden' => '1'], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $superToken);
     assertSame(0, count($afterDel['body']['data']));
+});
+
+test('PHP superadmin endpoints: DELETE /ordenes-sae/:id and PUT/DELETE /registros/:corr', function (): void {
+    $pdo = routerTest_createEnhancedPdo();
+    $config = ['timezone' => 'America/Caracas', 'auth_token_secret' => 'php-test-secret'];
+    $caps = authTest_caps();
+
+    $superRes = Router::dispatch('POST', '/auth/login', [], ['clave' => '31241', 'scope' => 'noc'], $pdo, $config, $caps);
+    $superToken = (string) $superRes['body']['token'];
+    $adminRes = Router::dispatch('POST', '/auth/login', [], ['clave' => 'wave2026', 'scope' => 'noc'], $pdo, $config, $caps);
+    $adminToken = (string) $adminRes['body']['token'];
+    $anaRes = Router::dispatch('POST', '/auth/login', [], ['clave' => 'wave123', 'scope' => 'noc'], $pdo, $config, $caps);
+    $anaToken = (string) $anaRes['body']['token'];
+
+    // 1) DELETE /ordenes-sae/:id
+    OrdenSaeRepository::ensureTables($pdo);
+    $pdo->prepare('INSERT INTO ordenes_sae (descripcion, analista_id, fecha_registro) VALUES (?, ?, ?)')
+        ->execute([
+            json_encode(['idOrden' => 'PHP-SAE-1', 'nroOrden' => 'WM88001', 'statusOrden' => 'FINALIZADA']),
+            2,
+            '2026-12-18 10:00:00',
+        ]);
+    $saeId = (int) $pdo->lastInsertId();
+    $pdo->prepare(
+        "INSERT INTO ordenes_sae_seguimiento (id_orden, nro_orden, first_seen_at, watch_until, status, ordenes_sae_id) "
+        . "VALUES (?, ?, '2026-12-18T14:00:00Z', '2026-12-19T14:00:00Z', 'FINALIZADA', ?)"
+    )->execute(['PHP-SAE-1', 'WM88001', $saeId]);
+
+    $denySae = Router::dispatch('DELETE', '/ordenes-sae/' . $saeId, [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(403, $denySae['status']);
+
+    $okDelSae = Router::dispatch('DELETE', '/ordenes-sae/' . $saeId, [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $superToken);
+    assertSame(200, $okDelSae['status']);
+    assertSame(true, $okDelSae['body']['deleted']);
+    assertSame(false, $pdo->query('SELECT id FROM ordenes_sae WHERE id = ' . $saeId)->fetch());
+    assertSame(null, $pdo->query("SELECT ordenes_sae_id FROM ordenes_sae_seguimiento WHERE id_orden = 'PHP-SAE-1'")->fetchColumn());
+
+    // 2) PUT & DELETE /registros/:corr
+    $c1 = Router::dispatch('POST', '/registros', [], [
+        'estado' => 'INICIO',
+        'analista' => 'Andres Rodriguez',
+        'fecha' => '2026-12-18',
+        'hora' => '09:00',
+        'tipoFalla' => 'Afectación OLT',
+        'olt' => 'OLT-1',
+        'observacion' => 'Obs inicial',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $anaToken);
+    assertSame(201, $c1['status']);
+    $corr = (string) $c1['body']['corr'];
+
+    $c2 = Router::dispatch('POST', '/registros', [], [
+        'id' => 'EV-A-' . $corr,
+        'estado' => 'ACTUALIZACION',
+        'analista' => 'Andres Rodriguez',
+        'fecha' => '2026-12-18',
+        'hora' => '09:00',
+        'horaAccion' => '09:20',
+        'tipoFalla' => 'Afectación OLT',
+        'olt' => 'OLT-1',
+        'observacionActualizacion' => 'En sitio',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $anaToken);
+    assertSame(201, $c2['status']);
+
+    $denyPutReg = Router::dispatch('PUT', '/registros/' . $corr, [], ['observacion' => 'X'], $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(403, $denyPutReg['status']);
+    $denyDelReg = Router::dispatch('DELETE', '/registros/' . $corr, [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(403, $denyDelReg['status']);
+
+    $okPutReg = Router::dispatch('PUT', '/registros/' . $corr, [], [
+        'estado' => 'FINALIZACION',
+        'tipoFalla' => 'LOS Total-OLT',
+        'olt' => 'OLT-EDITADA',
+        'ticket' => 'TK-77',
+        'usuarios' => 30,
+        'observacion' => 'Obs editada',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $superToken);
+    assertSame(200, $okPutReg['status']);
+    assertSame(2, count($okPutReg['body']['data']));
+    assertSame('OLT-EDITADA', $okPutReg['body']['data'][0]['olt']);
+    assertSame('FINALIZACION', $okPutReg['body']['data'][1]['estado']);
+    assertSame('EV-F-' . $corr, $okPutReg['body']['data'][1]['id']);
+    assertSame('TK-77', $okPutReg['body']['data'][1]['ticket']);
+    assertSame(30, $okPutReg['body']['data'][1]['usuarios']);
+
+    $okDelReg = Router::dispatch('DELETE', '/registros/' . $corr, [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $superToken);
+    assertSame(200, $okDelReg['status']);
+    assertSame(true, $okDelReg['body']['deleted']);
+    assertSame(2, $okDelReg['body']['deletedRows']);
+
+    $afterDelReg = Router::dispatch('GET', '/registros/' . $corr, [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $superToken);
+    assertSame(404, $afterDelReg['status']);
+});
+
+test('PHP department sharing, recibidoPorNombre, comentarioAt, and GET /notificaciones', function (): void {
+    $pdo = routerTest_createEnhancedPdo();
+    $config = ['timezone' => 'America/Caracas', 'auth_token_secret' => 'php-test-secret'];
+    $caps = authTest_caps();
+
+    $adminRes = Router::dispatch('POST', '/auth/login', [], ['clave' => 'wave2026', 'scope' => 'noc'], $pdo, $config, $caps);
+    $adminToken = (string) $adminRes['body']['token'];
+    $anaRes = Router::dispatch('POST', '/auth/login', [], ['clave' => 'wave123', 'scope' => 'noc'], $pdo, $config, $caps);
+    $anaToken = (string) $anaRes['body']['token'];
+
+    $u1 = Router::dispatch('POST', '/usuarios', [], [
+        'nombre' => 'Operador Uno',
+        'rol' => 'tecnico',
+        'area' => 'Operaciones',
+        'clave' => 'op-uno-1',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(201, $u1['status']);
+    $u1Id = (int) $u1['body']['data']['id'];
+
+    $u2 = Router::dispatch('POST', '/usuarios', [], [
+        'nombre' => 'Operador Dos',
+        'rol' => 'tecnico',
+        'area' => 'Operaciones',
+        'clave' => 'op-dos-2',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(201, $u2['status']);
+
+    $uOther = Router::dispatch('POST', '/usuarios', [], [
+        'nombre' => 'Empalmador Tres',
+        'rol' => 'tecnico',
+        'area' => 'Empalme',
+        'clave' => 'emp-tres-3',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(201, $uOther['status']);
+
+    $u1Login = Router::dispatch('POST', '/auth/login', [], ['clave' => 'op-uno-1', 'scope' => 'tecnico'], $pdo, $config, $caps);
+    $u2Login = Router::dispatch('POST', '/auth/login', [], ['clave' => 'op-dos-2', 'scope' => 'tecnico'], $pdo, $config, $caps);
+    $uOtherLogin = Router::dispatch('POST', '/auth/login', [], ['clave' => 'emp-tres-3', 'scope' => 'tecnico'], $pdo, $config, $caps);
+    $u1Token = (string) $u1Login['body']['token'];
+    $u2Token = (string) $u2Login['body']['token'];
+    $uOtherToken = (string) $uOtherLogin['body']['token'];
+
+    $rep = Router::dispatch('POST', '/registros', [], [
+        'estado' => 'INICIO',
+        'analista' => 'Andres Rodriguez',
+        'fecha' => '2026-12-18',
+        'hora' => '09:00',
+        'tipoFalla' => 'Avería de Red',
+        'olt' => 'HUB-CARUPANO',
+        'ticket' => 'TK-PHP-1',
+        'observacion' => 'Atenuación crítica',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $anaToken);
+    assertSame(201, $rep['status']);
+    $corr = (string) $rep['body']['corr'];
+
+    $remit = Router::dispatch('POST', '/derivaciones', [], [
+        'corr' => $corr,
+        'tecnicoUsuarioId' => $u1Id,
+        'observacionDerivacion' => 'Revisar en sitio',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $anaToken);
+    assertSame(201, $remit['status']);
+    $derivId = (int) $remit['body']['data']['id'];
+
+    // U2 (same department Operaciones) sees the order, while Empalme does not
+    $listU2 = Router::dispatch('GET', '/tecnico/derivaciones', [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $u2Token);
+    assertSame(200, $listU2['status']);
+    assertSame(1, count($listU2['body']['data']));
+
+    $listOther = Router::dispatch('GET', '/tecnico/derivaciones', [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $uOtherToken);
+    assertSame(200, $listOther['status']);
+    assertSame(0, count($listOther['body']['data']));
+
+    // U2 confirms recibido -> stamps recibidoPorNombre = Operador Dos
+    $recRes = Router::dispatch('PATCH', '/tecnico/derivaciones/' . $derivId, [], [
+        'recibido' => true,
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $u2Token);
+    assertSame(200, $recRes['status']);
+    assertSame('Operador Dos', $recRes['body']['data']['recibidoPorNombre']);
+
+    // U1 adds comment -> stamps comentarioAt & comentarioPorNombre = Operador Uno
+    $comRes = Router::dispatch('PATCH', '/tecnico/derivaciones/' . $derivId, [], [
+        'observacionArea' => 'En sitio trabajando',
+    ], $pdo, $config, $caps, null, null, '', 'Bearer ' . $u1Token);
+    assertSame(200, $comRes['status']);
+    assertSame('Operador Uno', $comRes['body']['data']['comentarioPorNombre']);
+    assertTrue(trim((string) ($comRes['body']['data']['comentarioAt'] ?? '')) !== '');
+
+    // Technician is denied /notificaciones, NOC can fetch persisted JSON notifications
+    $denyNotif = Router::dispatch('GET', '/notificaciones', [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $u1Token);
+    assertSame(403, $denyNotif['status']);
+
+    $nocNotif = Router::dispatch('GET', '/notificaciones', ['categoria' => 'operaciones', 'destino' => 'noc'], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $anaToken);
+    assertSame(200, $nocNotif['status']);
+    assertSame(2, count($nocNotif['body']['data']));
+    assertSame('operaciones_comentario', $nocNotif['body']['data'][0]['tipo']);
+    assertSame('operaciones_recibida', $nocNotif['body']['data'][1]['tipo']);
 });

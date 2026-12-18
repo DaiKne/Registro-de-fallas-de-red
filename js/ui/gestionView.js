@@ -11,10 +11,19 @@ import { store } from '../state/store.js';
 import { $, showToast } from './dom.js';
 import { renderIcon } from './icons.js';
 import {
+  loadOrdenesSaeGestion,
+  renderOrdenesSaeGestion,
+  syncOrdenesSaeGestionCountBadge,
+} from './ordenesSaeGestion.js';
+import {
   loadRemitidosGestion,
   renderRemitidosGestion,
   syncRemitidosGestionCountBadge,
 } from './remitidosGestion.js';
+import {
+  renderReportesGestion,
+  syncReportesGestionCountBadge,
+} from './reportesGestion.js';
 import {
   loadUsuariosGestion,
   openUsuarioCreateModal,
@@ -55,7 +64,8 @@ const CATALOG_META = {
   },
 };
 
-const VALID_TABS = new Set([...Object.keys(CATALOG_META), 'usuarios', 'remitidos']);
+const SUPERADMIN_ONLY_TABS = new Set(['remitidos', 'ordenes-sae', 'reportes']);
+const VALID_TABS = new Set([...Object.keys(CATALOG_META), 'usuarios', ...SUPERADMIN_ONLY_TABS]);
 
 let activeTab = 'analistas';
 let editingContext = null;
@@ -95,6 +105,8 @@ function syncTabCounts() {
   });
   syncUsuariosCountBadge();
   syncRemitidosGestionCountBadge();
+  syncOrdenesSaeGestionCountBadge();
+  syncReportesGestionCountBadge();
 }
 
 function syncTabButtons() {
@@ -109,17 +121,17 @@ export function getActiveGestionTab() {
 
 export function setActiveGestionTab(resource) {
   if (!VALID_TABS.has(resource)) return;
-  if (resource === 'remitidos' && !isSuperadminActor()) return;
+  if (SUPERADMIN_ONLY_TABS.has(resource) && !isSuperadminActor()) return;
   activeTab = resource;
 }
 
 export function renderGestionView() {
-  if (activeTab === 'remitidos' && !isSuperadminActor()) {
+  if (SUPERADMIN_ONLY_TABS.has(activeTab) && !isSuperadminActor()) {
     activeTab = 'analistas';
   }
   syncTabCounts();
   syncTabButtons();
-  $('btnGestionAdd')?.classList?.toggle('is-hidden', activeTab === 'remitidos');
+  $('btnGestionAdd')?.classList?.toggle('is-hidden', SUPERADMIN_ONLY_TABS.has(activeTab));
 
   if (activeTab === 'usuarios') {
     renderUsuariosGestion();
@@ -128,6 +140,16 @@ export function renderGestionView() {
 
   if (activeTab === 'remitidos') {
     renderRemitidosGestion();
+    return;
+  }
+
+  if (activeTab === 'ordenes-sae') {
+    renderOrdenesSaeGestion();
+    return;
+  }
+
+  if (activeTab === 'reportes') {
+    renderReportesGestion();
     return;
   }
 
@@ -410,7 +432,7 @@ export function initGestionView({ onCatalogMutated, getRole } = {}) {
     if (!btn) return;
     const nextTab = btn.dataset?.gTab;
     if (!nextTab || !VALID_TABS.has(nextTab) || nextTab === activeTab) return;
-    if (nextTab === 'remitidos' && !isSuperadminActor()) return;
+    if (SUPERADMIN_ONLY_TABS.has(nextTab) && !isSuperadminActor()) return;
     activeTab = nextTab;
     const searchEl = $('gSearch');
     if (searchEl) searchEl.value = '';
@@ -419,6 +441,8 @@ export function initGestionView({ onCatalogMutated, getRole } = {}) {
       void loadUsuariosGestion();
     } else if (activeTab === 'remitidos') {
       void loadRemitidosGestion();
+    } else if (activeTab === 'ordenes-sae') {
+      void loadOrdenesSaeGestion();
     }
   });
 

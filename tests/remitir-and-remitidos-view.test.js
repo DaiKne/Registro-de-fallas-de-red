@@ -151,7 +151,8 @@ function createMockElement(tagName = 'div', id = '') {
         el.id === 'list' ||
         el.id === 'remitidosList' ||
         el.id === 'remitidosKpiGrid' ||
-        el.id === 'kpiGrid'
+        el.id === 'kpiGrid' ||
+        el.id === 'nocNotifList'
       ) {
         el.children = parseButtonsFromHtml(_innerHTML, el);
       }
@@ -247,6 +248,7 @@ function matchesSimpleSelector(el, sel) {
   if (sel === '[data-rem-count]') return el.dataset?.remCount !== undefined;
   if (sel === '[data-rem-estado]') return el.dataset?.remEstado !== undefined;
   if (sel === '[data-rem-kpi]') return el.dataset?.remKpi !== undefined;
+  if (sel === '[data-notif-operaciones]') return el.dataset?.notifOperaciones !== undefined;
   return el.tagName === sel.toUpperCase();
 }
 
@@ -321,10 +323,16 @@ function createMockDocument() {
     ['remDetailNocMeta', 'div'],
     ['remDetailObsDerivacion', 'div'],
     ['remDetailTechMeta', 'div'],
+    ['remDetailObsAreaMeta', 'span'],
     ['remDetailObsArea', 'div'],
     ['btnRemDetailTicket', 'button'],
     ['btnCloseRemDetailModal', 'button'],
     ['btnCloseRemDetailFooter', 'button'],
+    ['nocNotifPanel', 'div'],
+    ['btnNocNotif', 'button'],
+    ['nocNotifBadge', 'span'],
+    ['btnNocNotifClear', 'button'],
+    ['nocNotifList', 'div'],
     ['pushStatusText', 'span'],
     ['btnPushToggle', 'button'],
     ['pushMobileHint', 'div'],
@@ -433,10 +441,15 @@ const {
   initRemitidosView,
   loadRemitidos,
   openRemitidoDetailModal,
+  pollOperacionesNotifications,
   renderRemitidosView,
   resetRemitidosViewState,
   setRemitidosData,
 } = await import('../js/ui/remitidosView.js');
+const {
+  getOperacionesUnreadAlerts,
+  resetNotificationCenterState,
+} = await import('../js/ui/notificationCenter.js');
 const {
   enablePushNotifications,
   getPushState,
@@ -754,9 +767,12 @@ describe('NOC Remitir workflow & Remitidos view', () => {
         estado: 'RESUELTO',
         vistoAt: '2026-12-12 16:04:00',
         recibidoAt: '2026-12-12 18:10:00',
+        recibidoPorNombre: 'Pedro Empalme',
         observacionDerivacion: 'Atenuación alta en NAP-14',
         registroAreaDerivada: '2026-12-12 18:10:00',
         observacionArea: 'Fusión rehecha, potencia -17 dBm',
+        comentarioAt: '2026-12-12 18:22:00',
+        comentarioPorNombre: 'Pedro Empalme',
       },
     ];
 
@@ -798,6 +814,8 @@ describe('NOC Remitir workflow & Remitidos view', () => {
     assert.match(listEl.innerHTML, /Sin ver/);
     assert.match(listEl.innerHTML, /16:04/);
     assert.match(listEl.innerHTML, /18:10/);
+    assert.match(listEl.innerHTML, /Por: Pedro Empalme/);
+    assert.match(listEl.innerHTML, /18:22 · 12\/12 · Pedro Empalme/);
 
     // Filter by estado = EN_PROCESO
     const inProgressTab = mockDoc
@@ -838,6 +856,14 @@ describe('NOC Remitir workflow & Remitidos view', () => {
     assert.doesNotMatch(mockDoc.getElementById('remDetailTechMeta').innerHTML, /<script>/i);
     assert.match(mockDoc.getElementById('remDetailTechMeta').innerHTML, /Hora visto/);
     assert.match(mockDoc.getElementById('remDetailTechMeta').innerHTML, /Hora recibido/);
+    assert.match(mockDoc.getElementById('remDetailTechMeta').innerHTML, /Recibido por/);
+    assert.match(mockDoc.getElementById('remDetailTechMeta').innerHTML, /Hora comentario/);
+
+    openRemitidoDetailModal(3);
+    assert.match(mockDoc.getElementById('remDetailTechMeta').innerHTML, /Pedro Empalme/);
+    assert.match(mockDoc.getElementById('remDetailTechMeta').innerHTML, /2026-12-12 18:22:00/);
+    assert.match(mockDoc.getElementById('remDetailObsAreaMeta').textContent, /2026-12-12 18:22:00/);
+    openRemitidoDetailModal(1);
 
     await mockDoc.getElementById('btnRemDetailTicket').click();
     assert.deepEqual(openedTickets, ['0000301']);
@@ -860,7 +886,8 @@ describe('NOC Remitir workflow & Remitidos view', () => {
     assert.match(html, /id="rmObs"/);
     assert.match(html, /id="btnConfirmRemitir"/);
     assert.match(html, /id="remitidoDetailModal"/);
-    assert.match(html, /js\/main\.js\?v=74/);
+    assert.match(html, /id="remDetailObsAreaMeta"/);
+    assert.match(html, /js\/main\.js\?v=75/);
 
     const swMessages = [];
     const fetchCalls = [];
@@ -1229,5 +1256,100 @@ describe('NOC Remitir workflow & Remitidos view', () => {
     assert.equal(remittedCalls, 0);
     assert.equal(getConsolidated().find((r) => r.corr === '0000701').estado, 'INICIO');
     assert.equal(mockDoc.getElementById('btnConfirmRemitir').disabled, false);
+  });
+
+  it('polls Operaciones -> NOC notifications, triggers alerts/sound/push, and opens Remitidos detail on click', async () => {
+    resetNotificationCenterState();
+    resetRemitidosViewState();
+
+    let pollCount = 0;
+    let soundCalls = 0;
+    const pushAlerts = [];
+    let navigatedToRemitidos = 0;
+
+    const notifItem = {
+      id: 42,
+      tipo: 'operaciones_recibida',
+      categoria: 'operaciones',
+      destinoRol: 'noc',
+      titulo: 'Operaciones recibió · EV-F-0000801',
+      mensaje: 'Operador Uno marcó como recibida la orden (Avería · HUB-CARUPANO)',
+      derivacionId: 801,
+      correlativo: '0000801',
+      createdAt: '2026-12-18 13:15:00',
+    };
+
+    const derivItem = {
+      id: 801,
+      registroId: 901,
+      correlativo: '0000801',
+      idEvento: 'EV-F-0000801',
+      tipoFalla: 'Avería de Red',
+      olt: 'HUB-CARUPANO',
+      areaDerivada: 'Operaciones',
+      tecnicoNombre: 'Operador Uno',
+      remitidoPor: 'David Moro',
+      fechaDerivacion: '2026-12-18 13:00:00',
+      estado: 'EN_PROCESO',
+      vistoAt: '2026-12-18 13:05:00',
+      recibidoAt: '2026-12-18 13:15:00',
+      recibidoPorNombre: 'Operador Uno',
+      observacionDerivacion: 'Verificar troncal',
+      observacionArea: 'En camino',
+      comentarioAt: '2026-12-18 13:15:00',
+      comentarioPorNombre: 'Operador Uno',
+    };
+
+    initRemitidosView({
+      onNavigateToRemitidos: () => {
+        navigatedToRemitidos += 1;
+      },
+      fetchDerivacionesImpl: async () => ({
+        data: [derivItem],
+        stats: { total: 1, pendiente: 0, enProceso: 1, resuelto: 0 },
+      }),
+      fetchNotificacionesImpl: async (_apiBase, params) => {
+        pollCount += 1;
+        if (pollCount === 1) {
+          assert.equal(params.sinceId ?? '', '');
+          return { ok: true, data: [], maxId: 40, total: 0 };
+        }
+        assert.equal(params.sinceId, 40);
+        return { ok: true, data: [notifItem], maxId: 42, total: 1 };
+      },
+      playSoundImpl: async () => {
+        soundCalls += 1;
+      },
+      notifyOperacionesPushImpl: async (alerts) => {
+        pushAlerts.push(...alerts);
+        return true;
+      },
+    });
+
+    // First poll sets baseline (maxId = 40) without alerting
+    await pollOperacionesNotifications();
+    assert.equal(getOperacionesUnreadAlerts().length, 0);
+    assert.equal(soundCalls, 0);
+
+    // Second poll receives new notification id=42 -> alerts NOC
+    await pollOperacionesNotifications();
+    assert.equal(getOperacionesUnreadAlerts().length, 1);
+    assert.equal(soundCalls, 1);
+    assert.equal(pushAlerts.length, 1);
+    assert.equal(mockDoc.getElementById('nocNotifBadge').textContent, '1');
+    assert.match(mockDoc.getElementById('nocNotifList').innerHTML, /Operaciones recibió/);
+
+    // Click notification -> dismisses alert, navigates to Remitidos, and opens detail modal
+    const notifBtn = mockDoc
+      .getElementById('nocNotifList')
+      .querySelectorAll('[data-notif-operaciones]')[0];
+    assert.ok(notifBtn);
+    await mockDoc.getElementById('nocNotifList').dispatchEvent({ type: 'click', target: notifBtn });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    assert.equal(getOperacionesUnreadAlerts().length, 0);
+    assert.equal(navigatedToRemitidos, 1);
+    assert.equal(mockDoc.getElementById('remitidoDetailModal').classList.contains('show'), true);
+    assert.match(mockDoc.getElementById('remDetailTitle').textContent, /EV-F-0000801/);
   });
 });

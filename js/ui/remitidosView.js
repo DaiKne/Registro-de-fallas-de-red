@@ -1,9 +1,17 @@
+import { REMITIDOS_NOTIF_POLL_INTERVAL_MS } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
 import { normalizeSearchText } from '../domain/olt.js';
-import { fetchDerivaciones } from '../services/api.js';
+import { fetchDerivaciones, fetchNotificaciones } from '../services/api.js';
+import { createBackgroundInterval } from '../services/backgroundKeepAlive.js';
 import { getConsolidated, store } from '../state/store.js';
 import { $, showToast, syncMonthSelectOptions } from './dom.js';
 import { renderIcon } from './icons.js';
+import {
+  addOperacionesAlerts,
+  dismissOperacionesAlert,
+} from './notificationCenter.js';
+import { notifyOperacionesUpdatePush } from './pushNotifications.js';
+import { playNotificationSound } from './sound.js';
 
 const ESTADO_META = Object.freeze({
   PENDIENTE: { label: 'Pendiente', cls: 'rem-pendiente' },
@@ -24,8 +32,19 @@ let searchQuery = '';
 let selectedId = 0;
 let requestEpoch = 0;
 
+let pollHandle = null;
+let isPollingNotifs = false;
+let hasNotifBaseline = false;
+let lastNotifId = 0;
+let seenNotifIds = new Set();
+let activeNotifPollIntervalMs = REMITIDOS_NOTIF_POLL_INTERVAL_MS;
+
 let fetchDerivacionesFn = fetchDerivaciones;
+let fetchNotificacionesFn = fetchNotificaciones;
 let onOpenTicketFn = null;
+let onNavigateToRemitidosFn = null;
+let playSoundFn = playNotificationSound;
+let notifyOperacionesPushFn = notifyOperacionesUpdatePush;
 
 const boundElements = new WeakSet();
 const boundDocs = new WeakSet();
@@ -115,10 +134,12 @@ function filterBaseDerivaciones({ month = '', area = '', query = '' } = {}) {
           item?.cajaNap,
           item?.ticket,
           item?.tecnicoNombre,
+          item?.recibidoPorNombre,
           item?.areaDerivada,
           item?.remitidoPor,
           item?.observacionDerivacion,
           item?.observacionArea,
+          item?.comentarioPorNombre,
           item?.estado,
         ].join(' ')
       );
@@ -253,6 +274,25 @@ function updateBanner() {
   banner.innerHTML = '';
 }
 
+function resolveComentarioTimestamp(item) {
+  const explicit = String(item?.comentarioAt || '').trim();
+  if (explicit) return explicit;
+  if (String(item?.observacionArea || '').trim()) {
+    return String(item?.registroAreaDerivada || '').trim();
+  }
+  return '';
+}
+
+function formatCompactTimestamp(rawTimestamp) {
+  const clean = String(rawTimestamp ?? '').trim();
+  if (!clean) return '';
+  const timeMatch = clean.match(/\b(\d{2}:\d{2})(?::\d{2})?\b/);
+  const dateMatch = clean.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  const timePart = timeMatch ? timeMatch[1] : clean;
+  const datePart = dateMatch ? `${dateMatch[3]}/${dateMatch[2]}` : '';
+  return datePart ? `${timePart} · ${datePart}` : timePart;
+}
+
 function renderRemitidoRow(item) {
   const meta = getEstadoMeta(item.estado);
   const isSelected = selectedId > 0 && selectedId === Number(item.id);
@@ -262,9 +302,20 @@ function renderRemitidoRow(item) {
     ? `<div class="noc-obs-preview" title="${escapeHtml(item.observacionDerivacion)}"><b>NOC:</b> ${escapeHtml(item.observacionDerivacion)}</div>`
     : '';
   const commentText = String(item.observacionArea ?? '').trim();
+  const commentTime = resolveComentarioTimestamp(item);
+  const commentSubParts = [
+    commentTime ? formatCompactTimestamp(commentTime) : '',
+    item.comentarioPorNombre || '',
+  ].filter(Boolean);
+  const commentSubHtml =
+    commentSubParts.length > 0
+      ? `<div class="noc-status-sub">${escapeHtml(commentSubParts.join(' · '))}</div>`
+      : '';
   const commentCellHtml = commentText
-    ? `<div class="rem-comment-cell" title="${escapeHtml(commentText)}">${escapeHtml(commentText)}</div>`
+    ? `<div class="rem-comment-cell" title="${escapeHtml(commentText)}"><div>${escapeHtml(commentText)}</div>${commentSubHtml}</div>`
     : `<div class="rem-comment-cell"><span class="rem-time-empty">Sin comentarios</span></div>`;
+
+  const recibidoSub = item.recibidoPorNombre ? `Por: ${item.recibidoPorNombre}` : '';
 
   return `<div class="remitidos-row ${isSelected ? 'selected' : ''}" data-rem-id="${Number(item.id)}">
     <div class="report-main-cell">
@@ -286,7 +337,7 @@ function renderRemitidoRow(item) {
     ${commentCellHtml}
     <div class="report-date">${escapeHtml(item.fechaDerivacion || '—')}</div>
     ${formatRemitidoHoraCell(item.vistoAt, 'Sin ver')}
-    ${formatRemitidoHoraCell(resolveRecibidoTimestamp(item), 'Pendiente')}
+    ${formatRemitidoHoraCell(resolveRecibidoTimestamp(item), 'Pendiente', recibidoSub)}
     <div>
       <span class="status-pill ${meta.cls}" data-estado="${escapeHtml(item.estado || '')}">
         <span class="status-dot"></span>
@@ -311,7 +362,7 @@ function resolveRecibidoTimestamp(item) {
   return '';
 }
 
-function formatRemitidoHoraCell(rawTimestamp, emptyLabel) {
+function formatRemitidoHoraCell(rawTimestamp, emptyLabel, extraSub = '') {
   const clean = String(rawTimestamp ?? '').trim();
   if (!clean) {
     return `<div><span class="rem-time-empty">${escapeHtml(emptyLabel)}</span></div>`;
@@ -319,7 +370,8 @@ function formatRemitidoHoraCell(rawTimestamp, emptyLabel) {
   const timeMatch = clean.match(/\b(\d{2}:\d{2})(?::\d{2})?\b/);
   const dateMatch = clean.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
   const primary = timeMatch ? timeMatch[1] : clean;
-  const sub = dateMatch ? `${dateMatch[3]}/${dateMatch[2]}` : '';
+  const datePart = dateMatch ? `${dateMatch[3]}/${dateMatch[2]}` : '';
+  const sub = [datePart, extraSub].filter(Boolean).join(' · ');
   return `<div class="rem-time-cell" title="${escapeHtml(clean)}">
     <div>${escapeHtml(primary)}</div>
     ${sub ? `<div class="noc-status-sub">${escapeHtml(sub)}</div>` : ''}
@@ -487,14 +539,21 @@ export function openRemitidoDetailModal(derivacionId) {
   }
 
   if (techMetaEl) {
+    const recibidoTs = resolveRecibidoTimestamp(item);
+    const commentTs = resolveComentarioTimestamp(item);
     const techItems = [
       ['Estado técnico', meta.label],
       ['Área derivada', item.areaDerivada || '—'],
       ['Técnico asignado', item.tecnicoNombre || '—'],
+      ['Recibido por', item.recibidoPorNombre || (recibidoTs ? 'Confirmado' : 'Pendiente')],
       ['Hora visto', item.vistoAt || 'Sin ver'],
-      ['Hora recibido', resolveRecibidoTimestamp(item) || 'Pendiente'],
+      ['Hora recibido', recibidoTs || 'Pendiente'],
+      ['Hora comentario', commentTs || 'Sin comentarios'],
       ['Registro de atención', item.registroAreaDerivada || 'Pendiente'],
     ];
+    if (item.comentarioPorNombre) {
+      techItems.push(['Comentario por', item.comentarioPorNombre]);
+    }
     techMetaEl.innerHTML = techItems
       .map(
         ([label, value]) => `<div class="noc-meta-item">
@@ -503,6 +562,13 @@ export function openRemitidoDetailModal(derivacionId) {
         </div>`
       )
       .join('');
+  }
+
+  const obsAreaMetaEl = $('remDetailObsAreaMeta');
+  if (obsAreaMetaEl) {
+    const commentTs = resolveComentarioTimestamp(item);
+    const metaParts = [commentTs, item.comentarioPorNombre || ''].filter(Boolean);
+    obsAreaMetaEl.textContent = metaParts.join(' · ');
   }
 
   if (obsAreaEl) {
@@ -579,15 +645,116 @@ function applyEstadoSelection(nextEstado) {
 }
 
 /**
+ * Polls GET /api/notificaciones for Operaciones -> NOC updates (recibida, finalizada, comentario).
+ */
+export async function pollOperacionesNotifications({ fromPush = false } = {}) {
+  if (isPollingNotifs) return false;
+  const requestApiBase = store.apiBaseUrl;
+  const epoch = requestEpoch;
+  isPollingNotifs = true;
+
+  try {
+    const res = await fetchNotificacionesFn(requestApiBase, {
+      categoria: 'operaciones',
+      destino: 'noc',
+      ...(hasNotifBaseline && lastNotifId > 0 ? { sinceId: lastNotifId } : {}),
+      limit: 100,
+    });
+    if (store.apiBaseUrl !== requestApiBase || epoch !== requestEpoch) {
+      return false;
+    }
+
+    const items = Array.isArray(res?.data) ? res.data : [];
+    const maxId = Number(res?.maxId ?? 0);
+
+    if (!hasNotifBaseline) {
+      hasNotifBaseline = true;
+      const highestItem = items.reduce((max, it) => Math.max(max, Number(it?.id ?? 0)), 0);
+      lastNotifId = Math.max(maxId, highestItem);
+      for (const it of items) {
+        const idNum = Number(it?.id ?? 0);
+        if (idNum > 0) seenNotifIds.add(idNum);
+      }
+      return true;
+    }
+
+    const newItems = [];
+    for (const item of items) {
+      const idNum = Number(item?.id ?? 0);
+      if (idNum > 0) {
+        if (idNum > lastNotifId) lastNotifId = idNum;
+        if (!seenNotifIds.has(idNum)) {
+          seenNotifIds.add(idNum);
+          newItems.push(item);
+        }
+      }
+    }
+    if (maxId > lastNotifId) {
+      lastNotifId = maxId;
+    }
+
+    if (newItems.length > 0) {
+      addOperacionesAlerts(newItems);
+      void playSoundFn();
+      if (!fromPush) {
+        void notifyOperacionesPushFn(newItems);
+      }
+      const latest = newItems[0];
+      showToast(
+        newItems.length === 1
+          ? latest.titulo || 'Actualización de Operaciones'
+          : `${newItems.length} actualizaciones de Operaciones`,
+        latest?.tipo === 'operaciones_finalizada' ? 'check-circle' : 'bell'
+      );
+      void loadRemitidos({ manual: false });
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (epoch === requestEpoch) {
+      isPollingNotifs = false;
+    }
+  }
+}
+
+/**
+ * Starts background polling for Operaciones -> NOC notifications.
+ */
+export function startRemitidosNotificationsPolling() {
+  if (pollHandle === null) {
+    pollHandle = createBackgroundInterval(() => {
+      void pollOperacionesNotifications({ fromPush: false });
+    }, activeNotifPollIntervalMs);
+  }
+  void pollOperacionesNotifications({ fromPush: false });
+}
+
+/**
+ * Stops background polling for Operaciones -> NOC notifications.
+ */
+export function stopRemitidosNotificationsPolling() {
+  if (pollHandle !== null) {
+    pollHandle.stop();
+    pollHandle = null;
+  }
+}
+
+/**
  * Resets cached remitted derivations, filters, and modal state (used on logout / tests).
  */
 export function resetRemitidosViewState() {
+  stopRemitidosNotificationsPolling();
   requestEpoch += 1;
   allDerivaciones = [];
   providedStats = null;
   lastError = '';
   isLoading = false;
   hasLoaded = false;
+  isPollingNotifs = false;
+  hasNotifBaseline = false;
+  lastNotifId = 0;
+  seenNotifIds = new Set();
   estadoFilter = '';
   areaFilter = '';
   monthFilter = '';
@@ -601,11 +768,27 @@ export function resetRemitidosViewState() {
  */
 export function initRemitidosView({
   onOpenTicket = null,
+  onNavigateToRemitidos = null,
   fetchDerivacionesImpl = fetchDerivaciones,
+  fetchNotificacionesImpl = fetchNotificaciones,
+  pollIntervalMs = REMITIDOS_NOTIF_POLL_INTERVAL_MS,
+  playSoundImpl = playNotificationSound,
+  notifyOperacionesPushImpl = notifyOperacionesUpdatePush,
 } = {}) {
   onOpenTicketFn = typeof onOpenTicket === 'function' ? onOpenTicket : null;
+  onNavigateToRemitidosFn =
+    typeof onNavigateToRemitidos === 'function' ? onNavigateToRemitidos : null;
   fetchDerivacionesFn =
     typeof fetchDerivacionesImpl === 'function' ? fetchDerivacionesImpl : fetchDerivaciones;
+  fetchNotificacionesFn =
+    typeof fetchNotificacionesImpl === 'function' ? fetchNotificacionesImpl : fetchNotificaciones;
+  activeNotifPollIntervalMs =
+    Number(pollIntervalMs) > 0 ? Number(pollIntervalMs) : REMITIDOS_NOTIF_POLL_INTERVAL_MS;
+  playSoundFn = typeof playSoundImpl === 'function' ? playSoundImpl : playNotificationSound;
+  notifyOperacionesPushFn =
+    typeof notifyOperacionesPushImpl === 'function'
+      ? notifyOperacionesPushImpl
+      : notifyOperacionesUpdatePush;
 
   bindOnce($('remitidosKpiGrid'), 'click', (event) => {
     const kpiBtn = event.target.closest('[data-rem-kpi]');
@@ -670,6 +853,23 @@ export function initRemitidosView({
     if (!corr) return;
     closeRemitidoDetailModal();
     onOpenTicketFn?.(corr);
+  });
+
+  bindOnce($('nocNotifList'), 'click', (event) => {
+    const item = event.target.closest('[data-notif-operaciones]');
+    if (!item) return;
+    dismissOperacionesAlert(item.dataset.notifOperaciones);
+    $('nocNotifPanel')?.classList.remove('show');
+    $('btnNocNotif')?.setAttribute('aria-expanded', 'false');
+    onNavigateToRemitidosFn?.();
+    const derivacionId = Number(item.dataset.derivacionId || 0);
+    if (derivacionId > 0) {
+      if (!openRemitidoDetailModal(derivacionId)) {
+        void loadRemitidos({ manual: false }).then((ok) => {
+          if (ok) openRemitidoDetailModal(derivacionId);
+        });
+      }
+    }
   });
 
   if (typeof document !== 'undefined' && !boundDocs.has(document)) {

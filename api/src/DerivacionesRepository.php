@@ -40,8 +40,13 @@ CREATE TABLE IF NOT EXISTS derivaciones (
     estado TEXT NOT NULL DEFAULT 'PENDIENTE' CHECK (estado IN ('PENDIENTE', 'EN_PROCESO', 'RESUELTO')),
     visto_at TEXT DEFAULT NULL,
     recibido_at TEXT DEFAULT NULL,
+    recibido_por_usuario_id INTEGER DEFAULT NULL REFERENCES usuarios(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    recibido_por_nombre TEXT DEFAULT NULL,
     registro_area_derivada TEXT DEFAULT NULL,
     observacion_area TEXT DEFAULT NULL,
+    comentario_at TEXT DEFAULT NULL,
+    comentario_por_usuario_id INTEGER DEFAULT NULL REFERENCES usuarios(id) ON DELETE SET NULL ON UPDATE CASCADE,
+    comentario_por_nombre TEXT DEFAULT NULL,
     oculto INTEGER NOT NULL DEFAULT 0 CHECK (oculto IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_derivaciones_registro_id ON derivaciones(registro_id);
@@ -67,6 +72,21 @@ SQL);
             if (!isset($existingCols['oculto'])) {
                 $pdo->exec('ALTER TABLE derivaciones ADD COLUMN oculto INTEGER NOT NULL DEFAULT 0');
             }
+            if (!isset($existingCols['recibido_por_usuario_id'])) {
+                $pdo->exec('ALTER TABLE derivaciones ADD COLUMN recibido_por_usuario_id INTEGER DEFAULT NULL');
+            }
+            if (!isset($existingCols['recibido_por_nombre'])) {
+                $pdo->exec('ALTER TABLE derivaciones ADD COLUMN recibido_por_nombre TEXT DEFAULT NULL');
+            }
+            if (!isset($existingCols['comentario_at'])) {
+                $pdo->exec('ALTER TABLE derivaciones ADD COLUMN comentario_at TEXT DEFAULT NULL');
+            }
+            if (!isset($existingCols['comentario_por_usuario_id'])) {
+                $pdo->exec('ALTER TABLE derivaciones ADD COLUMN comentario_por_usuario_id INTEGER DEFAULT NULL');
+            }
+            if (!isset($existingCols['comentario_por_nombre'])) {
+                $pdo->exec('ALTER TABLE derivaciones ADD COLUMN comentario_por_nombre TEXT DEFAULT NULL');
+            }
         } else {
             $pdo->exec(<<<'SQL'
 CREATE TABLE IF NOT EXISTS `derivaciones` (
@@ -81,8 +101,13 @@ CREATE TABLE IF NOT EXISTS `derivaciones` (
     `estado` enum('PENDIENTE','EN_PROCESO','RESUELTO') NOT NULL DEFAULT 'PENDIENTE',
     `visto_at` datetime DEFAULT NULL,
     `recibido_at` datetime DEFAULT NULL,
+    `recibido_por_usuario_id` int(11) DEFAULT NULL,
+    `recibido_por_nombre` varchar(150) DEFAULT NULL,
     `registro_area_derivada` varchar(100) DEFAULT NULL,
     `observacion_area` text DEFAULT NULL,
+    `comentario_at` datetime DEFAULT NULL,
+    `comentario_por_usuario_id` int(11) DEFAULT NULL,
+    `comentario_por_nombre` varchar(150) DEFAULT NULL,
     `oculto` tinyint(1) NOT NULL DEFAULT 0,
     PRIMARY KEY (`id`),
     UNIQUE KEY `uq_derivaciones_correlativo` (`correlativo`),
@@ -114,8 +139,23 @@ SQL);
             if (!isset($existingCols['recibido_at'])) {
                 $pdo->exec('ALTER TABLE `derivaciones` ADD COLUMN `recibido_at` datetime DEFAULT NULL AFTER `visto_at`');
             }
+            if (!isset($existingCols['recibido_por_usuario_id'])) {
+                $pdo->exec('ALTER TABLE `derivaciones` ADD COLUMN `recibido_por_usuario_id` int(11) DEFAULT NULL AFTER `recibido_at`');
+            }
+            if (!isset($existingCols['recibido_por_nombre'])) {
+                $pdo->exec('ALTER TABLE `derivaciones` ADD COLUMN `recibido_por_nombre` varchar(150) DEFAULT NULL AFTER `recibido_por_usuario_id`');
+            }
+            if (!isset($existingCols['comentario_at'])) {
+                $pdo->exec('ALTER TABLE `derivaciones` ADD COLUMN `comentario_at` datetime DEFAULT NULL AFTER `observacion_area`');
+            }
+            if (!isset($existingCols['comentario_por_usuario_id'])) {
+                $pdo->exec('ALTER TABLE `derivaciones` ADD COLUMN `comentario_por_usuario_id` int(11) DEFAULT NULL AFTER `comentario_at`');
+            }
+            if (!isset($existingCols['comentario_por_nombre'])) {
+                $pdo->exec('ALTER TABLE `derivaciones` ADD COLUMN `comentario_por_nombre` varchar(150) DEFAULT NULL AFTER `comentario_por_usuario_id`');
+            }
             if (!isset($existingCols['oculto'])) {
-                $pdo->exec('ALTER TABLE `derivaciones` ADD COLUMN `oculto` tinyint(1) NOT NULL DEFAULT 0 AFTER `recibido_at`');
+                $pdo->exec('ALTER TABLE `derivaciones` ADD COLUMN `oculto` tinyint(1) NOT NULL DEFAULT 0 AFTER `comentario_por_nombre`');
             }
         }
 
@@ -150,12 +190,36 @@ SQL);
             ? trim((string) $row['recibido_at'])
             : null;
         $recibidoAt = $recibidoAtExplicit ?? ($estado === 'RESUELTO' ? $regAreaClean : null);
+        $observacionArea = trim((string) ($row['observacion_area'] ?? ''));
+        $tecnicoNombre = trim((string) ($row['tecnico_nombre'] ?? ''));
+
+        $recibidoPorUsuarioId = isset($row['recibido_por_usuario_id']) && $row['recibido_por_usuario_id'] !== null && $row['recibido_por_usuario_id'] !== ''
+            ? (int) $row['recibido_por_usuario_id']
+            : null;
+        $recibidoPorNombreExplicit = isset($row['recibido_por_nombre']) && trim((string) $row['recibido_por_nombre']) !== ''
+            ? trim((string) $row['recibido_por_nombre'])
+            : null;
+        $recibidoPorNombre = $recibidoPorNombreExplicit ?? ($recibidoAt !== null && $tecnicoNombre !== '' ? $tecnicoNombre : null);
+
+        $comentarioAtExplicit = isset($row['comentario_at']) && trim((string) $row['comentario_at']) !== ''
+            ? trim((string) $row['comentario_at'])
+            : null;
+        $comentarioAt = $comentarioAtExplicit ?? ($observacionArea !== '' ? $regAreaClean : null);
+        $comentarioPorUsuarioId = isset($row['comentario_por_usuario_id']) && $row['comentario_por_usuario_id'] !== null && $row['comentario_por_usuario_id'] !== ''
+            ? (int) $row['comentario_por_usuario_id']
+            : null;
+        $comentarioPorNombreExplicit = isset($row['comentario_por_nombre']) && trim((string) $row['comentario_por_nombre']) !== ''
+            ? trim((string) $row['comentario_por_nombre'])
+            : null;
+        $comentarioPorNombre = $comentarioPorNombreExplicit ?? ($observacionArea !== '' && $tecnicoNombre !== '' ? $tecnicoNombre : null);
 
         return [
             'id' => (int) ($row['id'] ?? 0),
             'registroId' => (int) ($row['registro_id'] ?? 0),
             'correlativo' => $corr,
             'idEvento' => (string) ($row['id_evento'] ?? ''),
+            'registroEstado' => (string) ($row['registro_estado'] ?? ''),
+            'analistaNombre' => trim((string) ($row['analista_nombre'] ?? '')),
             'tipoFalla' => (string) ($row['tipo_falla_desc'] ?? ''),
             'olt' => (string) ($row['equipo_desc'] ?? ''),
             'tarjeta' => (string) ($row['tarjeta'] ?? ''),
@@ -166,13 +230,18 @@ SQL);
             'ticket' => (string) ($row['ticket'] ?? ''),
             'fechaInicio' => (string) ($row['fecha_inicio'] ?? ''),
             'horaInicio' => RecordMapper::normalizeTime(isset($row['hora_inicio']) ? (string) $row['hora_inicio'] : null),
+            'fechaAccion' => (string) ($row['fecha_accion'] ?? ''),
+            'horaAccion' => RecordMapper::normalizeTime(isset($row['hora_accion']) ? (string) $row['hora_accion'] : null),
+            'fechaActualizacion' => (string) ($row['fecha_actualizacion'] ?? ''),
             'tiempoAfectacion' => (string) ($row['tiempo_afectacion'] ?? ''),
+            'acciones' => (string) ($row['acciones'] ?? ''),
             'observacion' => (string) ($row['observacion'] ?? ''),
             'observacionActualizacion' => (string) ($row['observacion_actualizacion'] ?? ''),
             'tecnicoUsuarioId' => isset($row['tecnico_usuario_id']) && $row['tecnico_usuario_id'] !== null && $row['tecnico_usuario_id'] !== ''
                 ? (int) $row['tecnico_usuario_id']
                 : null,
-            'tecnicoNombre' => trim((string) ($row['tecnico_nombre'] ?? '')),
+            'tecnicoNombre' => $tecnicoNombre,
+            'tecnicoArea' => trim((string) ($row['tecnico_area'] ?? '')),
             'areaDerivada' => trim((string) ($row['area_derivada'] ?? '')),
             'remitidoPor' => trim((string) ($row['remitido_por'] ?? '')),
             'observacionDerivacion' => trim((string) ($row['observacion_derivacion'] ?? '')),
@@ -180,8 +249,13 @@ SQL);
             'estado' => $estado,
             'vistoAt' => $vistoAt,
             'recibidoAt' => $recibidoAt,
+            'recibidoPorUsuarioId' => $recibidoPorUsuarioId,
+            'recibidoPorNombre' => $recibidoPorNombre,
             'registroAreaDerivada' => $regAreaClean,
-            'observacionArea' => trim((string) ($row['observacion_area'] ?? '')),
+            'observacionArea' => $observacionArea,
+            'comentarioAt' => $comentarioAt,
+            'comentarioPorUsuarioId' => $comentarioPorUsuarioId,
+            'comentarioPorNombre' => $comentarioPorNombre,
             'oculto' => ((int) ($row['oculto'] ?? 0)) === 1,
         ];
     }
@@ -191,19 +265,66 @@ SQL);
         $obsActExpr = !empty($capabilities['hasObservacionActualizacion'])
             ? 'r.observacion_actualizacion'
             : 'NULL AS observacion_actualizacion';
+        $fechaActExpr = !empty($capabilities['hasFechaActualizacion'])
+            ? 'r.fecha_actualizacion'
+            : 'NULL AS fecha_actualizacion';
+        $fechaAccionExpr = !empty($capabilities['hasFechaAccion'])
+            ? 'r.fecha_accion'
+            : 'NULL AS fecha_accion';
+        $accionesExpr = !empty($capabilities['hasAcciones'])
+            ? 'r.acciones'
+            : 'NULL AS acciones';
 
         return 'SELECT d.*, ' .
-            'r.id_evento, r.fecha_inicio, r.hora_inicio, r.tarjeta, r.pon, r.caja_nap, ' .
-            'r.coordenadas, r.usuarios, r.ticket, r.tiempo_afectacion, r.observacion, ' .
-            $obsActExpr . ', ' .
+            'r.id_evento, r.estado AS registro_estado, r.fecha_inicio, r.hora_inicio, ' .
+            $fechaAccionExpr . ', r.hora_accion, ' . $fechaActExpr . ', ' .
+            'r.tarjeta, r.pon, r.caja_nap, r.coordenadas, r.usuarios, r.ticket, r.tiempo_afectacion, r.observacion, ' .
+            $obsActExpr . ', ' . $accionesExpr . ', ' .
+            'a.nombre AS analista_nombre, ' .
             'tf.descripcion AS tipo_falla_desc, ' .
             'e.descripcion AS equipo_desc, ' .
-            'u.nombre AS tecnico_nombre ' .
+            'u.nombre AS tecnico_nombre, ' .
+            'u.area AS tecnico_area ' .
             'FROM derivaciones d ' .
             'INNER JOIN registros r ON r.id = d.registro_id ' .
+            'LEFT JOIN analistas a ON a.id = r.analista_id ' .
             'LEFT JOIN tipos_de_fallas tf ON tf.id = r.tipo_falla_id ' .
             'LEFT JOIN equipo_hub_olt e ON e.id = r.equipo_id ' .
             'LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id';
+    }
+
+    private static function normalizeAreaKey(mixed $value): string
+    {
+        return strtolower(trim((string) ($value ?? '')));
+    }
+
+    private static function effectiveAreaExpr(): string
+    {
+        return "LOWER(TRIM(COALESCE(NULLIF(TRIM(d.area_derivada), ''), u.area, '')))";
+    }
+
+    /**
+     * @return array{id: int, nombre: string, rol: string, area: string, areaKey: string, activo: bool}
+     */
+    private static function resolveTecnicoUser(PDO $pdo, int $tecnicoUserId): array
+    {
+        $tecId = CatalogRepository::parseRequiredPositiveId($tecnicoUserId, 'ID de técnico inválido', 'INVALID_TECNICO_ID');
+        $stmt = $pdo->prepare('SELECT id, nombre, rol, area, activo FROM usuarios WHERE id = :id LIMIT 1');
+        $stmt->execute([':id' => $tecId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            throw new HttpException(404, 'Técnico no encontrado', 'NOT_FOUND');
+        }
+        $nombre = trim((string) ($row['nombre'] ?? ''));
+        $area = trim((string) ($row['area'] ?? ''));
+        return [
+            'id' => (int) $row['id'],
+            'nombre' => $nombre !== '' ? $nombre : 'Técnico',
+            'rol' => strtolower(trim((string) ($row['rol'] ?? ''))),
+            'area' => $area,
+            'areaKey' => self::normalizeAreaKey($area),
+            'activo' => ((int) ($row['activo'] ?? 0)) === 1,
+        ];
     }
 
     /**
@@ -540,12 +661,13 @@ SQL);
                 "COALESCE(d.remitido_por, '') LIKE :q4 ESCAPE '!'",
                 "COALESCE(d.observacion_derivacion, '') LIKE :q5 ESCAPE '!'",
                 "COALESCE(d.observacion_area, '') LIKE :q6 ESCAPE '!'",
+                "COALESCE(d.recibido_por_nombre, '') LIKE :q11 ESCAPE '!'",
                 "COALESCE(tf.descripcion, '') LIKE :q7 ESCAPE '!'",
                 "COALESCE(e.descripcion, '') LIKE :q8 ESCAPE '!'",
                 "COALESCE(u.nombre, '') LIKE :q9 ESCAPE '!'",
                 "COALESCE(r.caja_nap, '') LIKE :q10 ESCAPE '!'",
             ];
-            for ($i = 1; $i <= 10; $i++) {
+            for ($i = 1; $i <= 11; $i++) {
                 $params[':q' . $i] = $like;
             }
             $where[] = '(' . implode(' OR ', $searchCols) . ')';
@@ -608,10 +730,21 @@ SQL);
     public static function listDerivacionesForTecnico(PDO $pdo, int $tecnicoUserId, array $filters, array $capabilities): array
     {
         self::ensureSchema($pdo);
-        $tecId = CatalogRepository::parseRequiredPositiveId($tecnicoUserId, 'ID de técnico inválido', 'INVALID_TECNICO_ID');
+        $actor = self::resolveTecnicoUser($pdo, $tecnicoUserId);
 
-        $allStmt = $pdo->prepare(self::baseSelectSql($capabilities) . ' WHERE d.tecnico_usuario_id = :tec_id AND COALESCE(d.oculto, 0) = 0 ORDER BY d.fecha_derivacion DESC, d.id DESC');
-        $allStmt->execute([':tec_id' => $tecId]);
+        $scopeClause = $actor['areaKey'] !== ''
+            ? '(d.tecnico_usuario_id = :tec_id OR ' . self::effectiveAreaExpr() . ' = :area_key)'
+            : 'd.tecnico_usuario_id = :tec_id';
+        $scopeParams = [':tec_id' => $actor['id']];
+        if ($actor['areaKey'] !== '') {
+            $scopeParams[':area_key'] = $actor['areaKey'];
+        }
+
+        $allStmt = $pdo->prepare(
+            self::baseSelectSql($capabilities) .
+            " WHERE {$scopeClause} AND COALESCE(d.oculto, 0) = 0 ORDER BY d.fecha_derivacion DESC, d.id DESC"
+        );
+        $allStmt->execute($scopeParams);
         $allItems = array_map([self::class, 'mapDerivacionRow'], $allStmt->fetchAll(PDO::FETCH_ASSOC));
         $stats = self::computeStats($allItems);
 
@@ -632,6 +765,9 @@ SQL);
                     (string) $item['olt'],
                     (string) $item['cajaNap'],
                     (string) $item['remitidoPor'],
+                    (string) $item['tecnicoNombre'],
+                    (string) $item['recibidoPorNombre'],
+                    (string) $item['areaDerivada'],
                     (string) $item['observacionDerivacion'],
                     (string) $item['observacionArea'],
                 ]));
@@ -649,7 +785,7 @@ SQL);
     }
 
     /**
-     * Stamps `visto_at` (first-seen timestamp) on one or more derivations owned by the technician.
+     * Stamps `visto_at` (first-seen timestamp) on one or more derivations visible to the technician/department.
      *
      * @param array<string, mixed> $body
      * @return array{updatedCount: int, vistoAt: ?string}
@@ -661,7 +797,7 @@ SQL);
         string $timezone = 'America/Caracas'
     ): array {
         self::ensureSchema($pdo);
-        $tecId = CatalogRepository::parseRequiredPositiveId($tecnicoUserId, 'ID de técnico inválido', 'INVALID_TECNICO_ID');
+        $actor = self::resolveTecnicoUser($pdo, $tecnicoUserId);
 
         $rawList = [];
         if (isset($body['ids']) && is_array($body['ids'])) {
@@ -687,12 +823,35 @@ SQL);
             return ['updatedCount' => 0, 'vistoAt' => null];
         }
 
-        $nowSql = AuthRepository::nowTimezoneSql($timezone);
+        $scopeClause = $actor['areaKey'] !== ''
+            ? '(d.tecnico_usuario_id = ? OR ' . self::effectiveAreaExpr() . ' = ?)'
+            : 'd.tecnico_usuario_id = ?';
+        $scopeParams = $actor['areaKey'] !== '' ? [$actor['id'], $actor['areaKey']] : [$actor['id']];
         $placeholders = implode(', ', array_fill(0, count($cleanIds), '?'));
-        $stmt = $pdo->prepare(
-            "UPDATE derivaciones SET visto_at = ? WHERE tecnico_usuario_id = ? AND COALESCE(oculto, 0) = 0 AND visto_at IS NULL AND id IN ({$placeholders})"
+
+        $eligibleStmt = $pdo->prepare(
+            'SELECT d.id FROM derivaciones d LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ' .
+            "WHERE {$scopeClause} AND COALESCE(d.oculto, 0) = 0 AND d.visto_at IS NULL AND d.id IN ({$placeholders})"
         );
-        $stmt->execute(array_merge([$nowSql, $tecId], $cleanIds));
+        $eligibleStmt->execute(array_merge($scopeParams, $cleanIds));
+        $eligibleIds = [];
+        foreach ($eligibleStmt->fetchAll(PDO::FETCH_ASSOC) as $r) {
+            $rid = (int) ($r['id'] ?? 0);
+            if ($rid > 0) {
+                $eligibleIds[] = $rid;
+            }
+        }
+
+        if ($eligibleIds === []) {
+            return ['updatedCount' => 0, 'vistoAt' => null];
+        }
+
+        $nowSql = AuthRepository::nowTimezoneSql($timezone);
+        $updPlaceholders = implode(', ', array_fill(0, count($eligibleIds), '?'));
+        $stmt = $pdo->prepare(
+            "UPDATE derivaciones SET visto_at = ? WHERE visto_at IS NULL AND id IN ({$updPlaceholders})"
+        );
+        $stmt->execute(array_merge([$nowSql], $eligibleIds));
 
         return [
             'updatedCount' => $stmt->rowCount(),
@@ -702,9 +861,9 @@ SQL);
 
     /**
      * @param array<string, mixed> $body
-     * @return array<string, mixed>
+     * @return array{derivacion: array<string, mixed>, notificationEvent: ?array<string, mixed>}
      */
-    public static function updateDerivacionByTecnico(
+    public static function updateDerivacionByTecnicoWithEvent(
         PDO $pdo,
         int $derivacionId,
         int $tecnicoUserId,
@@ -713,15 +872,29 @@ SQL);
         string $timezone = 'America/Caracas'
     ): array {
         self::ensureSchema($pdo);
-        $tecId = CatalogRepository::parseRequiredPositiveId($tecnicoUserId, 'ID de técnico inválido', 'INVALID_TECNICO_ID');
+        $actor = self::resolveTecnicoUser($pdo, $tecnicoUserId);
 
-        $existStmt = $pdo->prepare('SELECT id, tecnico_usuario_id, estado, observacion_area, oculto FROM derivaciones WHERE id = :id LIMIT 1');
+        $existStmt = $pdo->prepare(
+            'SELECT d.id, d.tecnico_usuario_id, d.area_derivada, d.estado, d.observacion_area, ' .
+            'd.recibido_at, d.recibido_por_usuario_id, d.recibido_por_nombre, ' .
+            'd.comentario_at, d.comentario_por_usuario_id, d.comentario_por_nombre, ' .
+            'd.oculto, u.area AS tecnico_area ' .
+            'FROM derivaciones d LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ' .
+            'WHERE d.id = :id LIMIT 1'
+        );
         $existStmt->execute([':id' => $derivacionId]);
         $existing = $existStmt->fetch(PDO::FETCH_ASSOC);
         if (!$existing || ((int) ($existing['oculto'] ?? 0)) === 1) {
             throw new HttpException(404, 'Derivación no encontrada', 'NOT_FOUND');
         }
-        if ((int) ($existing['tecnico_usuario_id'] ?? 0) !== $tecId) {
+
+        $rawDerivArea = trim((string) ($existing['area_derivada'] ?? '')) !== ''
+            ? $existing['area_derivada']
+            : ($existing['tecnico_area'] ?? '');
+        $derivAreaKey = self::normalizeAreaKey($rawDerivArea);
+        $isOwner = ((int) ($existing['tecnico_usuario_id'] ?? 0)) === $actor['id'];
+        $isSameDepartment = $actor['areaKey'] !== '' && $derivAreaKey !== '' && $actor['areaKey'] === $derivAreaKey;
+        if (!$isOwner && !$isSameDepartment) {
             throw new HttpException(403, 'No tienes permisos para actualizar esta derivación', 'FORBIDDEN_ROLE');
         }
 
@@ -744,23 +917,54 @@ SQL);
             throw new HttpException(400, 'El estado es obligatorio', 'INVALID_ESTADO');
         }
 
+        $prevEstado = strtoupper(trim((string) ($existing['estado'] ?? 'PENDIENTE')));
+        if ($prevEstado === '') {
+            $prevEstado = 'PENDIENTE';
+        }
+        $prevObsArea = trim((string) ($existing['observacion_area'] ?? ''));
+
         $estado = $normalizedEstado !== ''
             ? $normalizedEstado
             : ($isFinalizadoFlag
                 ? 'RESUELTO'
-                : ($isRecibidoFlag ? 'EN_PROCESO' : strtoupper(trim((string) ($existing['estado'] ?? 'PENDIENTE')))));
-        $shouldStampRecibido = ($isRecibidoFlag || $estado === 'RESUELTO');
+                : ($isRecibidoFlag ? 'EN_PROCESO' : $prevEstado));
+        $shouldStampRecibido = ($isRecibidoFlag || $estado === 'EN_PROCESO' || $estado === 'RESUELTO');
 
         $observacionArea = $hasObs
             ? CatalogRepository::readScalarString($body['observacionArea'] ?? $body['observacion_area'] ?? null, 'observacionArea')
-            : trim((string) ($existing['observacion_area'] ?? ''));
+            : $prevObsArea;
+        $commentChanged = $hasObs && ($observacionArea !== $prevObsArea);
+        $nextCommentAddedOrEdited = $hasObs && $observacionArea !== '' && $commentChanged;
 
         $nowSql = AuthRepository::nowTimezoneSql($timezone);
+
+        $nextComentarioAt = $existing['comentario_at'] ?? null;
+        $nextComentarioPorId = isset($existing['comentario_por_usuario_id']) && $existing['comentario_por_usuario_id'] !== null && $existing['comentario_por_usuario_id'] !== ''
+            ? (int) $existing['comentario_por_usuario_id']
+            : null;
+        $nextComentarioPorNombre = $existing['comentario_por_nombre'] ?? null;
+
+        if ($hasObs) {
+            if ($observacionArea === '') {
+                $nextComentarioAt = null;
+                $nextComentarioPorId = null;
+                $nextComentarioPorNombre = null;
+            } elseif ($commentChanged) {
+                $nextComentarioAt = $nowSql;
+                $nextComentarioPorId = $actor['id'];
+                $nextComentarioPorNombre = $actor['nombre'];
+            }
+        }
+
         if ($shouldStampRecibido) {
             $updStmt = $pdo->prepare(
                 'UPDATE derivaciones SET estado = :estado, observacion_area = :obs, registro_area_derivada = :reg_at, ' .
-                'visto_at = COALESCE(visto_at, :visto_at), recibido_at = COALESCE(recibido_at, :recibido_at) ' .
-                'WHERE id = :id AND tecnico_usuario_id = :tec_id'
+                'visto_at = COALESCE(visto_at, :visto_at), ' .
+                'recibido_at = COALESCE(recibido_at, :recibido_at), ' .
+                'recibido_por_usuario_id = COALESCE(recibido_por_usuario_id, :recibido_por_id), ' .
+                'recibido_por_nombre = COALESCE(recibido_por_nombre, :recibido_por_nombre), ' .
+                'comentario_at = :comentario_at, comentario_por_usuario_id = :comentario_por_id, comentario_por_nombre = :comentario_por_nombre ' .
+                'WHERE id = :id'
             );
             $updStmt->execute([
                 ':estado' => $estado,
@@ -768,22 +972,29 @@ SQL);
                 ':reg_at' => $nowSql,
                 ':visto_at' => $nowSql,
                 ':recibido_at' => $nowSql,
+                ':recibido_por_id' => $actor['id'],
+                ':recibido_por_nombre' => $actor['nombre'],
+                ':comentario_at' => $nextComentarioAt,
+                ':comentario_por_id' => $nextComentarioPorId,
+                ':comentario_por_nombre' => $nextComentarioPorNombre,
                 ':id' => $derivacionId,
-                ':tec_id' => $tecId,
             ]);
         } else {
             $updStmt = $pdo->prepare(
                 'UPDATE derivaciones SET estado = :estado, observacion_area = :obs, registro_area_derivada = :reg_at, ' .
-                'visto_at = COALESCE(visto_at, :visto_at) ' .
-                'WHERE id = :id AND tecnico_usuario_id = :tec_id'
+                'visto_at = COALESCE(visto_at, :visto_at), ' .
+                'comentario_at = :comentario_at, comentario_por_usuario_id = :comentario_por_id, comentario_por_nombre = :comentario_por_nombre ' .
+                'WHERE id = :id'
             );
             $updStmt->execute([
                 ':estado' => $estado,
                 ':obs' => $observacionArea !== '' ? $observacionArea : null,
                 ':reg_at' => $nowSql,
                 ':visto_at' => $nowSql,
+                ':comentario_at' => $nextComentarioAt,
+                ':comentario_por_id' => $nextComentarioPorId,
+                ':comentario_por_nombre' => $nextComentarioPorNombre,
                 ':id' => $derivacionId,
-                ':tec_id' => $tecId,
             ]);
         }
 
@@ -791,7 +1002,61 @@ SQL);
         if ($updated === null) {
             throw new HttpException(404, 'Derivación no encontrada', 'NOT_FOUND');
         }
-        return $updated;
+
+        $markedFinalizado = ($prevEstado !== 'RESUELTO' && $estado === 'RESUELTO');
+        $markedRecibido = (!$markedFinalizado && $shouldStampRecibido && (empty($existing['recibido_at']) || $prevEstado === 'PENDIENTE'));
+
+        $notificationEvent = null;
+        if ($markedFinalizado) {
+            $notificationEvent = [
+                'tipo' => 'operaciones_finalizada',
+                'actorUsuarioId' => $actor['id'],
+                'actorNombre' => $actor['nombre'],
+                'comentario' => $observacionArea,
+            ];
+        } elseif ($markedRecibido) {
+            $notificationEvent = [
+                'tipo' => 'operaciones_recibida',
+                'actorUsuarioId' => $actor['id'],
+                'actorNombre' => $actor['nombre'],
+                'comentario' => $observacionArea,
+            ];
+        } elseif ($nextCommentAddedOrEdited) {
+            $notificationEvent = [
+                'tipo' => 'operaciones_comentario',
+                'actorUsuarioId' => $actor['id'],
+                'actorNombre' => $actor['nombre'],
+                'comentario' => $observacionArea,
+            ];
+        }
+
+        return [
+            'derivacion' => $updated,
+            'notificationEvent' => $notificationEvent,
+        ];
+    }
+
+    /**
+     * @param array<string, mixed> $body
+     * @return array<string, mixed>
+     */
+    public static function updateDerivacionByTecnico(
+        PDO $pdo,
+        int $derivacionId,
+        int $tecnicoUserId,
+        array $body,
+        array $capabilities,
+        string $timezone = 'America/Caracas'
+    ): array {
+        $result = self::updateDerivacionByTecnicoWithEvent(
+            $pdo,
+            $derivacionId,
+            $tecnicoUserId,
+            $body,
+            $capabilities,
+            $timezone
+        );
+        return $result['derivacion'];
     }
 
     private static function coerceOcultoFlag(mixed $raw): int
@@ -904,6 +1169,11 @@ SQL);
         }
         $nextRecibidoAt = $existing['recibido_at'] ?? null;
         $nextRegistroArea = $existing['registro_area_derivada'] ?? null;
+        $nextRecibidoPorId = isset($existing['recibido_por_usuario_id']) && $existing['recibido_por_usuario_id'] !== null && $existing['recibido_por_usuario_id'] !== ''
+            ? (int) $existing['recibido_por_usuario_id']
+            : null;
+        $nextRecibidoPorNombre = $existing['recibido_por_nombre'] ?? null;
+        $nowSql = AuthRepository::nowTimezoneSql($timezone);
 
         if ($hasEstado) {
             $rawEstado = strtoupper(CatalogRepository::readScalarString($body['estado'] ?? null, 'estado'));
@@ -916,10 +1186,11 @@ SQL);
                 throw new HttpException(400, "Estado de derivación inválido: {$rawEstado}", 'INVALID_ESTADO', ['field' => 'estado']);
             }
             $nextEstado = $normalized;
-            $nowSql = AuthRepository::nowTimezoneSql($timezone);
             if ($nextEstado === 'PENDIENTE') {
                 $nextRecibidoAt = null;
                 $nextRegistroArea = null;
+                $nextRecibidoPorId = null;
+                $nextRecibidoPorNombre = null;
             } elseif ($nextEstado === 'EN_PROCESO') {
                 $nextRecibidoAt = !empty($existing['recibido_at']) ? $existing['recibido_at'] : $nowSql;
                 $nextRegistroArea = null;
@@ -936,9 +1207,22 @@ SQL);
         }
 
         $nextObsArea = $existing['observacion_area'] ?? null;
+        $nextComentarioAt = $existing['comentario_at'] ?? null;
+        $nextComentarioPorId = isset($existing['comentario_por_usuario_id']) && $existing['comentario_por_usuario_id'] !== null && $existing['comentario_por_usuario_id'] !== ''
+            ? (int) $existing['comentario_por_usuario_id']
+            : null;
+        $nextComentarioPorNombre = $existing['comentario_por_nombre'] ?? null;
+
         if ($hasObsArea) {
             $txt = self::validateBoundedText($body['observacionArea'] ?? $body['observacion_area'] ?? null, 'observacionArea', self::MAX_OBSERVACION_LENGTH);
             $nextObsArea = $txt !== '' ? $txt : null;
+            if ($nextObsArea === null) {
+                $nextComentarioAt = null;
+                $nextComentarioPorId = null;
+                $nextComentarioPorNombre = null;
+            } elseif ($txt !== trim((string) ($existing['observacion_area'] ?? ''))) {
+                $nextComentarioAt = $nowSql;
+            }
         }
 
         $nextOculto = $hasOculto ? self::coerceOcultoFlag($body['oculto']) : (int) ($existing['oculto'] ?? 0);
@@ -946,7 +1230,9 @@ SQL);
         $updStmt = $pdo->prepare(
             'UPDATE derivaciones SET tecnico_usuario_id = :tec_id, area_derivada = :area, remitido_por = :remitido_por, ' .
             'estado = :estado, observacion_derivacion = :obs_deriv, observacion_area = :obs_area, ' .
-            'recibido_at = :recibido_at, registro_area_derivada = :reg_area, oculto = :oculto WHERE id = :id'
+            'recibido_at = :recibido_at, recibido_por_usuario_id = :recibido_por_id, recibido_por_nombre = :recibido_por_nombre, ' .
+            'comentario_at = :comentario_at, comentario_por_usuario_id = :comentario_por_id, comentario_por_nombre = :comentario_por_nombre, ' .
+            'registro_area_derivada = :reg_area, oculto = :oculto WHERE id = :id'
         );
         $updStmt->execute([
             ':tec_id' => $nextTecnicoId,
@@ -956,6 +1242,11 @@ SQL);
             ':obs_deriv' => $nextObsDeriv,
             ':obs_area' => $nextObsArea,
             ':recibido_at' => $nextRecibidoAt,
+            ':recibido_por_id' => $nextRecibidoPorId,
+            ':recibido_por_nombre' => $nextRecibidoPorNombre,
+            ':comentario_at' => $nextComentarioAt,
+            ':comentario_por_id' => $nextComentarioPorId,
+            ':comentario_por_nombre' => $nextComentarioPorNombre,
             ':reg_area' => $nextRegistroArea,
             ':oculto' => $nextOculto,
             ':id' => $id,

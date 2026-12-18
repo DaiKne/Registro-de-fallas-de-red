@@ -15,6 +15,7 @@ require_once $srcDir . '/CierreRepository.php';
 require_once $srcDir . '/OrdenSaeRepository.php';
 require_once $srcDir . '/SaePlusClient.php';
 require_once $srcDir . '/AdminOltClient.php';
+require_once $srcDir . '/NotificacionesRepository.php';
 require_once $srcDir . '/Router.php';
 
 /**

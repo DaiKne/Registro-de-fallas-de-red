@@ -18,6 +18,7 @@ require_once $srcDir . '/SaePlusClient.php';
 require_once $srcDir . '/AdminOltClient.php';
 require_once $srcDir . '/AuthRepository.php';
 require_once $srcDir . '/UserRepository.php';
+require_once $srcDir . '/NotificacionesRepository.php';
 require_once $srcDir . '/DerivacionesRepository.php';
 require_once $srcDir . '/Router.php';
 
