@@ -10,6 +10,7 @@ import {
   SAE_ORDER_WATCH_WINDOW_MS,
   classifySaeOrderTerminalStatus,
   computeFinalizedTiming,
+  ensureOrdenesSaeTables,
   formatElapsedDuration,
   listOrdenesSae,
   matchAnalistaFromSaeLogin,
@@ -126,10 +127,11 @@ describe('ordenesSaeRepository analyst matching and timing helpers', () => {
     assert.equal(classifySaeOrderTerminalStatus('CREADA'), null);
     assert.equal(classifySaeOrderTerminalStatus('IMPRESA'), null);
 
-    assert.equal(formatElapsedDuration(0), '0 min');
-    assert.equal(formatElapsedDuration(45), '45 seg');
-    assert.equal(formatElapsedDuration(750), '12 min');
-    assert.equal(formatElapsedDuration(4500), '1 h 15 min');
+    assert.equal(formatElapsedDuration(0), '0 min 0 seg');
+    assert.equal(formatElapsedDuration(45), '0 min 45 seg');
+    assert.equal(formatElapsedDuration(750), '12 min 30 seg');
+    assert.equal(formatElapsedDuration(4500), '75 min 0 seg');
+    assert.equal(formatElapsedDuration(4525), '75 min 25 seg');
 
     const timing = computeFinalizedTiming(
       {
@@ -146,7 +148,7 @@ describe('ordenesSaeRepository analyst matching and timing helpers', () => {
     assert.equal(timing.horaFinalizacion, '10:18:30');
     assert.equal(timing.tiempoTranscurridoSeg, 1110);
     assert.equal(timing.tiempoTranscurridoMin, 18);
-    assert.equal(timing.tiempoTranscurridoTexto, '18 min');
+    assert.equal(timing.tiempoTranscurridoTexto, '18 min 30 seg');
   });
 });
 
@@ -308,9 +310,10 @@ describe('syncTrackedSaeOrders 24-hour lifecycle, Worker routes, and scheduled s
       assert.equal(listed.data[0].horaInicio, '10:00:00');
       assert.equal(listed.data[0].horaFinalizacion, '10:09:30');
       assert.equal(listed.data[0].tiempoTranscurridoMin, 9);
-      assert.equal(listed.data[0].tiempoTranscurridoTexto, '9 min');
+      assert.equal(listed.data[0].tiempoTranscurridoTexto, '9 min 30 seg');
       assert.equal(listed.stats.total, 1);
       assert.equal(listed.stats.withinSla, 1);
+      assert.equal(listed.stats.avgTexto, '9 min 30 seg');
       assert.equal(listed.stats.activeTracking, 0);
       assert.equal(listed.stats.cancelledTracking, 2);
       assert.equal(listed.stats.expiredTracking, 0);
@@ -421,7 +424,72 @@ describe('syncTrackedSaeOrders 24-hour lifecycle, Worker routes, and scheduled s
       assert.equal(body.ok, true);
       assert.equal(body.data.length, 1);
       assert.equal(body.data[0].nroOrden, 'WM21001');
-      assert.equal(body.data[0].tiempoTranscurridoTexto, '7 min');
+      assert.equal(body.data[0].tiempoTranscurridoTexto, '7 min 0 seg');
+    } finally {
+      close();
+    }
+  });
+
+  it('re-formats legacy stored rows with tiempoTranscurridoSeg and evaluates 900s vs 901s SLA boundary', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    try {
+      await ensureOrdenesSaeTables(db);
+      await db
+        .prepare('INSERT INTO ordenes_sae (descripcion, analista_id, fecha_registro) VALUES (?, ?, ?)')
+        .bind(
+          JSON.stringify({
+            idOrden: 'LEG-1',
+            nroOrden: 'WM90001',
+            statusOrden: 'FINALIZADA',
+            tiempoTranscurridoSeg: 570,
+            tiempoTranscurridoMin: 9,
+            tiempoTranscurridoTexto: '9 min',
+          }),
+          3,
+          '2026-12-14 10:10:00'
+        )
+        .run();
+      await db
+        .prepare('INSERT INTO ordenes_sae (descripcion, analista_id, fecha_registro) VALUES (?, ?, ?)')
+        .bind(
+          JSON.stringify({
+            idOrden: 'SLA-OK',
+            nroOrden: 'WM90002',
+            statusOrden: 'FINALIZADA',
+            tiempoTranscurridoSeg: 900,
+            tiempoTranscurridoMin: 15,
+            tiempoTranscurridoTexto: '15 min',
+          }),
+          3,
+          '2026-12-14 10:20:00'
+        )
+        .run();
+      await db
+        .prepare('INSERT INTO ordenes_sae (descripcion, analista_id, fecha_registro) VALUES (?, ?, ?)')
+        .bind(
+          JSON.stringify({
+            idOrden: 'SLA-OUT',
+            nroOrden: 'WM90003',
+            statusOrden: 'FINALIZADA',
+            tiempoTranscurridoSeg: 901,
+            tiempoTranscurridoMin: 15,
+            tiempoTranscurridoTexto: '15 min',
+          }),
+          3,
+          '2026-12-14 10:30:00'
+        )
+        .run();
+
+      const listed = await listOrdenesSae(db);
+      assert.equal(listed.data.length, 3);
+      const byNro = new Map(listed.data.map((r) => [r.nroOrden, r]));
+      assert.equal(byNro.get('WM90001').tiempoTranscurridoTexto, '9 min 30 seg');
+      assert.equal(byNro.get('WM90002').tiempoTranscurridoTexto, '15 min 0 seg');
+      assert.equal(byNro.get('WM90003').tiempoTranscurridoTexto, '15 min 1 seg');
+      assert.equal(listed.stats.withinSla, 2);
+      assert.equal(listed.stats.outsideSla, 1);
+      assert.equal(listed.stats.avgSeconds, 790);
+      assert.equal(listed.stats.avgTexto, '13 min 10 seg');
     } finally {
       close();
     }

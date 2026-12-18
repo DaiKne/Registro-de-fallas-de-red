@@ -237,7 +237,7 @@ final class SaePlusClient
         $group = self::normalizeSearchText($raw['nombre_grupo'] ?? '');
         if ($group !== '') {
             foreach (['operaciones', 'soporte noc'] as $excluded) {
-                $pattern = '/(?:^|[\s\-–—.\/(])' . preg_quote($excluded, '/') . '(?:$|[\s\-–—.\/)])/';
+                $pattern = '/(?:^|[^a-z0-9])' . preg_quote($excluded, '/') . '(?:$|[^a-z0-9])/';
                 if (preg_match($pattern, $group) === 1) {
                     return false;
                 }
@@ -256,8 +256,8 @@ final class SaePlusClient
         }
 
         if ($group !== '') {
-            foreach (['revisiones noc', 'soporte nivel 1', 'soporte nivel 2'] as $allowed) {
-                $pattern = '/(?:^|[\s\-–—.\/(])' . preg_quote($allowed, '/') . '(?:$|[\s\-–—.\/)])/';
+            foreach (['revisiones noc', 'soporte nivel 1', 'soporte nivel 2', 'noc'] as $allowed) {
+                $pattern = '/(?:^|[^a-z0-9])' . preg_quote($allowed, '/') . '(?:$|[^a-z0-9])/';
                 if (preg_match($pattern, $group) === 1) {
                     return true;
                 }

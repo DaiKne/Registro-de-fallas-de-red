@@ -1157,7 +1157,7 @@ test('OrdenSaeRepository tracks NOC orders for 30 min, saves FINALIZADA once, ig
                     'fechaOrden' => '2026-12-14',
                     'horaEmi' => '10:00:00',
                     'fechaFinal' => '2026-12-14',
-                    'horaFin' => '10:08:00',
+                    'horaFin' => '10:08:35',
                     'loginEmi' => 'WVMIGUEL',
                     'loginImp' => 'WVDAVID',
                     'loginFin' => 'WVANDRES',
@@ -1214,6 +1214,45 @@ test('OrdenSaeRepository tracks NOC orders for 30 min, saves FINALIZADA once, ig
     assertSame('WM30001', $list['data'][0]['nroOrden']);
     assertSame(2, $list['data'][0]['analistaId']);
     assertSame('Andres Rodriguez', $list['data'][0]['analistaNombre']);
-    assertSame('8 min', $list['data'][0]['tiempoTranscurridoTexto']);
+    assertSame(515, $list['data'][0]['tiempoTranscurridoSeg']);
+    assertSame('8 min 35 seg', $list['data'][0]['tiempoTranscurridoTexto']);
+    assertSame('8 min 35 seg', $list['stats']['avgTexto']);
+
+    assertSame('0 min 0 seg', OrdenSaeRepository::formatElapsedDuration(0));
+    assertSame('0 min 45 seg', OrdenSaeRepository::formatElapsedDuration(45));
+    assertSame('9 min 30 seg', OrdenSaeRepository::formatElapsedDuration(570));
+    assertSame('75 min 25 seg', OrdenSaeRepository::formatElapsedDuration(4525));
+
+    // Legacy row with tiempoTranscurridoSeg=901 is re-formatted and counted outside SLA
+    $pdo->prepare('INSERT INTO ordenes_sae (descripcion, analista_id, fecha_registro) VALUES (?, ?, ?)')
+        ->execute([
+            json_encode([
+                'idOrden' => 'PHP-LEG-901',
+                'nroOrden' => 'WM30901',
+                'statusOrden' => 'FINALIZADA',
+                'tiempoTranscurridoSeg' => 901,
+                'tiempoTranscurridoMin' => 15,
+                'tiempoTranscurridoTexto' => '15 min',
+            ]),
+            2,
+            '2026-12-14 10:25:00',
+        ]);
+    $allList = OrdenSaeRepository::list($pdo, ['analista_id' => '2']);
+    assertSame(2, count($allList['data']));
+    assertSame('15 min 1 seg', $allList['data'][0]['tiempoTranscurridoTexto']);
+    assertSame(1, $allList['stats']['withinSla']);
+    assertSame(1, $allList['stats']['outsideSla']);
+});
+
+test('OrdenSaeRepository::isNocScopedOrder includes NOC token groups while preserving exclusions and boundaries', function (): void {
+    assertSame(true, OrdenSaeRepository::isNocScopedOrder(['grupoTrabajo' => 'NOC']));
+    assertSame(true, OrdenSaeRepository::isNocScopedOrder(['grupoTrabajo' => 'Monitoreo NOC']));
+    assertSame(true, OrdenSaeRepository::isNocScopedOrder(['grupoTrabajo' => 'NOC_L1']));
+    assertSame(true, OrdenSaeRepository::isNocScopedOrder(['grupoTrabajo' => 'Equipo (NOC)']));
+
+    assertSame(false, OrdenSaeRepository::isNocScopedOrder(['grupoTrabajo' => 'Soporte NOC']));
+    assertSame(false, OrdenSaeRepository::isNocScopedOrder(['grupoTrabajo' => 'OPERACIONES NOC']));
+    assertSame(false, OrdenSaeRepository::isNocScopedOrder(['grupoTrabajo' => 'Monitoreo NOC', 'observacion' => 'Derivado a Soporte NOC']));
+    assertSame(false, OrdenSaeRepository::isNocScopedOrder(['grupoTrabajo' => 'Guardia Nocturna']));
 });
 

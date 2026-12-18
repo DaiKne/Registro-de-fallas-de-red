@@ -4,6 +4,7 @@ export const NOC_ALLOWED_GROUPS = [
   'Revisiones NOC',
   'Soporte nivel 1',
   'Soporte nivel 2',
+  'NOC',
 ];
 
 export const NOC_EXCLUDED_GROUPS = [
@@ -24,7 +25,7 @@ function escapeRegex(value) {
 
 function buildGroupPattern(group) {
   const normalized = escapeRegex(normalizeSearchText(group));
-  return new RegExp(`(?:^|[\\s\\-–—./(])${normalized}(?:$|[\\s\\-–—./)])`);
+  return new RegExp(`(?:^|[^a-z0-9])${normalized}(?:$|[^a-z0-9])`);
 }
 
 const ALLOWED_GROUP_PATTERNS = NOC_ALLOWED_GROUPS.map(buildGroupPattern);

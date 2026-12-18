@@ -1444,6 +1444,33 @@ export function buildCierresXlsx(
   return wb.toUint8Array();
 }
 
+function formatOrdenSaeElapsedMinSec(diffSeconds) {
+  const safeSec = Number.isFinite(diffSeconds) ? Math.max(0, Math.floor(diffSeconds)) : 0;
+  const totalMin = Math.floor(safeSec / 60);
+  const secs = safeSec % 60;
+  return `${totalMin} min ${secs} seg`;
+}
+
+function resolveOrdenSaeElapsedText(order) {
+  const seg = parseOptionalNumber(order?.tiempoTranscurridoSeg);
+  if (seg !== null) {
+    return formatOrdenSaeElapsedMinSec(seg);
+  }
+  return order?.tiempoTranscurridoTexto ?? '';
+}
+
+function isOrdenSaeWithinSla(order) {
+  const seg = parseOptionalNumber(order?.tiempoTranscurridoSeg);
+  if (seg !== null) {
+    return Math.max(0, Math.floor(seg)) <= 900;
+  }
+  const mins = parseOptionalNumber(order?.tiempoTranscurridoMin);
+  if (mins !== null) {
+    return mins <= 15;
+  }
+  return null;
+}
+
 export const ORDENES_SAE_EXPORT_COLUMNS = [
   { key: 'nroOrden', label: 'N° Orden' },
   { key: 'nroContrato', label: 'N° Abonado' },
@@ -1463,7 +1490,11 @@ export const ORDENES_SAE_EXPORT_COLUMNS = [
   { key: 'fechaFinalizacion', label: 'Fecha Finalización' },
   { key: 'horaFinalizacion', label: 'Hora Finalización' },
   { key: 'tiempoTranscurridoMin', label: 'Minutos Transcurridos' },
-  { key: 'tiempoTranscurridoTexto', label: 'Tiempo Transcurrido' },
+  {
+    key: 'tiempoTranscurridoTexto',
+    label: 'Tiempo Transcurrido',
+    getValue: (o) => resolveOrdenSaeElapsedText(o),
+  },
   { key: 'observacion', label: 'Observación' },
   { key: 'comentarioFinalizacion', label: 'Comentario Cierre' },
   { key: 'fechaRegistro', label: 'Fecha Registro' },
@@ -1604,9 +1635,10 @@ export function buildOrdenesSaeXlsx(
     if (mins !== null) {
       minutesSum += mins;
       minutesCount += 1;
-      if (mins <= 15) withinSla += 1;
-      else outsideSla += 1;
     }
+    const slaOk = isOrdenSaeWithinSla(order);
+    if (slaOk === true) withinSla += 1;
+    else if (slaOk === false) outsideSla += 1;
   }
   const avgMinutes = minutesCount > 0 ? Math.round((minutesSum / minutesCount) * 10) / 10 : 0;
 
@@ -1686,7 +1718,8 @@ export function buildOrdenesSaeXlsx(
       if (col.key === 'tiempoTranscurridoMin') {
         const num = parseOptionalNumber(rawVal);
         if (num !== null) {
-          const style = num <= 15 ? theme.countGreen : theme.countRed;
+          const slaOk = isOrdenSaeWithinSla(order);
+          const style = slaOk === false ? theme.countRed : theme.countGreen;
           sheet.setCell(excelRow, colNum, num, { style, type: 'n' });
         } else {
           sheet.setCell(excelRow, colNum, '—', { style: zebra.center });
@@ -1761,8 +1794,9 @@ export function buildOrdenesSaeXlsx(
 
   for (const order of safeOrders) {
     const mins = parseOptionalNumber(order?.tiempoTranscurridoMin);
-    const inSla = mins !== null && mins <= 15 ? 1 : 0;
-    const outSla = mins !== null && mins > 15 ? 1 : 0;
+    const slaOk = isOrdenSaeWithinSla(order);
+    const inSla = slaOk === true ? 1 : 0;
+    const outSla = slaOk === false ? 1 : 0;
 
     const ana = String(order?.analistaNombre || order?.loginFinalizacion || '').trim() || 'Sin asignar';
     const anaBucket = byAnalista.get(ana) || { count: 0, minsSum: 0, minsCount: 0, inSla: 0, outSla: 0 };

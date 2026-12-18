@@ -9,6 +9,7 @@ export const MAX_STATUS_CHECKS_PER_CYCLE = 50;
 const DEFAULT_LIST_LIMIT = 500;
 const MAX_LIST_LIMIT = 1000;
 const SLA_TARGET_MINUTES = 15;
+const SLA_TARGET_SECONDS = SLA_TARGET_MINUTES * 60;
 
 function cleanStr(val) {
   if (val === null || val === undefined) return '';
@@ -125,16 +126,9 @@ export function classifySaeOrderTerminalStatus(statusOrden) {
  */
 export function formatElapsedDuration(diffSeconds) {
   const safeSec = Number.isFinite(diffSeconds) ? Math.max(0, Math.floor(diffSeconds)) : 0;
-  if (safeSec === 0) return '0 min';
-  if (safeSec < 60) return `${safeSec} seg`;
-
   const totalMin = Math.floor(safeSec / 60);
-  if (totalMin < 60) {
-    return `${totalMin} min`;
-  }
-  const hours = Math.floor(totalMin / 60);
-  const mins = totalMin % 60;
-  return mins > 0 ? `${hours} h ${mins} min` : `${hours} h`;
+  const secs = safeSec % 60;
+  return `${totalMin} min ${secs} seg`;
 }
 
 /**
@@ -589,6 +583,14 @@ function parseStoredOrderRow(row) {
       ? Number(desc.tiempoTranscurridoMin)
       : null;
 
+  const tiempoSeg =
+    desc.tiempoTranscurridoSeg !== null &&
+    desc.tiempoTranscurridoSeg !== undefined &&
+    desc.tiempoTranscurridoSeg !== '' &&
+    Number.isFinite(Number(desc.tiempoTranscurridoSeg))
+      ? Math.max(0, Math.floor(Number(desc.tiempoTranscurridoSeg)))
+      : null;
+
   return {
     id: Number(row?.id ?? 0),
     idOrden: cleanStr(desc.idOrden),
@@ -615,14 +617,12 @@ function parseStoredOrderRow(row) {
     fechaFinalizacion: cleanStr(desc.fechaFinalizacion),
     horaFinalizacion: cleanStr(desc.horaFinalizacion),
     finalizacionIso: cleanStr(desc.finalizacionIso),
-    tiempoTranscurridoSeg:
-      desc.tiempoTranscurridoSeg !== null &&
-      desc.tiempoTranscurridoSeg !== undefined &&
-      Number.isFinite(Number(desc.tiempoTranscurridoSeg))
-        ? Number(desc.tiempoTranscurridoSeg)
-        : null,
+    tiempoTranscurridoSeg: tiempoSeg,
     tiempoTranscurridoMin: tiempoMin,
-    tiempoTranscurridoTexto: cleanStr(desc.tiempoTranscurridoTexto || '—'),
+    tiempoTranscurridoTexto:
+      tiempoSeg !== null
+        ? formatElapsedDuration(tiempoSeg)
+        : cleanStr(desc.tiempoTranscurridoTexto || '—'),
     fechaRegistro: cleanStr(row?.fecha_registro),
     descripcion: desc,
   };
@@ -720,21 +720,32 @@ export async function listOrdenesSae(
     return true;
   });
 
-  let minutesSum = 0;
-  let minutesCount = 0;
+  let secondsSum = 0;
+  let secondsCount = 0;
   let withinSla = 0;
   let outsideSla = 0;
   for (const item of filtered) {
-    if (item.tiempoTranscurridoMin !== null) {
-      minutesSum += item.tiempoTranscurridoMin;
-      minutesCount += 1;
-      if (item.tiempoTranscurridoMin <= SLA_TARGET_MINUTES) {
+    const secs =
+      item.tiempoTranscurridoSeg !== null
+        ? item.tiempoTranscurridoSeg
+        : item.tiempoTranscurridoMin !== null
+          ? item.tiempoTranscurridoMin * 60
+          : null;
+    if (secs !== null) {
+      secondsSum += secs;
+      secondsCount += 1;
+      if (secs <= SLA_TARGET_SECONDS) {
         withinSla += 1;
       } else {
         outsideSla += 1;
       }
     }
   }
+
+  const avgSeconds = secondsCount > 0 ? Math.round(secondsSum / secondsCount) : null;
+  const avgMinutes =
+    secondsCount > 0 ? Math.round((secondsSum / secondsCount / 60) * 10) / 10 : null;
+  const avgTexto = avgSeconds !== null ? formatElapsedDuration(avgSeconds) : null;
 
   return {
     data: filtered,
@@ -743,7 +754,9 @@ export async function listOrdenesSae(
       activeTracking,
       expiredTracking,
       cancelledTracking,
-      avgMinutes: minutesCount > 0 ? Math.round((minutesSum / minutesCount) * 10) / 10 : null,
+      avgMinutes,
+      avgSeconds,
+      avgTexto,
       withinSla,
       outsideSla,
     },

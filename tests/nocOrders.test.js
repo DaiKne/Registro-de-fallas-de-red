@@ -190,6 +190,7 @@ describe('nocOrders domain helpers', () => {
       'Revisiones NOC',
       'Soporte nivel 1',
       'Soporte nivel 2',
+      'NOC',
     ]);
     assert.deepEqual(NOC_EXCLUDED_GROUPS, [
       'Operaciones',
@@ -203,6 +204,11 @@ describe('nocOrders domain helpers', () => {
       { idOrden: 'G1', grupoTrabajo: 'Revisiones NOC', observacion: '' },
       { idOrden: 'G2', grupoTrabajo: '  AG. - soporte nivel 1 ', observacion: '' },
       { idOrden: 'G3', grupoTrabajo: 'SOPORTE NIVEL 2', observacion: '' },
+      { idOrden: 'G4', grupoTrabajo: 'NOC', observacion: '' },
+      { idOrden: 'G5', grupoTrabajo: 'Monitoreo NOC', observacion: '' },
+      { idOrden: 'G6', grupoTrabajo: 'NOC - Guardia', observacion: '' },
+      { idOrden: 'G7', grupoTrabajo: 'NOC_L1', observacion: '' },
+      { idOrden: 'G8', grupoTrabajo: 'Equipo (NOC)', observacion: '' },
       { idOrden: 'O1', grupoTrabajo: '', observacion: 'SOPORTE L1 Y L2 (NOC): INTERNET LENTO' },
       { idOrden: 'O2', grupoTrabajo: '', observacion: 'sOpOrTe   l1 y l2 (noc) revisar' },
       { idOrden: 'O3', grupoTrabajo: 'CUADRILLA 1', observacion: 'SOPORTE L1 Y L2 (NOC): apoyo remoto' },
@@ -218,6 +224,9 @@ describe('nocOrders domain helpers', () => {
       { idOrden: 'E7', grupoTrabajo: 'Soporte nivel 10', observacion: 'Sin palabras clave' },
       { idOrden: 'E8', grupoTrabajo: 'OPERACIONES', observacion: 'Visita técnica domiciliaria' },
       { idOrden: 'E9', grupoTrabajo: '', observacion: '' },
+      { idOrden: 'E10', grupoTrabajo: 'OPERACIONES NOC', observacion: '' },
+      { idOrden: 'E11', grupoTrabajo: 'Monitoreo NOC', observacion: 'Derivado a Soporte NOC' },
+      { idOrden: 'E12', grupoTrabajo: 'Guardia Nocturna', observacion: '' },
     ];
 
     for (const c of allowedCases) {
@@ -230,7 +239,7 @@ describe('nocOrders domain helpers', () => {
     const scoped = filterNocScopedOrders([...allowedCases, ...excludedCases]);
     assert.deepEqual(
       scoped.map((o) => o.idOrden),
-      ['G1', 'G2', 'G3', 'O1', 'O2', 'O3']
+      ['G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'O1', 'O2', 'O3']
     );
   });
 

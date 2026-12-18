@@ -10,6 +10,7 @@ final class OrdenSaeRepository
     public const WATCH_WINDOW_SECONDS = 86400; // 24 hours
     public const MAX_CHECKS_PER_CYCLE = 50;
     private const SLA_TARGET_MINUTES = 15;
+    private const SLA_TARGET_SECONDS = 900;
     private const DEFAULT_LIMIT = 500;
     private const MAX_LIMIT = 1000;
 
@@ -101,19 +102,9 @@ SQL);
     public static function formatElapsedDuration(int $diffSeconds): string
     {
         $safe = max(0, $diffSeconds);
-        if ($safe === 0) {
-            return '0 min';
-        }
-        if ($safe < 60) {
-            return $safe . ' seg';
-        }
         $totalMin = (int) floor($safe / 60);
-        if ($totalMin < 60) {
-            return $totalMin . ' min';
-        }
-        $hours = (int) floor($totalMin / 60);
-        $mins = $totalMin % 60;
-        return $mins > 0 ? ($hours . ' h ' . $mins . ' min') : ($hours . ' h');
+        $secs = $safe % 60;
+        return $totalMin . ' min ' . $secs . ' seg';
     }
 
     /**
@@ -126,7 +117,7 @@ SQL);
         $group = $norm($order['grupoTrabajo'] ?? '');
         if ($group !== '') {
             foreach (['operaciones', 'soporte noc'] as $excluded) {
-                $re = '/(?:^|[\s\-–—.\/(])' . preg_quote($excluded, '/') . '(?:$|[\s\-–—.\/)])/';
+                $re = '/(?:^|[^a-z0-9])' . preg_quote($excluded, '/') . '(?:$|[^a-z0-9])/';
                 if (preg_match($re, $group) === 1) {
                     return false;
                 }
@@ -145,8 +136,8 @@ SQL);
         }
 
         if ($group !== '') {
-            foreach (['revisiones noc', 'soporte nivel 1', 'soporte nivel 2'] as $allowed) {
-                $re = '/(?:^|[\s\-–—.\/(])' . preg_quote($allowed, '/') . '(?:$|[\s\-–—.\/)])/';
+            foreach (['revisiones noc', 'soporte nivel 1', 'soporte nivel 2', 'noc'] as $allowed) {
+                $re = '/(?:^|[^a-z0-9])' . preg_quote($allowed, '/') . '(?:$|[^a-z0-9])/';
                 if (preg_match($re, $group) === 1) {
                     return true;
                 }
@@ -629,8 +620,8 @@ SQL);
 
         $words = array_values(array_filter(explode(' ', self::normalizeMatchText($q))));
         $filtered = [];
-        $minutesSum = 0;
-        $minutesCount = 0;
+        $secondsSum = 0;
+        $secondsCount = 0;
         $withinSla = 0;
         $outsideSla = 0;
 
@@ -675,10 +666,13 @@ SQL);
                 }
             }
 
-            if ($item['tiempoTranscurridoMin'] !== null) {
-                $minutesSum += $item['tiempoTranscurridoMin'];
-                $minutesCount++;
-                if ($item['tiempoTranscurridoMin'] <= self::SLA_TARGET_MINUTES) {
+            $secs = $item['tiempoTranscurridoSeg'] !== null
+                ? $item['tiempoTranscurridoSeg']
+                : ($item['tiempoTranscurridoMin'] !== null ? $item['tiempoTranscurridoMin'] * 60 : null);
+            if ($secs !== null) {
+                $secondsSum += $secs;
+                $secondsCount++;
+                if ($secs <= self::SLA_TARGET_SECONDS) {
                     $withinSla++;
                 } else {
                     $outsideSla++;
@@ -687,6 +681,10 @@ SQL);
             $filtered[] = $item;
         }
 
+        $avgSeconds = $secondsCount > 0 ? (int) round($secondsSum / $secondsCount) : null;
+        $avgMinutes = $secondsCount > 0 ? round(($secondsSum / $secondsCount) / 60, 1) : null;
+        $avgTexto = $avgSeconds !== null ? self::formatElapsedDuration($avgSeconds) : null;
+
         return [
             'data' => $filtered,
             'stats' => [
@@ -694,7 +692,9 @@ SQL);
                 'activeTracking' => $activeTracking,
                 'expiredTracking' => $expiredTracking,
                 'cancelledTracking' => $cancelledTracking,
-                'avgMinutes' => $minutesCount > 0 ? round($minutesSum / $minutesCount, 1) : null,
+                'avgMinutes' => $avgMinutes,
+                'avgSeconds' => $avgSeconds,
+                'avgTexto' => $avgTexto,
                 'withinSla' => $withinSla,
                 'outsideSla' => $outsideSla,
             ],
@@ -722,8 +722,11 @@ SQL);
             ? (int) $desc['tiempoTranscurridoMin']
             : null;
         $tiempoSeg = isset($desc['tiempoTranscurridoSeg']) && is_numeric($desc['tiempoTranscurridoSeg'])
-            ? (int) $desc['tiempoTranscurridoSeg']
+            ? max(0, (int) floor((float) $desc['tiempoTranscurridoSeg']))
             : null;
+        $tiempoTexto = $tiempoSeg !== null
+            ? self::formatElapsedDuration($tiempoSeg)
+            : trim((string) ($desc['tiempoTranscurridoTexto'] ?? '—'));
 
         return [
             'id' => (int) ($row['id'] ?? 0),
@@ -753,7 +756,7 @@ SQL);
             'finalizacionIso' => trim((string) ($desc['finalizacionIso'] ?? '')),
             'tiempoTranscurridoSeg' => $tiempoSeg,
             'tiempoTranscurridoMin' => $tiempoMin,
-            'tiempoTranscurridoTexto' => trim((string) ($desc['tiempoTranscurridoTexto'] ?? '—')),
+            'tiempoTranscurridoTexto' => $tiempoTexto,
             'fechaRegistro' => trim((string) ($row['fecha_registro'] ?? '')),
             'descripcion' => $desc,
         ];

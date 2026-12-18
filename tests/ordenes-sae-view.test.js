@@ -10,6 +10,7 @@ import {
 } from '../js/domain/export.js';
 import {
   filterOrdenesSaeList,
+  formatOrdenSaeSummary,
   initOrdenesSaeView,
   loadOrdenesSae,
   openOrdenSaeDetail,
@@ -185,8 +186,8 @@ const SAMPLE_STORED_ORDERS = [
     fechaInicio: '2026-12-14',
     horaInicio: '10:00:00',
     fechaFinalizacion: '2026-12-14',
-    horaFinalizacion: '10:11:00',
-    tiempoTranscurridoSeg: 660,
+    horaFinalizacion: '10:11:35',
+    tiempoTranscurridoSeg: 695,
     tiempoTranscurridoMin: 11,
     tiempoTranscurridoTexto: '11 min',
     fechaRegistro: '2026-12-14 10:12:00',
@@ -212,8 +213,8 @@ const SAMPLE_STORED_ORDERS = [
     fechaInicio: '2026-11-28',
     horaInicio: '08:00:00',
     fechaFinalizacion: '2026-11-28',
-    horaFinalizacion: '08:22:00',
-    tiempoTranscurridoSeg: 1320,
+    horaFinalizacion: '08:22:15',
+    tiempoTranscurridoSeg: 1335,
     tiempoTranscurridoMin: 22,
     tiempoTranscurridoTexto: '22 min',
     fechaRegistro: '2026-11-28 08:23:00',
@@ -225,7 +226,8 @@ describe('ordenesSae export domain helpers', () => {
     const csv = buildOrdenesSaeCsv(SAMPLE_STORED_ORDERS);
     assert.ok(csv.startsWith('\uFEFFN° Orden;N° Abonado;'));
     assert.match(csv, /WM20010;WM001100;/);
-    assert.match(csv, /David Moro;WVDAVID;2026-12-14;10:00:00;2026-12-14;10:11:00;11;11 min/);
+    assert.match(csv, /David Moro;WVDAVID;2026-12-14;10:00:00;2026-12-14;10:11:35;11;11 min 35 seg/);
+    assert.match(csv, /Lucia Silva;WVLUCIA;2026-11-28;08:00:00;2026-11-28;08:22:15;22;22 min 15 seg/);
 
     const json = JSON.parse(buildOrdenesSaeJson(SAMPLE_STORED_ORDERS, { month: '2026-12' }));
     assert.equal(json.count, 2);
@@ -290,8 +292,10 @@ describe('ordenesSaeView UI integration and role guard', () => {
     assert.match(html, /WM20010/);
     assert.match(html, /WM20011/);
     assert.match(html, /David Moro/);
-    assert.match(html, /11 min/);
+    assert.match(html, /11 min 35 seg/);
+    assert.match(html, /22 min 15 seg/);
     assert.doesNotMatch(html, /<script>/i);
+    assert.match(mockDoc.getElementById('osKpiGrid').innerHTML, /16 min 55 seg/);
     assert.match(mockDoc.getElementById('osSyncInfo').textContent, /3 órdenes en seguimiento \(24 h\)/);
 
     // Manual refresh triggers sync=true
@@ -311,11 +315,39 @@ describe('ordenesSaeView UI integration and role guard', () => {
     const osModalEl = mockDoc.getElementById('osDetailModal');
     assert.equal(osModalEl.classList.contains('show'), true);
     assert.doesNotMatch(mockDoc.getElementById('osModalMeta').innerHTML, /<script>/i);
+    assert.match(mockDoc.getElementById('osModalSubtitle').textContent, /11 min 35 seg/);
+    assert.match(mockDoc.getElementById('osModalMeta').innerHTML, /11 min 35 seg/);
+    assert.match(formatOrdenSaeSummary(SAMPLE_STORED_ORDERS[0]), /Tiempo transcurrido: 11 min 35 seg/);
     assert.equal(mockDoc.getElementById('osModalComment').textContent, 'Se normalizó nivel óptico');
     await osModalEl.dispatchEvent({ type: 'click', target: osModalEl });
     assert.equal(osModalEl.classList.contains('show'), true);
     await mockDoc.getElementById('btnCloseOsModal').click();
     assert.equal(osModalEl.classList.contains('show'), false);
+  });
+
+  it('marks orders over 15 min 0 seg (e.g. 930s = 15 min 30 seg) with danger SLA badge', async () => {
+    initOrdenesSaeView({
+      getRole: () => 'admin',
+      fetchOrdenesSaeImpl: async () => ({
+        data: [
+          {
+            ...SAMPLE_STORED_ORDERS[0],
+            id: 99,
+            nroOrden: 'WM20099',
+            tiempoTranscurridoSeg: 930,
+            tiempoTranscurridoMin: 15,
+            tiempoTranscurridoTexto: '15 min',
+          },
+        ],
+        stats: { total: 1, activeTracking: 0 },
+      }),
+    });
+
+    await loadOrdenesSae();
+    const html = mockDoc.getElementById('osList').innerHTML;
+    assert.match(html, /15 min 30 seg/);
+    assert.match(html, /status-pill danger/);
+    assert.match(mockDoc.getElementById('osKpiGrid').innerHTML, /15 min 30 seg/);
   });
 
   it('verifies index.html contains Admin-only Historial SAE nav, page, detail modal, export card, and ?v=74', () => {

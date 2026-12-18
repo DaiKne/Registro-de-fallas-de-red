@@ -16,6 +16,46 @@ import { renderIcon } from './icons.js';
 
 const OS_PAGE_STEP = 25;
 const SLA_LIMIT_MINUTES = 15;
+const SLA_LIMIT_SECONDS = SLA_LIMIT_MINUTES * 60;
+
+function formatElapsedMinSec(diffSeconds) {
+  const safeSec = Number.isFinite(diffSeconds) ? Math.max(0, Math.floor(diffSeconds)) : 0;
+  const totalMin = Math.floor(safeSec / 60);
+  const secs = safeSec % 60;
+  return `${totalMin} min ${secs} seg`;
+}
+
+function getOrderElapsedSeconds(order) {
+  if (
+    order?.tiempoTranscurridoSeg !== null &&
+    order?.tiempoTranscurridoSeg !== undefined &&
+    order?.tiempoTranscurridoSeg !== '' &&
+    Number.isFinite(Number(order.tiempoTranscurridoSeg))
+  ) {
+    return Math.max(0, Math.floor(Number(order.tiempoTranscurridoSeg)));
+  }
+  if (
+    order?.tiempoTranscurridoMin !== null &&
+    order?.tiempoTranscurridoMin !== undefined &&
+    order?.tiempoTranscurridoMin !== '' &&
+    Number.isFinite(Number(order.tiempoTranscurridoMin))
+  ) {
+    return Math.max(0, Math.floor(Number(order.tiempoTranscurridoMin) * 60));
+  }
+  return null;
+}
+
+function getOrderElapsedText(order) {
+  if (
+    order?.tiempoTranscurridoSeg !== null &&
+    order?.tiempoTranscurridoSeg !== undefined &&
+    order?.tiempoTranscurridoSeg !== '' &&
+    Number.isFinite(Number(order.tiempoTranscurridoSeg))
+  ) {
+    return formatElapsedMinSec(Number(order.tiempoTranscurridoSeg));
+  }
+  return order?.tiempoTranscurridoTexto || '—';
+}
 
 let allOrders = [];
 let serverStats = {
@@ -150,29 +190,30 @@ export function filterOrdenesSaeList(
 }
 
 function computeFilteredStats(filtered) {
-  let minsSum = 0;
-  let minsCount = 0;
+  let secsSum = 0;
+  let secsCount = 0;
   let withinSla = 0;
   let outsideSla = 0;
 
   for (const order of filtered) {
-    const mins =
-      order?.tiempoTranscurridoMin !== null &&
-      order?.tiempoTranscurridoMin !== undefined &&
-      Number.isFinite(Number(order.tiempoTranscurridoMin))
-        ? Number(order.tiempoTranscurridoMin)
-        : null;
-    if (mins !== null) {
-      minsSum += mins;
-      minsCount += 1;
-      if (mins <= SLA_LIMIT_MINUTES) withinSla += 1;
+    const secs = getOrderElapsedSeconds(order);
+    if (secs !== null) {
+      secsSum += secs;
+      secsCount += 1;
+      if (secs <= SLA_LIMIT_SECONDS) withinSla += 1;
       else outsideSla += 1;
     }
   }
 
+  const avgSeconds = secsCount > 0 ? Math.round(secsSum / secsCount) : null;
+  const avgMinutes = secsCount > 0 ? Math.round((secsSum / secsCount / 60) * 10) / 10 : null;
+  const avgTexto = avgSeconds !== null ? formatElapsedMinSec(avgSeconds) : null;
+
   return {
     total: filtered.length,
-    avgMinutes: minsCount > 0 ? Math.round((minsSum / minsCount) * 10) / 10 : null,
+    avgMinutes,
+    avgSeconds,
+    avgTexto,
     withinSla,
     outsideSla,
     activeTracking: Number(serverStats?.activeTracking ?? 0),
@@ -183,7 +224,7 @@ function renderOsKpiCards(stats) {
   const container = $('osKpiGrid');
   if (!container) return;
 
-  const avgText = stats.avgMinutes !== null ? `${stats.avgMinutes} min` : '—';
+  const avgText = stats.avgTexto || (stats.avgMinutes !== null ? `${stats.avgMinutes} min` : '—');
   const cards = [
     { icon: 'folder-check', dark: false, value: String(stats.total), label: 'Finalizadas' },
     { icon: 'clock', dark: false, value: avgText, label: 'Tiempo promedio' },
@@ -250,11 +291,11 @@ function updateOsBanner() {
 }
 
 function getSlaBadgeClass(order) {
-  const mins = order?.tiempoTranscurridoMin;
-  if (mins === null || mins === undefined || !Number.isFinite(Number(mins))) {
+  const secs = getOrderElapsedSeconds(order);
+  if (secs === null) {
     return 'actualizacion';
   }
-  return Number(mins) <= SLA_LIMIT_MINUTES ? 'finalizacion' : 'danger';
+  return secs <= SLA_LIMIT_SECONDS ? 'finalizacion' : 'danger';
 }
 
 function renderOsRow(order) {
@@ -304,7 +345,7 @@ function renderOsRow(order) {
     <div>
       <span class="status-pill ${slaClass}">
         <span class="status-dot"></span>
-        <span>${escapeHtml(order.tiempoTranscurridoTexto || '—')}</span>
+        <span>${escapeHtml(getOrderElapsedText(order))}</span>
       </span>
     </div>
     <div class="row-actions">
@@ -325,7 +366,7 @@ export function formatOrdenSaeSummary(order = {}) {
     `Analista finalización: ${order.analistaNombre || '—'}${order.loginFinalizacion ? ` (${order.loginFinalizacion})` : ''}`,
     `Inicio: ${[order.fechaInicio, order.horaInicio].filter(Boolean).join(' ') || '—'}`,
     `Finalización: ${[order.fechaFinalizacion, order.horaFinalizacion].filter(Boolean).join(' ') || '—'}`,
-    `Tiempo transcurrido: ${order.tiempoTranscurridoTexto || '—'}`,
+    `Tiempo transcurrido: ${getOrderElapsedText(order)}`,
   ];
   if (order.observacion) lines.push(`Observación inicial: ${order.observacion}`);
   if (order.comentarioFinalizacion) {
@@ -429,7 +470,7 @@ export function openOrdenSaeDetail(id) {
     titleEl.textContent = `Orden SAE · ${order.nroOrden || order.idOrden || `#${order.id}`}`;
   }
   if (subtitleEl) {
-    subtitleEl.textContent = `${[order.tipoOrden, order.detalleTipoOrden].filter(Boolean).join(' · ') || 'Orden técnica'} · ${order.tiempoTranscurridoTexto || '—'}`;
+    subtitleEl.textContent = `${[order.tipoOrden, order.detalleTipoOrden].filter(Boolean).join(' · ') || 'Orden técnica'} · ${getOrderElapsedText(order)}`;
   }
 
   if (metaEl) {
@@ -451,7 +492,7 @@ export function openOrdenSaeDetail(id) {
         'Finalización en SaePlus',
         [order.fechaFinalizacion, order.horaFinalizacion].filter(Boolean).join(' · ') || '—',
       ],
-      ['Tiempo transcurrido', order.tiempoTranscurridoTexto || '—'],
+      ['Tiempo transcurrido', getOrderElapsedText(order)],
       ['Registrado en BD', order.fechaRegistro || '—'],
     ];
 
