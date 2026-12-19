@@ -77,6 +77,10 @@ function normalizeBoundedText(rawVal, maxLength) {
   return clean.slice(0, maxLength);
 }
 
+function escapeLikeLiteral(text) {
+  return String(text ?? '').replace(/[!%_]/g, '!$&');
+}
+
 function normalizePayload(rawPayload) {
   if (rawPayload && typeof rawPayload === 'object' && !Array.isArray(rawPayload)) {
     return rawPayload;
@@ -200,7 +204,7 @@ export async function saveNotificacion(db, input = {}, nowDate = new Date()) {
 }
 
 /**
- * Lists notifications with optional `sinceId`, `month`, `date`, `categoria`, `tipo`, `destino`, and `limit` filters.
+ * Lists notifications with optional `sinceId`, `month`, `date`, `categoria`, `tipo`, `destino`, `q`, `page`, and `limit` filters.
  */
 export async function listNotificaciones(db, filters = {}) {
   await ensureNotificacionesTable(db);
@@ -280,6 +284,19 @@ export async function listNotificaciones(db, filters = {}) {
     }
   }
 
+  const q = readScalarString(filters?.q, 'q').trim();
+  if (q !== '') {
+    const likePattern = `%${escapeLikeLiteral(q.toLowerCase())}%`;
+    whereClauses.push(
+      "(LOWER(titulo) LIKE ? ESCAPE '!' " +
+        "OR LOWER(mensaje) LIKE ? ESCAPE '!' " +
+        "OR LOWER(COALESCE(actor_nombre, '')) LIKE ? ESCAPE '!' " +
+        "OR LOWER(COALESCE(correlativo, '')) LIKE ? ESCAPE '!' " +
+        "OR LOWER(tipo) LIKE ? ESCAPE '!')"
+    );
+    params.push(likePattern, likePattern, likePattern, likePattern, likePattern);
+  }
+
   const rawLimit = readScalarString(filters?.limit, 'limit');
   let limit = DEFAULT_LIST_LIMIT;
   if (rawLimit !== '') {
@@ -291,20 +308,33 @@ export async function listNotificaciones(db, filters = {}) {
     limit = Math.min(MAX_LIST_LIMIT, Number.parseInt(rawLimit, 10));
   }
 
-  let sql = 'SELECT * FROM notificaciones';
-  if (whereClauses.length > 0) {
-    sql += ` WHERE ${whereClauses.join(' AND ')}`;
+  const rawPage = readScalarString(filters?.page, 'page');
+  let page = 1;
+  if (rawPage !== '') {
+    if (!/^\d+$/.test(rawPage) || Number.parseInt(rawPage, 10) <= 0) {
+      throw new HttpError(400, 'El parámetro page es inválido', 'INVALID_FILTER', {
+        field: 'page',
+      });
+    }
+    page = Number.parseInt(rawPage, 10);
   }
-  sql += ' ORDER BY id DESC LIMIT ?';
-  params.push(limit);
+
+  const offset = (page - 1) * limit;
+  const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
+  const sql = `SELECT * FROM notificaciones${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`;
+  const listParams = [...params, limit, offset];
+  const countSql = `SELECT COUNT(*) AS total_count FROM notificaciones${whereSql}`;
 
   let maxSql = 'SELECT COALESCE(MAX(id), 0) AS max_id FROM notificaciones';
   if (maxWhereClauses.length > 0) {
     maxSql += ` WHERE ${maxWhereClauses.join(' AND ')}`;
   }
 
-  const [listRes, maxRow] = await Promise.all([
-    db.prepare(sql).bind(...params).all(),
+  const [listRes, countRow, maxRow] = await Promise.all([
+    db.prepare(sql).bind(...listParams).all(),
+    params.length > 0
+      ? db.prepare(countSql).bind(...params).first()
+      : db.prepare(countSql).first(),
     maxParams.length > 0
       ? db.prepare(maxSql).bind(...maxParams).first()
       : db.prepare(maxSql).first(),
@@ -312,10 +342,16 @@ export async function listNotificaciones(db, filters = {}) {
 
   const items = (Array.isArray(listRes?.results) ? listRes.results : []).map(mapNotificacionRow);
   const maxId = Number(maxRow?.max_id ?? 0);
+  const total = Number(countRow?.total_count ?? items.length);
+  const totalPages = Math.max(1, Math.ceil(total / limit));
 
   return {
     data: items,
     maxId,
-    total: items.length,
+    total,
+    page,
+    limit,
+    totalPages,
+    hasMore: page * limit < total,
   };
 }

@@ -18,9 +18,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=75">
-  <link rel="stylesheet" href="css/layout.css?v=75">
-  <link rel="stylesheet" href="css/components.css?v=75">
+  <link rel="stylesheet" href="css/variables.css?v=76">
+  <link rel="stylesheet" href="css/layout.css?v=76">
+  <link rel="stylesheet" href="css/components.css?v=76">
 </head>
 <body class="auth-locked">
   <svg class="svg-sprite" aria-hidden="true">
@@ -1161,6 +1161,10 @@
               <span>Usuarios</span>
               <span class="tab-count" data-gcount="usuarios">0</span>
             </button>
+            <button type="button" class="filter-btn" data-g-tab="notificaciones">
+              <span>Notificaciones</span>
+              <span class="tab-count" data-gcount="notificaciones">0</span>
+            </button>
             <button type="button" class="filter-btn is-hidden" data-g-tab="remitidos" data-superadmin-only="true">
               <span>Remitidos</span>
               <span class="tab-count" data-gcount="remitidos">0</span>
@@ -1823,8 +1827,42 @@
     </div>
   </div>
 
+  <div class="sheet" id="notifDetailModal">
+    <div class="sbox sbox--ticket">
+      <div class="sbox-header">
+        <div>
+          <h3 id="ndTitle">Detalle de notificación</h3>
+          <div class="hint" id="ndSubtitle"></div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseNotifDetailModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <div class="notif-detail-meta" id="ndMeta"></div>
+      <div class="notif-detail-section">
+        <div class="obs-history-title">Mensaje</div>
+        <div class="notif-detail-msg" id="ndMessage"></div>
+      </div>
+      <div class="notif-detail-section">
+        <div class="obs-history-title">Payload JSON</div>
+        <pre class="notif-json-pre" id="ndPayload">{}</pre>
+      </div>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn is-hidden" id="btnNotifOpenRemitido">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-send"></use></svg>
+          <span>Abrir en Remitidos</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnNotifCopyJson">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-copy"></use></svg>
+          <span>Copiar JSON</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCloseNotifDetailFooter">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=75"></script>
+  <script type="module" src="js/main.js?v=76"></script>
 </body>
 </html>

@@ -554,13 +554,34 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
 
   if (routePath === '/notificaciones') {
     requireRoles(session, ['superadmin', 'admin', 'analista']);
+    const requestedCategoria = readScalarString(query.categoria ?? null, 'categoria').toLowerCase();
+    const requestedDestino = readScalarString(
+      query.destino ?? query.destinoRol ?? null,
+      'destino'
+    ).toLowerCase();
+
+    if (session.rol === 'analista') {
+      if (
+        (requestedDestino !== '' && requestedDestino !== 'noc') ||
+        (requestedCategoria !== '' && requestedCategoria !== 'operaciones')
+      ) {
+        throw new HttpError(
+          403,
+          'Solo administradores pueden consultar el historial completo de notificaciones',
+          'FORBIDDEN_ROLE'
+        );
+      }
+    }
+
     const result = await listNotificaciones(db, {
       sinceId: query.since_id ?? query.sinceId ?? null,
       month: query.month ?? null,
       date: query.date ?? null,
-      categoria: query.categoria ?? null,
+      categoria: session.rol === 'analista' ? 'operaciones' : query.categoria ?? null,
       tipo: query.tipo ?? null,
-      destino: query.destino ?? null,
+      destino: session.rol === 'analista' ? 'noc' : query.destino ?? query.destinoRol ?? null,
+      q: query.q ?? null,
+      page: query.page ?? null,
       limit: query.limit ?? null,
     });
     return {
@@ -570,6 +591,10 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         data: result.data,
         maxId: result.maxId,
         total: result.total,
+        page: result.page,
+        limit: result.limit,
+        totalPages: result.totalPages,
+        hasMore: result.hasMore,
       },
     };
   }

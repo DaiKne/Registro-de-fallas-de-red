@@ -516,7 +516,24 @@ final class Router
 
             if ($routePath === '/notificaciones') {
                 AuthRepository::requireRoles($session, ['superadmin', 'admin', 'analista']);
-                $result = NotificacionesRepository::listNotificaciones($pdo, $query);
+                $requestedCategoria = strtolower(CatalogRepository::readScalarString($query['categoria'] ?? null, 'categoria'));
+                $requestedDestino = strtolower(CatalogRepository::readScalarString($query['destino'] ?? $query['destinoRol'] ?? null, 'destino'));
+                if ($session['rol'] === 'analista') {
+                    if (($requestedDestino !== '' && $requestedDestino !== 'noc')
+                        || ($requestedCategoria !== '' && $requestedCategoria !== 'operaciones')) {
+                        throw new HttpException(
+                            403,
+                            'Solo administradores pueden consultar el historial completo de notificaciones',
+                            'FORBIDDEN_ROLE'
+                        );
+                    }
+                    $effectiveQuery = $query;
+                    $effectiveQuery['categoria'] = 'operaciones';
+                    $effectiveQuery['destino'] = 'noc';
+                } else {
+                    $effectiveQuery = $query;
+                }
+                $result = NotificacionesRepository::listNotificaciones($pdo, $effectiveQuery);
                 return [
                     'status' => 200,
                     'body' => [
@@ -524,6 +541,10 @@ final class Router
                         'data' => $result['data'],
                         'maxId' => $result['maxId'],
                         'total' => $result['total'],
+                        'page' => $result['page'],
+                        'limit' => $result['limit'],
+                        'totalPages' => $result['totalPages'],
+                        'hasMore' => $result['hasMore'],
                     ],
                 ];
             }

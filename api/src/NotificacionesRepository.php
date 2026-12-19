@@ -120,6 +120,11 @@ SQL);
         return substr($clean, 0, $maxLength);
     }
 
+    private static function escapeLikeLiteral(string $value): string
+    {
+        return str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $value);
+    }
+
     /**
      * @param array<string, mixed> $row
      * @return array<string, mixed>
@@ -247,7 +252,7 @@ SQL);
 
     /**
      * @param array<string, mixed> $filters
-     * @return array{data: array<int, array<string, mixed>>, maxId: int, total: int}
+     * @return array{data: array<int, array<string, mixed>>, maxId: int, total: int, page: int, limit: int, totalPages: int, hasMore: bool}
      */
     public static function listNotificaciones(PDO $pdo, array $filters = []): array
     {
@@ -318,6 +323,22 @@ SQL);
             }
         }
 
+        $q = trim(CatalogRepository::readScalarString($filters['q'] ?? null, 'q'));
+        if ($q !== '') {
+            $qLower = function_exists('mb_strtolower') ? mb_strtolower($q, 'UTF-8') : strtolower($q);
+            $likePattern = '%' . self::escapeLikeLiteral($qLower) . '%';
+            $params[':q1'] = $likePattern;
+            $params[':q2'] = $likePattern;
+            $params[':q3'] = $likePattern;
+            $params[':q4'] = $likePattern;
+            $params[':q5'] = $likePattern;
+            $where[] = "(LOWER(titulo) LIKE :q1 ESCAPE '!' "
+                . "OR LOWER(mensaje) LIKE :q2 ESCAPE '!' "
+                . "OR LOWER(COALESCE(actor_nombre, '')) LIKE :q3 ESCAPE '!' "
+                . "OR LOWER(COALESCE(correlativo, '')) LIKE :q4 ESCAPE '!' "
+                . "OR LOWER(tipo) LIKE :q5 ESCAPE '!')";
+        }
+
         $limit = self::DEFAULT_LIMIT;
         $rawLimit = CatalogRepository::readScalarString($filters['limit'] ?? null, 'limit');
         if ($rawLimit !== '') {
@@ -327,15 +348,29 @@ SQL);
             $limit = min(self::MAX_LIMIT, (int) $rawLimit);
         }
 
-        $sql = 'SELECT * FROM notificaciones';
-        if ($where !== []) {
-            $sql .= ' WHERE ' . implode(' AND ', $where);
+        $page = 1;
+        $rawPage = CatalogRepository::readScalarString($filters['page'] ?? null, 'page');
+        if ($rawPage !== '') {
+            if (preg_match('/^\d+$/', $rawPage) !== 1 || (int) $rawPage <= 0) {
+                throw new HttpException(400, 'El parámetro page es inválido', 'INVALID_FILTER');
+            }
+            $page = (int) $rawPage;
         }
-        $sql .= ' ORDER BY id DESC LIMIT ' . $limit;
 
+        $offset = ($page - 1) * $limit;
+        $whereSql = $where !== [] ? ' WHERE ' . implode(' AND ', $where) : '';
+
+        $sql = 'SELECT * FROM notificaciones' . $whereSql . ' ORDER BY id DESC LIMIT ' . $limit . ' OFFSET ' . $offset;
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $items = array_map([self::class, 'mapRow'], $stmt->fetchAll(PDO::FETCH_ASSOC));
+
+        $countSql = 'SELECT COUNT(*) AS total_count FROM notificaciones' . $whereSql;
+        $countStmt = $pdo->prepare($countSql);
+        $countStmt->execute($params);
+        $countRow = $countStmt->fetch(PDO::FETCH_ASSOC);
+        $total = (int) ($countRow['total_count'] ?? count($items));
+        $totalPages = max(1, (int) ceil($total / $limit));
 
         $maxSql = 'SELECT COALESCE(MAX(id), 0) AS max_id FROM notificaciones';
         if ($maxWhere !== []) {
@@ -349,7 +384,11 @@ SQL);
         return [
             'data' => $items,
             'maxId' => $maxId,
-            'total' => count($items),
+            'total' => $total,
+            'page' => $page,
+            'limit' => $limit,
+            'totalPages' => $totalPages,
+            'hasMore' => ($page * $limit) < $total,
         ];
     }
 }

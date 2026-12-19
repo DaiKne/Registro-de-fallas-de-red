@@ -287,7 +287,7 @@ function createWindowMock(initialHash = '') {
   const listeners = new Map();
   return {
     isSecureContext: true,
-    location: { hash: initialHash, pathname: '/tecnicos', search: '?v=75' },
+    location: { hash: initialHash, pathname: '/tecnicos', search: '?v=76' },
     matchMedia: () => ({ matches: false }),
     addEventListener(type, fn) {
       if (!listeners.has(type)) listeners.set(type, []);
@@ -445,8 +445,8 @@ describe('Technician Portal (/tecnicos)', () => {
     assert.equal(html.includes('wave2026'), false);
     assert.equal(html.includes('href="manifest-tecnicos.webmanifest"'), true);
     assert.equal(html.includes('src="js/version.js"'), true);
-    assert.equal(html.includes('src="js/tecnicos.js?v=75"'), true);
-    assert.equal(html.includes('href="css/components.css?v=75"'), true);
+    assert.equal(html.includes('src="js/tecnicos.js?v=76"'), true);
+    assert.equal(html.includes('href="css/components.css?v=76"'), true);
     assert.equal(html.includes('role="switch"'), true);
     assert.equal(/\bbtn\s+sec\b/.test(html), false, 'tecnicos.html must not use .btn.sec');
     assert.equal(/\bbtn\s+sm\b/.test(html), false, 'tecnicos.html must not use .btn.sm');

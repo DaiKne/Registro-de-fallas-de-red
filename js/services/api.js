@@ -556,7 +556,17 @@ export async function unsubscribePush(
  */
 export async function fetchNotificaciones(
   apiBase,
-  { sinceId = '', month = '', date = '', categoria = '', tipo = '', destino = '', limit = 200 } = {},
+  {
+    sinceId = '',
+    month = '',
+    date = '',
+    categoria = '',
+    tipo = '',
+    destino = '',
+    q = '',
+    page = '',
+    limit = 200,
+  } = {},
   fetchImpl = globalThis.fetch
 ) {
   const url = buildApiUrl(apiBase, '/notificaciones', {
@@ -566,16 +576,31 @@ export async function fetchNotificaciones(
     categoria,
     tipo,
     destino,
+    q,
+    page,
     limit,
     t: Date.now(),
   });
   const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
   const data = Array.isArray(body?.data) ? body.data : [];
+  const total = Number(body?.total ?? data.length);
+  const effectiveLimit = Number(body?.limit ?? limit) || 200;
+  const effectivePage = Number(body?.page ?? (Number(page) > 0 ? Number(page) : 1));
+  const totalPages = Number(
+    body?.totalPages ?? Math.max(1, Math.ceil(total / Math.max(1, effectiveLimit)))
+  );
+  const hasMore =
+    body?.hasMore !== undefined ? Boolean(body.hasMore) : effectivePage * effectiveLimit < total;
+
   return {
     ok: body?.ok !== false,
     data,
     maxId: Number(body?.maxId ?? 0),
-    total: Number(body?.total ?? data.length),
+    total,
+    page: effectivePage,
+    limit: effectiveLimit,
+    totalPages,
+    hasMore,
   };
 }
 

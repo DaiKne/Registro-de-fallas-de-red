@@ -515,4 +515,36 @@ test('PHP department sharing, recibidoPorNombre, comentarioAt, and GET /notifica
     assertSame(2, count($nocNotif['body']['data']));
     assertSame('operaciones_comentario', $nocNotif['body']['data'][0]['tipo']);
     assertSame('operaciones_recibida', $nocNotif['body']['data'][1]['tipo']);
+
+    // Analista is scoped to operaciones/noc and blocked from other categories/destinations
+    $anaDefault = Router::dispatch('GET', '/notificaciones', [], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $anaToken);
+    assertSame(200, $anaDefault['status']);
+    assertSame(2, $anaDefault['body']['total']);
+    assertSame('operaciones', $anaDefault['body']['data'][0]['categoria']);
+
+    $anaDeniedCat = Router::dispatch('GET', '/notificaciones', ['categoria' => 'adminolt'], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $anaToken);
+    assertSame(403, $anaDeniedCat['status']);
+    assertSame('FORBIDDEN_ROLE', $anaDeniedCat['body']['code']);
+
+    $anaDeniedDest = Router::dispatch('GET', '/notificaciones', ['destino' => 'tecnico'], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $anaToken);
+    assertSame(403, $anaDeniedDest['status']);
+    assertSame('FORBIDDEN_ROLE', $anaDeniedDest['body']['code']);
+
+    // Admin sees full history (derivacion + operaciones) with pagination & escaped q search
+    $adminPage1 = Router::dispatch('GET', '/notificaciones', ['limit' => '2', 'page' => '1'], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(200, $adminPage1['status']);
+    assertSame(3, $adminPage1['body']['total']);
+    assertSame(2, count($adminPage1['body']['data']));
+    assertSame(1, $adminPage1['body']['page']);
+    assertSame(2, $adminPage1['body']['totalPages']);
+    assertSame(true, $adminPage1['body']['hasMore']);
+
+    $adminPercent = Router::dispatch('GET', '/notificaciones', ['q' => '100%'], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(200, $adminPercent['status']);
+    assertSame(0, $adminPercent['body']['total']);
+
+    $adminSearch = Router::dispatch('GET', '/notificaciones', ['destino' => 'tecnico', 'q' => 'remitido'], null, $pdo, $config, $caps, null, null, '', 'Bearer ' . $adminToken);
+    assertSame(200, $adminSearch['status']);
+    assertSame(1, $adminSearch['body']['total']);
+    assertSame('derivacion', $adminSearch['body']['data'][0]['categoria']);
 });

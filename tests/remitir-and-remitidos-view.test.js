@@ -887,7 +887,7 @@ describe('NOC Remitir workflow & Remitidos view', () => {
     assert.match(html, /id="btnConfirmRemitir"/);
     assert.match(html, /id="remitidoDetailModal"/);
     assert.match(html, /id="remDetailObsAreaMeta"/);
-    assert.match(html, /js\/main\.js\?v=75/);
+    assert.match(html, /js\/main\.js\?v=76/);
 
     const swMessages = [];
     const fetchCalls = [];

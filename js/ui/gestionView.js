@@ -11,6 +11,12 @@ import { store } from '../state/store.js';
 import { $, showToast } from './dom.js';
 import { renderIcon } from './icons.js';
 import {
+  handleNotificacionesGestionSearch,
+  loadNotificacionesGestion,
+  renderNotificacionesGestion,
+  syncNotificacionesGestionCountBadge,
+} from './notificacionesGestion.js';
+import {
   loadOrdenesSaeGestion,
   renderOrdenesSaeGestion,
   syncOrdenesSaeGestionCountBadge,
@@ -65,7 +71,13 @@ const CATALOG_META = {
 };
 
 const SUPERADMIN_ONLY_TABS = new Set(['remitidos', 'ordenes-sae', 'reportes']);
-const VALID_TABS = new Set([...Object.keys(CATALOG_META), 'usuarios', ...SUPERADMIN_ONLY_TABS]);
+const NO_ADD_TABS = new Set(['notificaciones', ...SUPERADMIN_ONLY_TABS]);
+const VALID_TABS = new Set([
+  ...Object.keys(CATALOG_META),
+  'usuarios',
+  'notificaciones',
+  ...SUPERADMIN_ONLY_TABS,
+]);
 
 let activeTab = 'analistas';
 let editingContext = null;
@@ -104,6 +116,7 @@ function syncTabCounts() {
     el.textContent = String(getCatalogItems(key).length);
   });
   syncUsuariosCountBadge();
+  syncNotificacionesGestionCountBadge();
   syncRemitidosGestionCountBadge();
   syncOrdenesSaeGestionCountBadge();
   syncReportesGestionCountBadge();
@@ -131,10 +144,15 @@ export function renderGestionView() {
   }
   syncTabCounts();
   syncTabButtons();
-  $('btnGestionAdd')?.classList?.toggle('is-hidden', SUPERADMIN_ONLY_TABS.has(activeTab));
+  $('btnGestionAdd')?.classList?.toggle('is-hidden', NO_ADD_TABS.has(activeTab));
 
   if (activeTab === 'usuarios') {
     renderUsuariosGestion();
+    return;
+  }
+
+  if (activeTab === 'notificaciones') {
+    renderNotificacionesGestion();
     return;
   }
 
@@ -439,6 +457,8 @@ export function initGestionView({ onCatalogMutated, getRole } = {}) {
     renderGestionView();
     if (activeTab === 'usuarios') {
       void loadUsuariosGestion();
+    } else if (activeTab === 'notificaciones') {
+      void loadNotificacionesGestion({ resetPage: true });
     } else if (activeTab === 'remitidos') {
       void loadRemitidosGestion();
     } else if (activeTab === 'ordenes-sae') {
@@ -447,6 +467,10 @@ export function initGestionView({ onCatalogMutated, getRole } = {}) {
   });
 
   $('gSearch')?.addEventListener('input', () => {
+    if (activeTab === 'notificaciones') {
+      handleNotificacionesGestionSearch();
+      return;
+    }
     renderGestionView();
   });
 

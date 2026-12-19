@@ -44,6 +44,11 @@ import {
   renderGestionView,
 } from './ui/gestionView.js';
 import {
+  initNotificacionesGestion,
+  loadNotificacionesGestion,
+  resetNotificacionesGestionState,
+} from './ui/notificacionesGestion.js';
+import {
   initOrdenesSaeGestion,
   loadOrdenesSaeGestion,
   resetOrdenesSaeGestionState,
@@ -202,6 +207,7 @@ function stopAllBackgroundActivity() {
   resetOrdenesSaeViewState();
   resetRemitidosViewState();
   resetRemitidosGestionState();
+  resetNotificacionesGestionState();
   resetOrdenesSaeGestionState();
   resetReportesGestionState();
   resetRemitirModalState();
@@ -302,6 +308,7 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
     renderGestionView();
     loadCatalogsFromApi();
     void loadUsuariosGestion();
+    void loadNotificacionesGestion({ resetPage: false });
     if (activeSession?.role === AUTH_ROLES.SUPERADMIN) {
       void loadRemitidosGestion();
       void loadOrdenesSaeGestion();
@@ -647,6 +654,22 @@ function initAppViewsOnce() {
     getRole: () => activeSession?.role || '',
     onUsersChanged: () => {
       renderGestionView();
+    },
+    onUnauthorized: () => {
+      lockApp({
+        message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
+      });
+    },
+  });
+  initNotificacionesGestion({
+    getRole: () => activeSession?.role || '',
+    onOpenRemitido: (derivId) => {
+      navigateTo('remitidos');
+      if (derivId > 0 && !openRemitidoDetailModal(derivId)) {
+        void loadRemitidos({ manual: false }).then((ok) => {
+          if (ok) openRemitidoDetailModal(derivId);
+        });
+      }
     },
     onUnauthorized: () => {
       lockApp({

@@ -350,12 +350,12 @@ describe('ordenesSaeView UI integration and role guard', () => {
     assert.match(mockDoc.getElementById('osKpiGrid').innerHTML, /15 min 30 seg/);
   });
 
-  it('verifies index.html contains Admin-only Historial SAE nav, page, detail modal, export card, and ?v=75', () => {
+  it('verifies index.html contains Admin-only Historial SAE nav, page, detail modal, export card, and ?v=76', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
     assert.match(html, /data-go="ordenesSae"/);
     assert.match(html, /id="pOrdenesSae"/);
     assert.match(html, /id="osDetailModal"/);
     assert.match(html, /id="btnExportOrdenesSaeExcel"/);
-    assert.match(html, /\?v=75/);
+    assert.match(html, /\?v=76/);
   });
 });

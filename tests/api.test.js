@@ -11,6 +11,7 @@ import {
   fetchAdminOltStatus,
   fetchHealth,
   fetchNocOrdenes,
+  fetchNotificaciones,
   fetchPushPublicKey,
   fetchRegistros,
   fetchSmartOltStatus,
@@ -817,5 +818,70 @@ describe('fetchSmartOltStatus', () => {
         return true;
       }
     );
+  });
+});
+
+describe('fetchNotificaciones', () => {
+  it('forwards q and page params and parses pagination metadata with safe fallbacks', async () => {
+    const calls = [];
+    const mockFetch = async (url, opts) => {
+      calls.push({ url, opts });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          ok: true,
+          data: [{ id: 10, titulo: 'Corte fibra' }],
+          maxId: 10,
+          total: 60,
+          page: 2,
+          limit: 25,
+          totalPages: 3,
+          hasMore: true,
+        }),
+      };
+    };
+
+    const res = await fetchNotificaciones(
+      '/api',
+      { categoria: 'operaciones', destino: 'noc', q: 'fibra', page: 2, limit: 25 },
+      mockFetch
+    );
+    assert.match(calls[0].url, /\/notificaciones\?/);
+    assert.match(calls[0].url, /categoria=operaciones/);
+    assert.match(calls[0].url, /destino=noc/);
+    assert.match(calls[0].url, /q=fibra/);
+    assert.match(calls[0].url, /page=2/);
+    assert.match(calls[0].url, /limit=25/);
+    assert.deepEqual(res, {
+      ok: true,
+      data: [{ id: 10, titulo: 'Corte fibra' }],
+      maxId: 10,
+      total: 60,
+      page: 2,
+      limit: 25,
+      totalPages: 3,
+      hasMore: true,
+    });
+
+    const fallbackRes = await fetchNotificaciones(
+      'api',
+      { limit: 10 },
+      async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({ ok: true, data: [{ id: 1 }] }),
+      })
+    );
+    assert.deepEqual(fallbackRes, {
+      ok: true,
+      data: [{ id: 1 }],
+      maxId: 0,
+      total: 1,
+      page: 1,
+      limit: 10,
+      totalPages: 1,
+      hasMore: false,
+    });
   });
 });

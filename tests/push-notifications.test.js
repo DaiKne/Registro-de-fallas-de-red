@@ -133,9 +133,9 @@ after(() => {
 });
 
 describe('AdminOLT frontend config constants', () => {
-  it('defines ADMINOLT_POLL_INTERVAL_MS = 60000 and APP_VERSION = 75', () => {
+  it('defines ADMINOLT_POLL_INTERVAL_MS = 60000 and APP_VERSION = 76', () => {
     assert.equal(ADMINOLT_POLL_INTERVAL_MS, 60000);
-    assert.equal(APP_VERSION, '75');
+    assert.equal(APP_VERSION, '76');
   });
 });
 
