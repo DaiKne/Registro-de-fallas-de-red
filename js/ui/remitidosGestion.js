@@ -149,7 +149,7 @@ export function closeRemitidoEditModal() {
 
 export function openRemitidoEditModal(derivacionId, actorRole) {
   if (!isSuperadmin(actorRole)) {
-    showToast('Solo superadmin puede editar remitidos', 'alert-triangle');
+    showToast('No tienes permisos para editar remitidos', 'alert-triangle');
     return false;
   }
 
@@ -199,7 +199,7 @@ export function renderRemitidosGestion(actorRole) {
     syncRemitidosGestionCountBadge(actorRole);
     if (listEl) {
       listEl.innerHTML =
-        '<div class="empty">Solo el superadmin puede gestionar los eventos remitidos.</div>';
+        '<div class="empty">No tienes permisos para gestionar los eventos remitidos.</div>';
     }
     return;
   }
@@ -391,7 +391,7 @@ export async function loadRemitidosGestion(actorRole) {
 async function handleSaveRemitidoEdit(actorRole) {
   if (isSaving || editingId === null) return;
   if (!isSuperadmin(actorRole)) {
-    showToast('Solo superadmin puede editar remitidos', 'alert-triangle');
+    showToast('No tienes permisos para editar remitidos', 'alert-triangle');
     return;
   }
 
@@ -447,7 +447,7 @@ async function handleToggleHidden(derivacionId, actorRole) {
   const numericId = Number(derivacionId);
   if (!numericId || togglingIds.has(numericId)) return;
   if (!isSuperadmin(actorRole)) {
-    showToast('Solo superadmin puede ocultar o mostrar remitidos', 'alert-triangle');
+    showToast('No tienes permisos para ocultar o mostrar remitidos', 'alert-triangle');
     return;
   }
 
@@ -490,7 +490,7 @@ async function handleToggleHidden(derivacionId, actorRole) {
 async function handleDeleteRemitido(derivacionId, actorRole) {
   if (isDeleting) return;
   if (!isSuperadmin(actorRole)) {
-    showToast('Solo superadmin puede eliminar remitidos', 'alert-triangle');
+    showToast('No tienes permisos para eliminar remitidos', 'alert-triangle');
     return;
   }
 

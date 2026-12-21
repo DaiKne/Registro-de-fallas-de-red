@@ -12,7 +12,8 @@
     "db:export-mysql": "node scripts/export-mysql-dump-to-d1.mjs",
     "push:vapid": "node scripts/generate-vapid-keys.mjs",
     "smartolt:agent": "node scripts/smartolt-agent.mjs",
-    "smartolt:build-portable": "node scripts/build-smartolt-portable.mjs"
+    "smartolt:build-portable": "node scripts/build-smartolt-portable.mjs",
+    "snapshot:build": "node scripts/build-system-snapshot.mjs"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^2.0.3",

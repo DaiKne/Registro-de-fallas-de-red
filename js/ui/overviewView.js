@@ -220,6 +220,7 @@ function buildSmartOltSummary(smart) {
 }
 
 function resolveSmartAgentLabel(smart) {
+  if (smart.disabled) return 'Desactivado temporalmente';
   const healthStatus = cleanStr(smart.agentHealth?.status).toLowerCase();
   if (healthStatus === 'circuit_open') return 'Protección IPS activa';
   if (!smart.hasData || !smart.data) return 'Esperando agente local';
@@ -233,7 +234,10 @@ function renderTopStatusBar({ sae, saeStats, admin, adminStats, smart, smartSumm
   if (badgeEl) {
     const hasAnyExternalData =
       Boolean(sae.fetchedAt) || Boolean(admin.fetchedAt) || Boolean(smart.hasData);
-    const anyLoading = sae.isLoading || admin.isLoading || smart.isLoading;
+    const anyLoading =
+      (!sae.disabled && sae.isLoading) ||
+      (!admin.disabled && admin.isLoading) ||
+      (!smart.disabled && smart.isLoading);
 
     let cls = 'is-live';
     let text = 'Operación estable';
@@ -242,18 +246,16 @@ function renderTopStatusBar({ sae, saeStats, admin, adminStats, smart, smartSumm
       cls = 'is-neutral';
       text = 'Sincronizando…';
     } else if (
-      adminStats.oltsOffline > 0 ||
-      adminStats.hubsOffline > 0 ||
-      smartSummary.degradedItems.length > 0 ||
-      saeStats.danger > 0 ||
-      smartSummary.alerts.fullLos.length > 0
+      (!admin.disabled && (adminStats.oltsOffline > 0 || adminStats.hubsOffline > 0)) ||
+      (!smart.disabled && (smartSummary.degradedItems.length > 0 || smartSummary.alerts.fullLos.length > 0)) ||
+      (!sae.disabled && saeStats.danger > 0)
     ) {
       cls = 'is-danger';
       text = 'Requiere atención';
     } else if (
       reportStats.active > 0 ||
-      smartSummary.alerts.partialLos.length > 0 ||
-      (smart.hasData && smart.stale)
+      (!smart.disabled && smartSummary.alerts.partialLos.length > 0) ||
+      (!smart.disabled && smart.hasData && smart.stale)
     ) {
       cls = 'is-warn';
       text =
@@ -290,29 +292,38 @@ function renderOverviewKpis({ sae, saeStats, admin, adminStats, smart, smartSumm
     {
       go: 'noc',
       icon: 'radio',
-      dark: saeStats.danger > 0,
-      value: hasSae ? String(saeStats.total) : '—',
+      dark: !sae.disabled && saeStats.danger > 0,
+      value: sae.disabled ? 'Pausado' : hasSae ? String(saeStats.total) : '—',
       label: 'Órdenes en SAE',
-      meta: hasSae
-        ? `${saeStats.danger} vencidas · ${saeStats.ok} con tiempo`
-        : sae.isLoading
-          ? 'Consultando SaePlus…'
-          : 'Pendiente de sincronización',
-      metaTone: saeStats.danger > 0 ? 'is-danger' : hasSae ? 'is-ok' : '',
+      meta: sae.disabled
+        ? 'Desactivado temporalmente'
+        : hasSae
+          ? `${saeStats.danger} vencidas · ${saeStats.ok} con tiempo`
+          : sae.isLoading
+            ? 'Consultando SaePlus…'
+            : 'Pendiente de sincronización',
+      metaTone: sae.disabled ? '' : saeStats.danger > 0 ? 'is-danger' : hasSae ? 'is-ok' : '',
     },
     {
       go: 'adminolt',
       icon: 'server',
-      dark: adminStats.oltsOffline > 0 || adminStats.hubsOffline > 0,
-      value: hasAdmin ? `${adminStats.oltsOnline}/${adminStats.totalOlts}` : '—',
+      dark: !admin.disabled && (adminStats.oltsOffline > 0 || adminStats.hubsOffline > 0),
+      value: admin.disabled
+        ? 'Pausado'
+        : hasAdmin
+          ? `${adminStats.oltsOnline}/${adminStats.totalOlts}`
+          : '—',
       label: "OLT's en AdminOLT",
-      meta: hasAdmin
-        ? `${adminStats.oltsOffline} offline · HUBs ${adminStats.hubsOnline}/${adminStats.totalHubs}`
-        : admin.isLoading
-          ? 'Consultando AdminOLT…'
-          : 'Pendiente de sincronización',
-      metaTone:
-        adminStats.oltsOffline > 0 || adminStats.hubsOffline > 0
+      meta: admin.disabled
+        ? 'Desactivado temporalmente'
+        : hasAdmin
+          ? `${adminStats.oltsOffline} offline · HUBs ${adminStats.hubsOnline}/${adminStats.totalHubs}`
+          : admin.isLoading
+            ? 'Consultando AdminOLT…'
+            : 'Pendiente de sincronización',
+      metaTone: admin.disabled
+        ? ''
+        : adminStats.oltsOffline > 0 || adminStats.hubsOffline > 0
           ? 'is-danger'
           : hasAdmin
             ? 'is-ok'
@@ -321,14 +332,21 @@ function renderOverviewKpis({ sae, saeStats, admin, adminStats, smart, smartSumm
     {
       go: 'smartolt',
       icon: 'activity',
-      dark: smartSummary.degradedItems.length > 0 || smartSummary.totalAlerts > 0,
-      value: smart.hasData ? `${smartSummary.equiposOnline}/${smartSummary.totalEquipos}` : '—',
+      dark: !smart.disabled && (smartSummary.degradedItems.length > 0 || smartSummary.totalAlerts > 0),
+      value: smart.disabled
+        ? 'Pausado'
+        : smart.hasData
+          ? `${smartSummary.equiposOnline}/${smartSummary.totalEquipos}`
+          : '—',
       label: 'Equipos en SmartOLT',
-      meta: smart.hasData
-        ? `${smartSummary.degradedItems.length} con novedad · ${smartSummary.totalAlerts} alerta(s)`
-        : 'Esperando agente local',
-      metaTone:
-        smartSummary.degradedItems.length > 0 || smartSummary.alerts.fullLos.length > 0
+      meta: smart.disabled
+        ? 'Desactivado temporalmente'
+        : smart.hasData
+          ? `${smartSummary.degradedItems.length} con novedad · ${smartSummary.totalAlerts} alerta(s)`
+          : 'Esperando agente local',
+      metaTone: smart.disabled
+        ? ''
+        : smartSummary.degradedItems.length > 0 || smartSummary.alerts.fullLos.length > 0
           ? 'is-danger'
           : smartSummary.alerts.partialLos.length > 0
             ? 'is-warn'
@@ -365,7 +383,9 @@ function renderOverviewKpis({ sae, saeStats, admin, adminStats, smart, smartSumm
 function renderSaeCard(sae, saeStats) {
   const subtitleEl = $('overviewSaeSubtitle');
   if (subtitleEl) {
-    if (sae.isLoading && !sae.orders.length) {
+    if (sae.disabled) {
+      subtitleEl.textContent = 'Desactivado temporalmente';
+    } else if (sae.isLoading && !sae.orders.length) {
       subtitleEl.textContent = 'Consultando SaePlus…';
     } else if (sae.lastError && !sae.orders.length) {
       subtitleEl.textContent = 'Error de conexión con SaePlus';
@@ -377,14 +397,23 @@ function renderSaeCard(sae, saeStats) {
   const metricsEl = $('overviewSaeMetrics');
   if (metricsEl) {
     metricsEl.innerHTML = renderMetricsRow([
-      { label: 'Total', value: saeStats.total },
-      { label: 'Con tiempo', value: saeStats.ok, tone: 'is-ok' },
-      { label: 'Vencidas', value: saeStats.danger, tone: saeStats.danger > 0 ? 'is-danger' : '' },
+      { label: 'Total', value: sae.disabled ? '—' : saeStats.total },
+      { label: 'Con tiempo', value: sae.disabled ? '—' : saeStats.ok, tone: !sae.disabled ? 'is-ok' : '' },
+      {
+        label: 'Vencidas',
+        value: sae.disabled ? '—' : saeStats.danger,
+        tone: !sae.disabled && saeStats.danger > 0 ? 'is-danger' : '',
+      },
     ]);
   }
 
   const listEl = $('overviewSaeList');
   if (!listEl) return;
+
+  if (sae.disabled) {
+    listEl.innerHTML = '<div class="empty">SaePlus está desactivado temporalmente.</div>';
+    return;
+  }
 
   if (sae.isLoading && !sae.orders.length) {
     listEl.innerHTML = '<div class="empty">Consultando órdenes técnicas en SaePlus…</div>';
@@ -449,7 +478,9 @@ function renderSaeCard(sae, saeStats) {
 function renderAdminOltCard(admin, adminStats) {
   const subtitleEl = $('overviewAdminOltSubtitle');
   if (subtitleEl) {
-    if (admin.isLoading && !admin.olts.length && !admin.hubOnus.length) {
+    if (admin.disabled) {
+      subtitleEl.textContent = 'Desactivado temporalmente';
+    } else if (admin.isLoading && !admin.olts.length && !admin.hubOnus.length) {
       subtitleEl.textContent = 'Consultando AdminOLT…';
     } else if (admin.lastError && !admin.olts.length && !admin.hubOnus.length) {
       subtitleEl.textContent = 'Error de conexión con AdminOLT';
@@ -461,28 +492,34 @@ function renderAdminOltCard(admin, adminStats) {
   const metricsEl = $('overviewAdminOltMetrics');
   if (metricsEl) {
     metricsEl.innerHTML = renderMetricsRow([
-      { label: 'OLTs Online', value: adminStats.oltsOnline, tone: 'is-ok' },
+      { label: 'OLTs Online', value: admin.disabled ? '—' : adminStats.oltsOnline, tone: !admin.disabled ? 'is-ok' : '' },
       {
         label: 'OLTs Offline',
-        value: adminStats.oltsOffline,
-        tone: adminStats.oltsOffline > 0 ? 'is-danger' : '',
+        value: admin.disabled ? '—' : adminStats.oltsOffline,
+        tone: !admin.disabled && adminStats.oltsOffline > 0 ? 'is-danger' : '',
       },
       {
         label: 'HUBs Online',
-        value: `${adminStats.hubsOnline}/${adminStats.totalHubs}`,
-        tone:
-          adminStats.hubsOffline > 0
+        value: admin.disabled ? '—' : `${adminStats.hubsOnline}/${adminStats.totalHubs}`,
+        tone: admin.disabled
+          ? ''
+          : adminStats.hubsOffline > 0
             ? 'is-danger'
             : adminStats.totalHubs > 0
               ? 'is-ok'
               : '',
       },
-      { label: 'Total ONUs', value: adminStats.totalOnus },
+      { label: 'Total ONUs', value: admin.disabled ? '—' : adminStats.totalOnus },
     ]);
   }
 
   const listEl = $('overviewAdminOltList');
   if (!listEl) return;
+
+  if (admin.disabled) {
+    listEl.innerHTML = '<div class="empty">AdminOLT está desactivado temporalmente.</div>';
+    return;
+  }
 
   if (admin.isLoading && !admin.olts.length && !admin.hubOnus.length) {
     listEl.innerHTML = '<div class="empty">Consultando OLTs y HUBs en AdminOLT…</div>';
@@ -613,6 +650,11 @@ function renderSmartOltCard(smart, summary) {
 
   const listEl = $('overviewSmartOltList');
   if (!listEl) return;
+
+  if (smart.disabled) {
+    listEl.innerHTML = '<div class="empty">SmartOLT está desactivado temporalmente.</div>';
+    return;
+  }
 
   if (!smart.hasData) {
     if (smart.isLoading) {

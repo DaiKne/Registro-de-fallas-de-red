@@ -203,6 +203,34 @@ function createAbortableSleeper() {
   return { sleep, cancel };
 }
 
+async function checkRemoteSmartOltPaused({
+  ingestUrl,
+  ingestToken,
+  requestTimeoutMs = 10_000,
+}) {
+  try {
+    const signal =
+      requestTimeoutMs > 0 && typeof AbortSignal?.timeout === 'function'
+        ? AbortSignal.timeout(requestTimeoutMs)
+        : undefined;
+    const res = await fetch(ingestUrl, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${ingestToken}`,
+        Accept: 'application/json',
+      },
+      ...(signal ? { signal } : {}),
+    });
+    if (!res.ok) {
+      return false;
+    }
+    const body = await res.json();
+    return Boolean(body?.disabled === true || body?.enabled === false);
+  } catch {
+    return false;
+  }
+}
+
 export async function main(argv = process.argv.slice(2)) {
   const runOnce = argv.includes('--once');
   activeLogFilePath = resolveLogFilePath(argv, process.env, process.cwd());
@@ -275,30 +303,47 @@ export async function main(argv = process.argv.slice(2)) {
       let cycleOk = false;
 
       try {
-        const result = await runSmartOltAgentCycle({
-          client,
+        const remotePaused = await checkRemoteSmartOltPaused({
           ingestUrl: config.ingestUrl,
           ingestToken: config.ingestToken,
-          lastReportedCircuitAt,
         });
+        if (remotePaused) {
+          cycleOk = true;
+          logEvent('info', 'cycle', {
+            status: 'paused_by_superadmin',
+            durationMs: Date.now() - cycleStart,
+            sentIngest: false,
+          });
+          if (runOnce) {
+            exitCode = 0;
+            break;
+          }
+        } else {
+          const result = await runSmartOltAgentCycle({
+            client,
+            ingestUrl: config.ingestUrl,
+            ingestToken: config.ingestToken,
+            lastReportedCircuitAt,
+          });
 
-        if (result.status === 'circuit_open' && result.reportedCircuitAt !== undefined) {
-          lastReportedCircuitAt = result.reportedCircuitAt;
-        } else if (result.ok) {
-          lastReportedCircuitAt = null;
+          if (result.status === 'circuit_open' && result.reportedCircuitAt !== undefined) {
+            lastReportedCircuitAt = result.reportedCircuitAt;
+          } else if (result.ok) {
+            lastReportedCircuitAt = null;
+          }
+
+          cycleOk = Boolean(result.ok);
+          logEvent(result.ok ? 'info' : 'warn', 'cycle', {
+            status: result.status,
+            durationMs: Date.now() - cycleStart,
+            sentIngest: Boolean(result.sentIngest),
+            ...(result.reason ? { reason: result.reason } : {}),
+            ...(result.cooldownUntil ? { cooldownUntil: result.cooldownUntil } : {}),
+            ...(result.networkCode ? { networkCode: result.networkCode } : {}),
+            ...(result.collectedAt ? { collectedAt: result.collectedAt } : {}),
+            ...(result.error ? { error: redactErrorMessage(result.error, secrets) } : {}),
+          });
         }
-
-        cycleOk = Boolean(result.ok);
-        logEvent(result.ok ? 'info' : 'warn', 'cycle', {
-          status: result.status,
-          durationMs: Date.now() - cycleStart,
-          sentIngest: Boolean(result.sentIngest),
-          ...(result.reason ? { reason: result.reason } : {}),
-          ...(result.cooldownUntil ? { cooldownUntil: result.cooldownUntil } : {}),
-          ...(result.networkCode ? { networkCode: result.networkCode } : {}),
-          ...(result.collectedAt ? { collectedAt: result.collectedAt } : {}),
-          ...(result.error ? { error: redactErrorMessage(result.error, secrets) } : {}),
-        });
       } catch (err) {
         logEvent('error', 'cycle', {
           status: 'ingest_error',

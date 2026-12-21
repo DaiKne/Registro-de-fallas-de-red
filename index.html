@@ -18,9 +18,9 @@
   <meta http-equiv="Expires" content="0">
   <script src="js/version.js"></script>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="css/variables.css?v=76">
-  <link rel="stylesheet" href="css/layout.css?v=76">
-  <link rel="stylesheet" href="css/components.css?v=76">
+  <link rel="stylesheet" href="css/variables.css?v=79">
+  <link rel="stylesheet" href="css/layout.css?v=79">
+  <link rel="stylesheet" href="css/components.css?v=79">
 </head>
 <body class="auth-locked">
   <svg class="svg-sprite" aria-hidden="true">
@@ -1177,6 +1177,9 @@
               <span>Reportes</span>
               <span class="tab-count" data-gcount="reportes">0</span>
             </button>
+            <button type="button" class="filter-btn filter-btn--danger is-hidden" data-g-tab="sistema" data-superadmin-only="true">
+              <span>Sistema</span>
+            </button>
           </div>
 
           <div class="panel-toolbar">
@@ -1583,7 +1586,7 @@
           <select id="uRol">
             <option value="analista">Analista</option>
             <option value="tecnico">Técnico</option>
-            <option value="admin">Administrador</option>
+            <option value="admin">Coordinador</option>
           </select>
         </div>
         <div>
@@ -1861,8 +1864,53 @@
     </div>
   </div>
 
+  <div class="sheet" id="systemTeardownModal" role="dialog" aria-modal="true" aria-labelledby="stModalTitle">
+    <div class="sbox sbox--danger">
+      <div class="sbox-header">
+        <div>
+          <h3 id="stModalTitle">Respaldar y eliminar todo el sistema</h3>
+          <div class="hint">Esta acción es irreversible una vez verificado el respaldo.</div>
+        </div>
+        <button type="button" class="sbox-close" id="btnCloseSystemTeardownModal" aria-label="Cerrar ventana">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-x"></use></svg>
+        </button>
+      </div>
+      <div class="teardown-phrase-box">
+        <p class="teardown-phrase-desc">
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-alert-triangle"></use></svg>
+          <span>Primero se respaldará y verificará el sistema completo en Google Drive (<strong id="stTargetEmail">indriagodiego6@gmail.com</strong>). Luego se eliminarán KV, D1 y el Worker desplegado.</span>
+        </p>
+        <div class="teardown-phrase-label">Escribe exactamente esta frase para confirmar:</div>
+        <code class="teardown-expected-phrase" id="stExpectedPhrase">ELIMINAR TODO REGISTRO-NOC</code>
+      </div>
+      <label for="stConfirmText">Frase de confirmación <span class="required-mark">*</span></label>
+      <input
+        id="stConfirmText"
+        autocomplete="off"
+        autocapitalize="characters"
+        spellcheck="false"
+        placeholder="ELIMINAR TODO REGISTRO-NOC"
+      >
+      <label for="stSuperadminClave">Clave actual de acceso <span class="required-mark">*</span></label>
+      <input
+        type="password"
+        id="stSuperadminClave"
+        autocomplete="current-password"
+        placeholder="Ingresa tu clave actual"
+      >
+      <div class="teardown-modal-status" id="stModalStatus" role="status" aria-live="polite"></div>
+      <div class="acts sbox-actions">
+        <button type="button" class="btn btn-danger" id="btnConfirmSystemTeardown" disabled>
+          <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-trash"></use></svg>
+          <span>Respaldar y eliminar todo</span>
+        </button>
+        <button type="button" class="btn ghost" id="btnCancelSystemTeardown">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
-  <script type="module" src="js/main.js?v=76"></script>
+  <script type="module" src="js/main.js?v=79"></script>
 </body>
 </html>

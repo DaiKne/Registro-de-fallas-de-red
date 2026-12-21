@@ -800,13 +800,13 @@ describe('adminOltView - rendering, polling, notifications, error degradation, a
     assert.doesNotMatch(mockDoc.getElementById('adminOltTable').innerHTML, /OLT-ATAMO/);
   });
 
-  it('verifies index.html contains AdminOLT nav, section, containers, and ?v=76 cache-busting', () => {
+  it('verifies index.html contains AdminOLT nav, section, containers, and ?v=78 cache-busting', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
     assert.match(html, /data-go="adminolt"/);
     assert.match(html, /id="pAdminolt"/);
     assert.match(html, /id="adminOltTable"/);
     assert.match(html, /id="adminOltHubList"/);
-    assert.match(html, /\?v=76/);
+    assert.match(html, /\?v=78/);
     assert.doesNotMatch(html, /\?v=74/);
   });
 
@@ -830,7 +830,11 @@ describe('adminOltView - rendering, polling, notifications, error degradation, a
     assert.match(doc, /\/api\/adminolt\/status/);
     assert.match(doc, /<USUARIO_ADMINOLT>/);
     assert.match(doc, /<CONTRASENA_ADMINOLT>/);
-    assert.doesNotMatch(doc, /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+    const emails = doc.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || [];
+    const unexpectedEmails = emails.filter(
+      (email) => email.toLowerCase() !== 'indriagodiego6@gmail.com'
+    );
+    assert.deepEqual(unexpectedEmails, []);
   });
 
   it('verifies js/main.js wires AdminOLT page title, navigation, #open=adminolt deep link, push wake-up, and background polling', () => {

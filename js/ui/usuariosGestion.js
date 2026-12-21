@@ -17,7 +17,7 @@ const MIN_CLAVE_LENGTH = 4;
 const BASE_ROLE_OPTIONS = Object.freeze([
   { value: AUTH_ROLES.ANALISTA, label: 'Analista' },
   { value: AUTH_ROLES.TECNICO, label: 'Técnico' },
-  { value: AUTH_ROLES.ADMIN, label: 'Administrador' },
+  { value: AUTH_ROLES.ADMIN, label: 'Coordinador' },
 ]);
 
 const boundElements = new WeakSet();
@@ -82,7 +82,7 @@ function renderRoleOptions(actorRole) {
   const role = resolveActorRole(actorRole);
   const options =
     role === AUTH_ROLES.SUPERADMIN
-      ? [...BASE_ROLE_OPTIONS, { value: AUTH_ROLES.SUPERADMIN, label: 'Superadmin' }]
+      ? [...BASE_ROLE_OPTIONS, { value: AUTH_ROLES.SUPERADMIN, label: 'Control total' }]
       : [...BASE_ROLE_OPTIONS];
 
   selectEl.innerHTML = '';
@@ -199,7 +199,7 @@ export function openUsuarioEditModal(userId, actorRole) {
 
   const targetRol = String(user.rol ?? '').trim().toLowerCase();
   if (resolvedRole !== AUTH_ROLES.SUPERADMIN && targetRol === AUTH_ROLES.SUPERADMIN) {
-    showToast('No tienes permisos para modificar a un superadmin', 'alert-triangle');
+    showToast('No tienes permisos para modificar este usuario', 'alert-triangle');
     return false;
   }
 
@@ -476,7 +476,7 @@ async function handleDeleteUsuario(userId, actorRole) {
 
   const targetRol = String(user.rol ?? '').trim().toLowerCase();
   if (resolvedRole !== AUTH_ROLES.SUPERADMIN && targetRol === AUTH_ROLES.SUPERADMIN) {
-    showToast('No tienes permisos para eliminar a un superadmin', 'alert-triangle');
+    showToast('No tienes permisos para eliminar este usuario', 'alert-triangle');
     return;
   }
 

@@ -26,6 +26,9 @@ let fetchedAt = '';
 let lastSyncMs = 0;
 let lastError = '';
 let isLoading = false;
+let isDisabled = false;
+let disabledAt = null;
+let disabledBy = null;
 let pollHandle = null;
 
 let hasBaseline = false;
@@ -48,7 +51,42 @@ export function getAdminOltSnapshot() {
     fetchedAt,
     lastError,
     isLoading,
+    disabled: isDisabled,
+    disabledAt,
+    disabledBy,
   };
+}
+
+/**
+ * Updates the local paused state for AdminOLT (e.g. right after a superadmin toggle).
+ */
+export function setAdminOltIntegrationDisabled({
+  disabled,
+  disabledAt: at = null,
+  disabledBy: by = null,
+} = {}) {
+  isDisabled = Boolean(disabled);
+  disabledAt = isDisabled ? at ?? null : null;
+  disabledBy = isDisabled ? by ?? null : null;
+  if (isDisabled) {
+    olts = [];
+    hubOnus = [];
+    fetchedAt = '';
+    lastError = '';
+    hasBaseline = false;
+    prevStateMap = {};
+    lastSyncMs = Date.now();
+  }
+  renderAdminOltView();
+  onDataUpdatedFn?.();
+}
+
+function renderPausedState() {
+  const atLine = disabledAt ? ` (${escapeHtml(disabledAt)})` : '';
+  return `<div class="integration-paused-notice">
+    <strong>${renderIcon('lock', 'icon-sm')} AdminOLT desactivado temporalmente</strong>
+    <span>La integración con AdminOLT fue pausada temporalmente${atLine} hasta nuevo aviso.</span>
+  </div>`;
 }
 
 let boundElements = new WeakSet();
@@ -156,6 +194,10 @@ function updateAdminOltSyncInfo() {
   const infoEl = $('adminOltSyncInfo');
   if (!infoEl) return;
 
+  if (isDisabled) {
+    infoEl.textContent = 'AdminOLT desactivado temporalmente';
+    return;
+  }
   if (isLoading && !olts.length && !hubOnus.length) {
     infoEl.textContent = 'Consultando AdminOLT…';
     return;
@@ -211,6 +253,11 @@ function renderHubOnuList(filteredHubs) {
   const container = $('adminOltHubList');
   if (!container) return;
 
+  if (isDisabled) {
+    container.innerHTML = renderPausedState();
+    return;
+  }
+
   if (hubOnus.length === 0 && isLoading) {
     container.innerHTML = '<div class="empty">Consultando ONUs HUB en AdminOLT…</div>';
     return;
@@ -250,6 +297,11 @@ function renderOltTable(filteredOlts) {
 
   const container = $('adminOltTable');
   if (!container) return;
+
+  if (isDisabled) {
+    container.innerHTML = renderPausedState();
+    return;
+  }
 
   if (olts.length === 0 && isLoading) {
     container.innerHTML = '<div class="empty">Consultando OLTs en AdminOLT…</div>';
@@ -354,6 +406,28 @@ export async function loadAdminOltStatus({ manual = false, forceRefresh = false 
 
   try {
     const res = await fetchStatusFn(store.apiBaseUrl, { refresh: forceRefresh });
+    if (res?.disabled === true) {
+      olts = [];
+      hubOnus = [];
+      fetchedAt = '';
+      lastError = '';
+      isDisabled = true;
+      disabledAt = res?.disabledAt ?? null;
+      disabledBy = res?.disabledBy ?? null;
+      hasBaseline = false;
+      prevStateMap = {};
+      lastSyncMs = Date.now();
+      isLoading = false;
+      renderAdminOltView();
+      onDataUpdatedFn?.();
+      if (manual) {
+        showToast('AdminOLT está desactivado temporalmente', 'lock');
+      }
+      return true;
+    }
+    isDisabled = false;
+    disabledAt = null;
+    disabledBy = null;
     const nextOlts = filterMonitoredOlts(Array.isArray(res?.olts) ? res.olts : []);
     const nextHubs = Array.isArray(res?.hubOnus) ? res.hubOnus : [];
 
@@ -429,6 +503,9 @@ export function resetAdminOltViewState() {
   lastSyncMs = 0;
   lastError = '';
   isLoading = false;
+  isDisabled = false;
+  disabledAt = null;
+  disabledBy = null;
   hasBaseline = false;
   prevStateMap = {};
   statusFilter = '';

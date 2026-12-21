@@ -117,7 +117,7 @@ export function renderOrdenesSaeGestion(actorRole) {
     syncOrdenesSaeGestionCountBadge(actorRole);
     if (listEl) {
       listEl.innerHTML =
-        '<div class="empty">Solo el superadmin puede gestionar el historial de órdenes SAE.</div>';
+        '<div class="empty">No tienes permisos para gestionar el historial de órdenes SAE.</div>';
     }
     return;
   }
@@ -271,7 +271,7 @@ export async function loadOrdenesSaeGestion(actorRole) {
 async function handleDeleteOrdenSae(orderId, actorRole) {
   if (isDeleting) return;
   if (!isSuperadmin(actorRole)) {
-    showToast('Solo superadmin puede eliminar órdenes SAE', 'alert-triangle');
+    showToast('No tienes permisos para eliminar órdenes SAE', 'alert-triangle');
     return;
   }
 

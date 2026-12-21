@@ -199,3 +199,73 @@ Al finalizar, `cf` mostrará la URL pública generada (`https://registro-noc.<tu
 - **Workers Free:** 100,000 peticiones/día (1 petición cada 8 s por pestaña abierta equivale a ~450 req/hora por analista).
 - **D1 Free:** 5 millones de lecturas/día y 100,000 escrituras/día.
 - Si aumenta mucho el número de analistas simultáneos, puedes subir `POLL_INTERVAL_MS` en [js/config.js](file:///c:/xampp/htdocs/Registro-noc/js/config.js) de `8000` (8 s) a `15000` o `30000` ms para reducir el consumo a la mitad o cuarta parte.
+
+---
+
+## 9. Respaldo Total en Google Drive y Eliminación de Despliegue (Superadmin)
+
+La pestaña **Gestión → Sistema** (visible y accesible únicamente para el rol **superadmin**) permite respaldar de forma verificada todo el sistema en Google Drive antes de eliminar `CIERRES_KV`, todas las tablas de **D1** y el **Worker** desplegado.
+
+### Destino fijado por defecto
+
+- **Correo destino (`GOOGLE_DRIVE_TARGET_EMAIL`):** `indriagodiego6@gmail.com`
+- **Carpeta raíz automática (`GOOGLE_DRIVE_ROOT_FOLDER_NAME`):** `Respaldos Registro-NOC`
+- `GOOGLE_DRIVE_FOLDER_ID` es **opcional**: si no se configura, el sistema busca automáticamente la carpeta `Respaldos Registro-NOC` en **Mi Unidad** de `indriagodiego6@gmail.com` (y la crea si no existe).
+
+### Snapshot interno del código fuente
+
+Durante `cf build` se empaqueta automáticamente el archivo `_internal/system-snapshot.zip` (junto con `_internal/system-snapshot.json`) usando [scripts/build-system-snapshot.mjs](file:///c:/xampp/htdocs/Registro-noc/scripts/build-system-snapshot.mjs). Este paquete excluye secretos y está bloqueado con `404` para peticiones públicas en el Worker.
+
+### 1. Crear credenciales OAuth2 de Google Drive
+
+1. Abre [Google Cloud Console](https://console.cloud.google.com/) y crea o selecciona un proyecto.
+2. Habilita la API **Google Drive API**.
+3. Configura la **pantalla de consentimiento OAuth** y agrega `indriagodiego6@gmail.com` como usuario de prueba (si la app está en modo *Testing*).
+4. Ve a **APIs y servicios → Credenciales → Crear credenciales → ID de cliente OAuth**:
+   - Guarda `GOOGLE_DRIVE_CLIENT_ID` y `GOOGLE_DRIVE_CLIENT_SECRET`.
+5. Autoriza la aplicación **iniciando sesión con la cuenta `indriagodiego6@gmail.com`** usando únicamente el alcance mínimo:
+
+   ```text
+   https://www.googleapis.com/auth/drive.file
+   ```
+
+6. Intercambia el código de autorización por un *refresh token* (por ejemplo, desde OAuth2 Playground con tus propias credenciales OAuth o tu flujo local) y guarda el valor en `GOOGLE_DRIVE_REFRESH_TOKEN`.
+
+### 2. Crear `CLOUDFLARE_API_TOKEN` y obtener `CLOUDFLARE_ACCOUNT_ID`
+
+1. En el panel de Cloudflare ve a **My Profile → API Tokens → Create Token → Create Custom Token**.
+2. Asigna el permiso mínimo requerido:
+   - `Account` → `Workers Scripts` → `Edit`
+3. Restringe el alcance **Account Resources** únicamente a tu cuenta y guarda el token como `CLOUDFLARE_API_TOKEN`.
+4. Copia el **Account ID** desde la vista general de tu cuenta en Cloudflare (o desde el CLI) y guárdalo como `CLOUDFLARE_ACCOUNT_ID`.
+
+### 3. Variables en `.dev.vars` (desarrollo local)
+
+Agrega estas variables al archivo `.dev.vars` (ignorado por Git):
+
+```dotenv
+GOOGLE_DRIVE_CLIENT_ID=<TU_CLIENT_ID>
+GOOGLE_DRIVE_CLIENT_SECRET=<TU_CLIENT_SECRET>
+GOOGLE_DRIVE_REFRESH_TOKEN=<TU_REFRESH_TOKEN>
+# Opcional: si se omite, se busca o crea "Respaldos Registro-NOC" automáticamente
+# GOOGLE_DRIVE_FOLDER_ID=<ID_DE_CARPETA_OPCIONAL>
+CLOUDFLARE_API_TOKEN=<TU_API_TOKEN_MINIMO>
+CLOUDFLARE_ACCOUNT_ID=<TU_ACCOUNT_ID>
+```
+
+> [!NOTE]
+> `GOOGLE_DRIVE_TARGET_EMAIL` (`indriagodiego6@gmail.com`) y `GOOGLE_DRIVE_ROOT_FOLDER_NAME` (`Respaldos Registro-NOC`) ya están definidos en [cloudflare.config.ts](file:///c:/xampp/htdocs/Registro-noc/cloudflare.config.ts).
+
+### 4. Secretos en producción (cuando decidas desplegar)
+
+Registra los secretos con Wrangler (solo cuando vayas a desplegar en producción):
+
+```powershell
+npx wrangler secret put GOOGLE_DRIVE_CLIENT_ID --name registro-noc
+npx wrangler secret put GOOGLE_DRIVE_CLIENT_SECRET --name registro-noc
+npx wrangler secret put GOOGLE_DRIVE_REFRESH_TOKEN --name registro-noc
+# Opcional:
+# npx wrangler secret put GOOGLE_DRIVE_FOLDER_ID --name registro-noc
+npx wrangler secret put CLOUDFLARE_API_TOKEN --name registro-noc
+npx wrangler secret put CLOUDFLARE_ACCOUNT_ID --name registro-noc
+```

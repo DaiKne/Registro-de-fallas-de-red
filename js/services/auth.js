@@ -12,8 +12,8 @@ const PIN_ROLE_MAP = Object.freeze({
 });
 
 const ROLE_LABELS = Object.freeze({
-  [AUTH_ROLES.SUPERADMIN]: 'Superadmin',
-  [AUTH_ROLES.ADMIN]: 'Administrador',
+  [AUTH_ROLES.SUPERADMIN]: 'Control total',
+  [AUTH_ROLES.ADMIN]: 'Coordinador',
   [AUTH_ROLES.ANALISTA]: 'Analista',
   [AUTH_ROLES.TECNICO]: 'Técnico',
 });

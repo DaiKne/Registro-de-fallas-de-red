@@ -51,6 +51,12 @@ import { deleteOrdenSae, listOrdenesSae, syncTrackedSaeOrders } from './ordenesS
 import { getSaePlusClient } from './saePlusClient.js';
 import { getVapidConfig } from './webPush.js';
 import { authenticateRequest, loginWithClave, requireRoles } from './authRepository.js';
+import { executeBackupAndTeardown, getTeardownStatus } from './systemTeardownService.js';
+import {
+  getIntegrationControls,
+  isIntegrationEnabled,
+  updateIntegrationControls,
+} from './integrationControlsRepository.js';
 import {
   createUser,
   deleteUser,
@@ -128,6 +134,9 @@ const STATIC_ROUTES = {
   '/auth/login': ['POST'],
   '/auth/me': ['GET'],
   '/usuarios': ['GET', 'POST'],
+  '/system/teardown/status': ['GET'],
+  '/system/backup-and-destroy': ['POST'],
+  '/system/integrations': ['GET', 'PUT'],
   '/derivaciones': ['GET', 'POST'],
   '/derivaciones/destinos': ['GET'],
   '/tecnico/derivaciones': ['GET'],
@@ -145,7 +154,7 @@ const STATIC_ROUTES = {
   '/noc/ordenes': ['GET'],
   '/ordenes-sae': ['GET'],
   '/adminolt/status': ['GET'],
-  '/smartolt/ingest': ['POST'],
+  '/smartolt/ingest': ['GET', 'POST'],
   '/smartolt/status': ['GET'],
   '/push/public-key': ['GET'],
   '/push/subscribe': ['POST'],
@@ -321,6 +330,28 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   }
 
   if (routePath === '/noc/ordenes') {
+    if (env?.DB) {
+      const saeState = await isIntegrationEnabled(env.DB, 'saeplus');
+      if (!saeState.enabled) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            disabled: true,
+            disabledAt: saeState.updatedAt,
+            disabledBy: saeState.updatedBy,
+            data: [],
+            totalCount: 0,
+            returnedCount: 0,
+            truncated: false,
+            fetchedAt: '',
+            queriedAt: '',
+            fromCache: false,
+          },
+        };
+      }
+    }
+
     const refreshStr = readScalarString(query.refresh ?? null, 'refresh').toLowerCase();
     const forceRefresh = refreshStr === '1' || refreshStr === 'true';
     const saeClient = env?.SAE_CLIENT && typeof env.SAE_CLIENT.fetchAsignarImprimirOrdenes === 'function'
@@ -349,6 +380,25 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   }
 
   if (routePath === '/adminolt/status') {
+    if (env?.DB) {
+      const adminOltState = await isIntegrationEnabled(env.DB, 'adminolt');
+      if (!adminOltState.enabled) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            disabled: true,
+            disabledAt: adminOltState.updatedAt,
+            disabledBy: adminOltState.updatedBy,
+            data: { olts: [], hubOnus: [] },
+            excludedCount: 0,
+            fetchedAt: '',
+            fromCache: false,
+          },
+        };
+      }
+    }
+
     const refreshStr = readScalarString(query.refresh ?? null, 'refresh').toLowerCase();
     const forceRefresh = refreshStr === '1' || refreshStr === 'true';
 
@@ -455,6 +505,56 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
           area: session.area,
         },
         expiresAt: new Date(session.exp).toISOString(),
+      },
+    };
+  }
+
+  if (routePath === '/system/teardown/status') {
+    requireRoles(session, ['superadmin']);
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...(await getTeardownStatus(env, db, env?.CIERRES_KV || null)),
+      },
+    };
+  }
+
+  if (routePath === '/system/backup-and-destroy') {
+    requireRoles(session, ['superadmin']);
+    const body = await readBody();
+    const result = await executeBackupAndTeardown(env, db, env?.CIERRES_KV || null, session, {
+      confirmText: body.confirmText,
+      clave: body.clave,
+    });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...result,
+      },
+    };
+  }
+
+  if (routePath === '/system/integrations') {
+    if (method === 'GET') {
+      requireRoles(session, ['superadmin', 'admin', 'analista']);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          ...(await getIntegrationControls(db)),
+        },
+      };
+    }
+
+    requireRoles(session, ['superadmin']);
+    const body = await readBody();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...(await updateIntegrationControls(db, body, session)),
       },
     };
   }
@@ -567,7 +667,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
       ) {
         throw new HttpError(
           403,
-          'Solo administradores pueden consultar el historial completo de notificaciones',
+          'No tienes permisos para consultar el historial completo de notificaciones',
           'FORBIDDEN_ROLE'
         );
       }
@@ -685,35 +785,50 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
       session && (session.rol === 'admin' || session.rol === 'superadmin');
     const requestRole = String(request.headers.get('X-Noc-Role') || '').trim().toLowerCase();
     if (!hasBearerAdmin && (session || requestRole !== 'admin')) {
-      return errorPayload(403, 'Acceso restringido a administradores', 'ADMIN_ONLY');
+      return errorPayload(403, 'Acceso restringido', 'ADMIN_ONLY');
     }
 
     const syncParam = readScalarString(query.sync ?? null, 'sync').toLowerCase();
     let syncSummary = null;
     if (syncParam === '1' || syncParam === 'true') {
-      const saeClient =
-        env?.SAE_CLIENT && typeof env.SAE_CLIENT.fetchAsignarImprimirOrdenes === 'function'
-          ? env.SAE_CLIENT
-          : getSaePlusClient(env);
-      try {
-        const liveRes = await saeClient.fetchAsignarImprimirOrdenes({ forceRefresh: true });
-        const statsSync = await syncTrackedSaeOrders(db, saeClient, liveRes?.orders || []);
+      const saeState = await isIntegrationEnabled(db, 'saeplus');
+      if (!saeState.enabled) {
         syncSummary = {
-          attempted: true,
-          ok: true,
-          ...statsSync,
-        };
-      } catch (err) {
-        syncSummary = {
-          attempted: true,
+          attempted: false,
           ok: false,
+          disabled: true,
           trackedAdded: 0,
           checked: 0,
           finalizedSaved: 0,
           cancelledStopped: 0,
           expiredStopped: 0,
-          error: err instanceof Error && err.message ? err.message : 'Error al sincronizar con SaePlus',
+          error: 'SaePlus está desactivado temporalmente',
         };
+      } else {
+        const saeClient =
+          env?.SAE_CLIENT && typeof env.SAE_CLIENT.fetchAsignarImprimirOrdenes === 'function'
+            ? env.SAE_CLIENT
+            : getSaePlusClient(env);
+        try {
+          const liveRes = await saeClient.fetchAsignarImprimirOrdenes({ forceRefresh: true });
+          const statsSync = await syncTrackedSaeOrders(db, saeClient, liveRes?.orders || []);
+          syncSummary = {
+            attempted: true,
+            ok: true,
+            ...statsSync,
+          };
+        } catch (err) {
+          syncSummary = {
+            attempted: true,
+            ok: false,
+            trackedAdded: 0,
+            checked: 0,
+            finalizedSaved: 0,
+            cancelledStopped: 0,
+            expiredStopped: 0,
+            error: err instanceof Error && err.message ? err.message : 'Error al sincronizar con SaePlus',
+          };
+        }
       }
     }
 
@@ -951,6 +1066,33 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   if (routePath === '/smartolt/ingest') {
     verifySmartOltIngestToken(request, env);
 
+    const smartOltState = await isIntegrationEnabled(db, 'smartolt');
+    if (method === 'GET') {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          enabled: smartOltState.enabled,
+          disabled: !smartOltState.enabled,
+          disabledAt: smartOltState.enabled ? null : smartOltState.updatedAt,
+        },
+      };
+    }
+
+    if (!smartOltState.enabled) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          disabled: true,
+          paused: true,
+          ignored: true,
+          receivedAt: null,
+          agentStatus: 'disabled',
+        },
+      };
+    }
+
     const contentLength = Number(request.headers.get('content-length'));
     if (contentLength > SMARTOLT_MAX_INGEST_BYTES) {
       throw new HttpError(413, 'Payload excede el límite de 128 KB', 'PAYLOAD_TOO_LARGE');
@@ -979,6 +1121,29 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
   }
 
   if (routePath === '/smartolt/status') {
+    const smartOltState = await isIntegrationEnabled(db, 'smartolt');
+    if (!smartOltState.enabled) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          disabled: true,
+          disabledAt: smartOltState.updatedAt,
+          disabledBy: smartOltState.updatedBy,
+          hasData: false,
+          stale: false,
+          ageSeconds: null,
+          agentHealth: {
+            status: 'disabled',
+            reason: 'Desactivado temporalmente',
+          },
+          data: null,
+          collectedAt: null,
+          receivedAt: null,
+        },
+      };
+    }
+
     const rawStaleSec = Number(env?.SMARTOLT_STALE_AFTER_SECONDS ?? SMARTOLT_DEFAULT_STALE_SECONDS);
     const staleAfterSec =
       Number.isFinite(rawStaleSec) && rawStaleSec > 0

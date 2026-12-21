@@ -31,6 +31,12 @@ import {
   syncReportesGestionCountBadge,
 } from './reportesGestion.js';
 import {
+  hasDestroyedSystemResult,
+  loadSistemaIntegrations,
+  loadSistemaTeardownStatus,
+  renderSistemaGestion,
+} from './sistemaGestion.js';
+import {
   loadUsuariosGestion,
   openUsuarioCreateModal,
   renderUsuariosGestion,
@@ -70,7 +76,7 @@ const CATALOG_META = {
   },
 };
 
-const SUPERADMIN_ONLY_TABS = new Set(['remitidos', 'ordenes-sae', 'reportes']);
+const SUPERADMIN_ONLY_TABS = new Set(['remitidos', 'ordenes-sae', 'reportes', 'sistema']);
 const NO_ADD_TABS = new Set(['notificaciones', ...SUPERADMIN_ONLY_TABS]);
 const VALID_TABS = new Set([
   ...Object.keys(CATALOG_META),
@@ -139,12 +145,17 @@ export function setActiveGestionTab(resource) {
 }
 
 export function renderGestionView() {
-  if (SUPERADMIN_ONLY_TABS.has(activeTab) && !isSuperadminActor()) {
+  if (
+    SUPERADMIN_ONLY_TABS.has(activeTab) &&
+    !isSuperadminActor() &&
+    !(activeTab === 'sistema' && hasDestroyedSystemResult())
+  ) {
     activeTab = 'analistas';
   }
   syncTabCounts();
   syncTabButtons();
   $('btnGestionAdd')?.classList?.toggle('is-hidden', NO_ADD_TABS.has(activeTab));
+  document.querySelector?.('.gestion-search-bar')?.classList?.toggle('is-hidden', activeTab === 'sistema');
 
   if (activeTab === 'usuarios') {
     renderUsuariosGestion();
@@ -168,6 +179,11 @@ export function renderGestionView() {
 
   if (activeTab === 'reportes') {
     renderReportesGestion();
+    return;
+  }
+
+  if (activeTab === 'sistema') {
+    renderSistemaGestion();
     return;
   }
 
@@ -463,6 +479,9 @@ export function initGestionView({ onCatalogMutated, getRole } = {}) {
       void loadRemitidosGestion();
     } else if (activeTab === 'ordenes-sae') {
       void loadOrdenesSaeGestion();
+    } else if (activeTab === 'sistema') {
+      void loadSistemaIntegrations();
+      void loadSistemaTeardownStatus();
     }
   });
 

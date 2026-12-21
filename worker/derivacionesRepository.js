@@ -493,9 +493,9 @@ export async function createDerivacion(db, body, session, nowDate = new Date()) 
       throw new HttpError(404, 'Evento no encontrado', 'NOT_FOUND');
     }
 
-    const isFinalized = existingRows.some(
-      (row) => String(row?.estado ?? '').trim().toUpperCase() === 'FINALIZACION'
-    );
+    const latestExistingRow = existingRows[existingRows.length - 1];
+    const isFinalized =
+      String(latestExistingRow?.estado ?? '').trim().toUpperCase() === 'FINALIZACION';
     if (isFinalized) {
       throw new HttpError(409, 'Este evento ya se encuentra finalizado', 'EVENT_ALREADY_FINALIZED', {
         corr: paddedCorr,

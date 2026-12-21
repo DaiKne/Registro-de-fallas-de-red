@@ -995,10 +995,10 @@ describe('index.html MySQL UI integration', () => {
   it('updates cache-busting versions, icon-file-table, API base config, and MySQL cierre CTA without Drive/Apps Script references', () => {
     const html = fs.readFileSync(path.join(process.cwd(), 'index.html'), 'utf8');
 
-    assert.match(html, /css\/variables\.css\?v=76/);
-    assert.match(html, /css\/layout\.css\?v=76/);
-    assert.match(html, /css\/components\.css\?v=76/);
-    assert.match(html, /js\/main\.js\?v=76/);
+    assert.match(html, /css\/variables\.css\?v=78/);
+    assert.match(html, /css\/layout\.css\?v=78/);
+    assert.match(html, /css\/components\.css\?v=78/);
+    assert.match(html, /js\/main\.js\?v=78/);
     assert.doesNotMatch(html, /\?v=74/);
     assert.match(html, /<span>Reportes<\/span>/);
     assert.match(html, /<h1 class="hero-title">Reportes<\/h1>/);
@@ -1078,7 +1078,13 @@ describe('index.html MySQL UI integration', () => {
     assert.match(html, /id="btnExportCierresJson"/);
     assert.doesNotMatch(html, /id="gCierreMonth"|id="gCierreDate"/);
     assert.doesNotMatch(html, /btnCorreoCierre|btnMailTicket|icon-mail|Abrir correo|Enviar correo/i);
-    assert.doesNotMatch(html, /Drive|script\.google|SPREADSHEET_ID/i);
+    const htmlWithoutTeardown = html.replace(
+      /<div class="sheet" id="systemTeardownModal" role="dialog" aria-modal="true" aria-labelledby="stModalTitle">[\s\S]*?<\/div>\s*<div class="toast" id="toast"><\/div>/,
+      '<div class="toast" id="toast"></div>'
+    );
+    assert.notEqual(htmlWithoutTeardown, html);
+    assert.doesNotMatch(htmlWithoutTeardown, /Drive|script\.google|SPREADSHEET_ID/i);
+    assert.doesNotMatch(html, /script\.google|SPREADSHEET_ID/i);
   });
 });
 

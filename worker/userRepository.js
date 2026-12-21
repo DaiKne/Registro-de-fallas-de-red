@@ -174,7 +174,7 @@ export async function listActiveTechnicians(db) {
 export async function createUser(db, body, actorRole) {
   const rol = validateRole(body?.rol, { required: true });
   if (actorRole !== 'superadmin' && rol === 'superadmin') {
-    throw new HttpError(403, 'Solo un superadmin puede crear usuarios superadmin', 'FORBIDDEN_SUPERADMIN');
+    throw new HttpError(403, 'No tienes permisos para crear este tipo de usuario', 'FORBIDDEN_SUPERADMIN');
   }
 
   const nombre = validateNombre(body?.nombre);
@@ -228,12 +228,12 @@ export async function updateUser(db, id, body, actorRole, _actorUserId) {
   }
 
   if (actorRole !== 'superadmin' && existing.rol === 'superadmin') {
-    throw new HttpError(403, 'No tienes permisos para modificar a un superadmin', 'FORBIDDEN_SUPERADMIN');
+    throw new HttpError(403, 'No tienes permisos para modificar este usuario', 'FORBIDDEN_SUPERADMIN');
   }
 
   const nextRol = body?.rol !== undefined ? validateRole(body.rol, { required: true }) : String(existing.rol);
   if (actorRole !== 'superadmin' && nextRol === 'superadmin') {
-    throw new HttpError(403, 'Solo un superadmin puede asignar el rol superadmin', 'FORBIDDEN_SUPERADMIN');
+    throw new HttpError(403, 'No tienes permisos para asignar este rol', 'FORBIDDEN_SUPERADMIN');
   }
 
   const nextNombre = body?.nombre !== undefined ? validateNombre(body.nombre) : String(existing.nombre);
@@ -254,7 +254,7 @@ export async function updateUser(db, id, body, actorRole, _actorUserId) {
     if (otherActive === 0) {
       throw new HttpError(
         409,
-        'No se puede desactivar ni cambiar el rol del último superadmin activo',
+        'No se puede desactivar ni cambiar el rol del último usuario con acceso total',
         'CANNOT_MODIFY_LAST_SUPERADMIN'
       );
     }
@@ -314,7 +314,7 @@ export async function deleteUser(db, id, actorRole) {
   }
 
   if (actorRole !== 'superadmin' && existing.rol === 'superadmin') {
-    throw new HttpError(403, 'No tienes permisos para eliminar a un superadmin', 'FORBIDDEN_SUPERADMIN');
+    throw new HttpError(403, 'No tienes permisos para eliminar este usuario', 'FORBIDDEN_SUPERADMIN');
   }
 
   if (existing.rol === 'superadmin' && Number(existing.activo) === 1) {
@@ -322,7 +322,7 @@ export async function deleteUser(db, id, actorRole) {
     if (otherActive === 0) {
       throw new HttpError(
         409,
-        'No se puede eliminar al último superadmin activo',
+        'No se puede eliminar al último usuario con acceso total',
         'CANNOT_DELETE_LAST_SUPERADMIN'
       );
     }

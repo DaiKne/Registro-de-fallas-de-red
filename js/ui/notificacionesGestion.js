@@ -172,7 +172,7 @@ export function closeNotificacionDetailModal() {
 
 export function openNotificacionDetailModal(notifId, actorRole) {
   if (!isAdminOrSuperadmin(actorRole)) {
-    showToast('Solo administradores pueden consultar el detalle de notificaciones', 'alert-triangle');
+    showToast('No tienes permisos para consultar el detalle de notificaciones', 'alert-triangle');
     return false;
   }
 
@@ -308,7 +308,7 @@ export function renderNotificacionesGestion(actorRole) {
     syncNotificacionesGestionCountBadge(actorRole);
     if (listEl) {
       listEl.innerHTML =
-        '<div class="empty">Solo administradores pueden consultar el historial de notificaciones.</div>';
+        '<div class="empty">No tienes permisos para consultar el historial de notificaciones.</div>';
     }
     return;
   }

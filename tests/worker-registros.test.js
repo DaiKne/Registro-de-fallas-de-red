@@ -8,6 +8,7 @@ import {
   findRegistrosByCorrelativo,
   getRegistroStats,
   listRegistros,
+  updateRegistroEvent,
 } from '../worker/registroRepository.js';
 
 describe('worker/registroRepository on D1', () => {
@@ -189,6 +190,86 @@ describe('worker/registroRepository on D1', () => {
         totalRows: 3,
         maxId: 3,
       });
+    } finally {
+      close();
+    }
+  });
+
+  it('allows re-finalizing a reopened event via createRegistro and updateRegistroEvent', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    try {
+      const init = await createRegistro(db, {
+        estado: 'INICIO',
+        analista: 'David Moro',
+        fecha: '2026-12-20',
+        hora: '10:11',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacion: 'Afectación eléctrica en el HUB',
+      });
+
+      await createRegistro(db, {
+        id: init.id,
+        estado: 'FINALIZACION',
+        analista: 'David Moro',
+        fecha: '2026-12-20',
+        hora: '10:11',
+        fechaAccion: '2026-12-20',
+        horaAccion: '11:58',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacionActualizacion: 'Energía restablecida',
+      });
+
+      // Reopen via ACTUALIZACION after FINALIZACION
+      await createRegistro(db, {
+        id: init.id,
+        estado: 'ACTUALIZACION',
+        analista: 'David Moro',
+        fecha: '2026-12-20',
+        hora: '10:11',
+        fechaAccion: '2026-12-20',
+        horaAccion: '12:02',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacionActualizacion: 'Continúa la afectación eléctrica',
+      });
+
+      // Must allow finalizing again since the latest row is ACTUALIZACION
+      const secondFin = await createRegistro(db, {
+        id: init.id,
+        estado: 'FINALIZACION',
+        analista: 'David Moro',
+        fecha: '2026-12-20',
+        hora: '10:11',
+        fechaAccion: '2026-12-20',
+        horaAccion: '13:30',
+        tipoFalla: 'Avería de Red',
+        olt: 'HUB-CARUPANO',
+        observacionActualizacion: 'Energía restablecida definitivamente',
+      });
+      assert.equal(secondFin.data.estado, 'FINALIZACION');
+
+      // Immediate duplicate FINALIZACION must still be rejected with 409
+      await assert.rejects(
+        () =>
+          createRegistro(db, {
+            id: init.id,
+            estado: 'FINALIZACION',
+            fecha: '2026-12-20',
+            hora: '10:11',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacionActualizacion: 'Cierre duplicado',
+          }),
+        (e) => e instanceof HttpError && e.status === 409 && e.code === 'EVENT_ALREADY_FINALIZED'
+      );
+
+      // Simulate latest row reverted to INICIO (like EV-I-0000070) and verify updateRegistroEvent allows FINALIZACION
+      await updateRegistroEvent(db, init.corr, { estado: 'INICIO' });
+      const reFinalized = await updateRegistroEvent(db, init.corr, { estado: 'FINALIZACION' });
+      const latestAfterUpdate = reFinalized.data[reFinalized.data.length - 1];
+      assert.equal(latestAfterUpdate.estado, 'FINALIZACION');
     } finally {
       close();
     }

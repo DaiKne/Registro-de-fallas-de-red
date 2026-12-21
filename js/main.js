@@ -19,8 +19,10 @@ import {
   store,
 } from './state/store.js';
 import {
+  getAdminOltSnapshot,
   initAdminOltView,
   loadAdminOltStatus,
+  setAdminOltIntegrationDisabled,
   startAdminOltPolling,
   stopAdminOltPolling,
 } from './ui/adminOltView.js';
@@ -64,6 +66,12 @@ import {
   syncReportesGestionCountBadge,
 } from './ui/reportesGestion.js';
 import {
+  initSistemaGestion,
+  loadSistemaIntegrations,
+  loadSistemaTeardownStatus,
+  resetSistemaGestionState,
+} from './ui/sistemaGestion.js';
+import {
   initUsuariosGestion,
   loadUsuariosGestion,
 } from './ui/usuariosGestion.js';
@@ -74,9 +82,11 @@ import {
 } from './ui/liveView.js';
 import { initMultiselect, populateOlts } from './ui/multiselect.js';
 import {
+  getNocSnapshot,
   initNocView,
   loadNocOrders,
   openNocOrderDetail,
+  setNocIntegrationDisabled,
   startNocPolling,
   stopNocPolling,
 } from './ui/nocView.js';
@@ -113,8 +123,10 @@ import {
 } from './ui/registerView.js';
 import { initSheetModal, openSheet } from './ui/sheetModal.js';
 import {
+  getSmartOltSnapshot,
   initSmartOltView,
   refreshSmartOltView,
+  setSmartOltIntegrationDisabled,
   startSmartOltPolling,
   stopSmartOltPolling,
 } from './ui/smartOltView.js';
@@ -191,7 +203,7 @@ function closeAllModals() {
   closeMobileMenu();
 }
 
-function stopAllBackgroundActivity() {
+function stopAllBackgroundActivity({ preserveSystemDestroyed = false } = {}) {
   if (pollHandle !== null) {
     pollHandle.stop();
     pollHandle = null;
@@ -210,6 +222,7 @@ function stopAllBackgroundActivity() {
   resetNotificacionesGestionState();
   resetOrdenesSaeGestionState();
   resetReportesGestionState();
+  resetSistemaGestionState({ preserveDestroyedResult: preserveSystemDestroyed });
   resetRemitirModalState();
 }
 
@@ -313,6 +326,8 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
       void loadRemitidosGestion();
       void loadOrdenesSaeGestion();
       syncReportesGestionCountBadge();
+      void loadSistemaIntegrations();
+      void loadSistemaTeardownStatus();
     }
   }
 
@@ -711,6 +726,65 @@ function initAppViewsOnce() {
       }
     },
     onUnauthorized: () => {
+      lockApp({
+        message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
+      });
+    },
+  });
+  initSistemaGestion({
+    getRole: () => activeSession?.role || '',
+    onIntegrationsChanged: (controls) => {
+      const map = controls?.integrations || {};
+      const sae = map.saeplus;
+      const adminOlt = map.adminolt;
+      const smartOlt = map.smartolt;
+
+      if (sae && typeof sae.enabled === 'boolean') {
+        const wasDisabled = getNocSnapshot().disabled;
+        setNocIntegrationDisabled({
+          disabled: !sae.enabled,
+          disabledAt: sae.updatedAt,
+          disabledBy: sae.updatedBy,
+        });
+        if (wasDisabled && sae.enabled) {
+          void loadNocOrders({ manual: false, forceRefresh: false });
+        }
+      }
+
+      if (adminOlt && typeof adminOlt.enabled === 'boolean') {
+        const wasDisabled = getAdminOltSnapshot().disabled;
+        setAdminOltIntegrationDisabled({
+          disabled: !adminOlt.enabled,
+          disabledAt: adminOlt.updatedAt,
+          disabledBy: adminOlt.updatedBy,
+        });
+        if (wasDisabled && adminOlt.enabled) {
+          void loadAdminOltStatus({ manual: false, forceRefresh: false });
+        }
+      }
+
+      if (smartOlt && typeof smartOlt.enabled === 'boolean') {
+        const wasDisabled = getSmartOltSnapshot().disabled;
+        setSmartOltIntegrationDisabled({
+          disabled: !smartOlt.enabled,
+          disabledAt: smartOlt.updatedAt,
+          disabledBy: smartOlt.updatedBy,
+        });
+        if (wasDisabled && smartOlt.enabled) {
+          void refreshSmartOltView({ manual: false });
+        }
+      }
+
+      renderOverviewView();
+    },
+    onSystemDestroyed: () => {
+      clearSessionExpiryTimer();
+      clearSession();
+      activeSession = null;
+      stopAllBackgroundActivity({ preserveSystemDestroyed: true });
+    },
+    onUnauthorized: () => {
+      if (!activeSession) return;
       lockApp({
         message: 'Tu sesión fue revocada o expiró. Ingresa tu clave nuevamente.',
       });

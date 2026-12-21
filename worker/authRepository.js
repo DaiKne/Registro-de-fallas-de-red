@@ -245,3 +245,39 @@ export function requireRoles(session, allowedRoles) {
     throw new HttpError(403, 'No tienes permisos para realizar esta operación', 'FORBIDDEN_ROLE');
   }
 }
+
+/**
+ * Re-verifies the current superadmin session user's access key in D1 using timing-safe comparison.
+ */
+export async function verifyCurrentUserClave(db, session, clave) {
+  const userId = Number(session?.userId);
+  if (!Number.isInteger(userId) || userId <= 0 || session?.rol !== 'superadmin') {
+    throw new HttpError(403, 'Clave de acceso incorrecta', 'INVALID_SUPERADMIN_CLAVE');
+  }
+
+  const claveStr = readScalarString(clave, 'clave');
+  if (claveStr === '') {
+    throw new HttpError(403, 'Clave de acceso incorrecta', 'INVALID_SUPERADMIN_CLAVE');
+  }
+
+  const row = await db
+    .prepare('SELECT id, rol, activo, clave_hash FROM usuarios WHERE id = ? LIMIT 1')
+    .bind(userId)
+    .first();
+
+  if (
+    !row ||
+    Number(row.activo) !== 1 ||
+    String(row.rol ?? '').trim().toLowerCase() !== 'superadmin'
+  ) {
+    throw new HttpError(403, 'Clave de acceso incorrecta', 'INVALID_SUPERADMIN_CLAVE');
+  }
+
+  const actualBuf = Buffer.from(hashClave(claveStr), 'hex');
+  const expectedBuf = Buffer.from(String(row.clave_hash || ''), 'hex');
+  if (actualBuf.length === 0 || actualBuf.length !== expectedBuf.length || !timingSafeEqual(actualBuf, expectedBuf)) {
+    throw new HttpError(403, 'Clave de acceso incorrecta', 'INVALID_SUPERADMIN_CLAVE');
+  }
+
+  return true;
+}

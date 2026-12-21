@@ -137,7 +137,7 @@ export function closeReporteEditModal() {
 
 export function openReporteEditModal(corr, actorRole) {
   if (!isSuperadmin(actorRole)) {
-    showToast('Solo superadmin puede editar reportes', 'alert-triangle');
+    showToast('No tienes permisos para editar reportes', 'alert-triangle');
     return false;
   }
 
@@ -213,7 +213,7 @@ export function renderReportesGestion(actorRole) {
     syncReportesGestionCountBadge(actorRole);
     if (listEl) {
       listEl.innerHTML =
-        '<div class="empty">Solo el superadmin puede gestionar los reportes de incidencias.</div>';
+        '<div class="empty">No tienes permisos para gestionar los reportes de incidencias.</div>';
     }
     return;
   }
@@ -342,7 +342,7 @@ export function renderReportesGestion(actorRole) {
 async function handleSaveReporteEdit(actorRole) {
   if (isSaving || editingCorr === null) return;
   if (!isSuperadmin(actorRole)) {
-    showToast('Solo superadmin puede editar reportes', 'alert-triangle');
+    showToast('No tienes permisos para editar reportes', 'alert-triangle');
     return;
   }
 
@@ -407,7 +407,7 @@ async function handleSaveReporteEdit(actorRole) {
 async function handleDeleteReporte(corr, actorRole) {
   if (isDeleting) return;
   if (!isSuperadmin(actorRole)) {
-    showToast('Solo superadmin puede eliminar reportes', 'alert-triangle');
+    showToast('No tienes permisos para eliminar reportes', 'alert-triangle');
     return;
   }
 

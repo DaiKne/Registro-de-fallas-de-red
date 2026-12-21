@@ -375,6 +375,13 @@ export async function fetchNocOrdenes(
     fetchedAt: String(body?.fetchedAt ?? ''),
     ...(body?.queriedAt ? { queriedAt: String(body.queriedAt) } : {}),
     fromCache: Boolean(body?.fromCache),
+    ...(body?.disabled === true
+      ? {
+          disabled: true,
+          disabledAt: body?.disabledAt ?? null,
+          disabledBy: body?.disabledBy ?? null,
+        }
+      : {}),
   };
 }
 
@@ -447,6 +454,13 @@ export async function fetchAdminOltStatus(
     excludedCount: Number(body?.excludedCount ?? 0),
     fetchedAt: String(body?.fetchedAt ?? ''),
     fromCache: Boolean(body?.fromCache),
+    ...(body?.disabled === true
+      ? {
+          disabled: true,
+          disabledAt: body?.disabledAt ?? null,
+          disabledBy: body?.disabledBy ?? null,
+        }
+      : {}),
   };
 }
 
@@ -484,6 +498,13 @@ export async function fetchSmartOltStatus(
     data,
     collectedAt: body?.collectedAt ?? null,
     receivedAt: body?.receivedAt ?? null,
+    ...(body?.disabled === true
+      ? {
+          disabled: true,
+          disabledAt: body?.disabledAt ?? null,
+          disabledBy: body?.disabledBy ?? null,
+        }
+      : {}),
   };
 }
 
@@ -845,5 +866,81 @@ export async function deleteRegistroEvent(apiBase, corr, fetchImpl = globalThis.
     corr: body?.corr ?? corr,
     deleted: body?.deleted !== false,
     deletedRows: Number(body?.deletedRows ?? 0),
+  };
+}
+
+/**
+ * Fetches pre-flight readiness checks and data inventory for full backup and teardown (superadmin only).
+ */
+export async function fetchSystemTeardownStatus(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/system/teardown/status', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return {
+    ...(body && typeof body === 'object' ? body : {}),
+    ok: body?.ok !== false,
+  };
+}
+
+/**
+ * Executes verified Google Drive backup followed by KV, D1, and Worker teardown (superadmin only).
+ */
+export async function executeSystemBackupAndDestroy(
+  apiBase,
+  { confirmText, clave } = {},
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/system/backup-and-destroy');
+  const { body } = await requestJson(
+    url,
+    {
+      method: 'POST',
+      body: { confirmText, clave },
+    },
+    fetchImpl
+  );
+  return {
+    ...(body && typeof body === 'object' ? body : {}),
+    ok: body?.ok !== false,
+  };
+}
+
+/**
+ * Fetches temporary enable/disable state for SaePlus, SmartOLT, and AdminOLT.
+ */
+export async function fetchSystemIntegrations(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/system/integrations', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return {
+    ok: body?.ok !== false,
+    integrations:
+      body?.integrations && typeof body.integrations === 'object' ? body.integrations : {},
+    allEnabled: Boolean(body?.allEnabled),
+    allDisabled: Boolean(body?.allDisabled),
+  };
+}
+
+/**
+ * Updates temporary enable/disable state for SaePlus, SmartOLT, and AdminOLT (superadmin only).
+ */
+export async function updateSystemIntegrations(
+  apiBase,
+  payload,
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/system/integrations');
+  const { body } = await requestJson(
+    url,
+    {
+      method: 'PUT',
+      body: payload ?? {},
+    },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    integrations:
+      body?.integrations && typeof body.integrations === 'object' ? body.integrations : {},
+    allEnabled: Boolean(body?.allEnabled),
+    allDisabled: Boolean(body?.allDisabled),
   };
 }

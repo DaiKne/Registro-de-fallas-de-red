@@ -34,6 +34,9 @@ let fetchedAt = '';
 let lastSyncMs = 0;
 let lastError = '';
 let isLoading = false;
+let isDisabled = false;
+let disabledAt = null;
+let disabledBy = null;
 let pollHandle = null;
 let docListenersBound = false;
 
@@ -62,7 +65,31 @@ export function getNocSnapshot() {
     fetchedAt,
     lastError,
     isLoading,
+    disabled: isDisabled,
+    disabledAt,
+    disabledBy,
   };
+}
+
+/**
+ * Updates the local paused state for SaePlus (e.g. right after a superadmin toggle).
+ */
+export function setNocIntegrationDisabled({ disabled, disabledAt: at = null, disabledBy: by = null } = {}) {
+  isDisabled = Boolean(disabled);
+  disabledAt = isDisabled ? at ?? null : null;
+  disabledBy = isDisabled ? by ?? null : null;
+  if (isDisabled) {
+    orders = [];
+    totalCount = 0;
+    truncated = false;
+    fetchedAt = '';
+    lastError = '';
+    hasBaseline = false;
+    seenOrderIds = new Set();
+    lastSyncMs = Date.now();
+  }
+  renderNocOrders();
+  onDataUpdatedFn?.();
 }
 
 function getOrderKey(order) {
@@ -150,6 +177,10 @@ function updateNocSyncInfo() {
   const infoEl = $('nocSyncInfo');
   if (!infoEl) return;
 
+  if (isDisabled) {
+    infoEl.textContent = 'SaePlus desactivado temporalmente';
+    return;
+  }
   if (isLoading && !orders.length) {
     infoEl.textContent = 'Consultando SaePlus…';
     return;
@@ -279,6 +310,15 @@ export function renderNocOrders() {
 
   const listEl = $('nocList');
   if (!listEl) return;
+
+  if (isDisabled) {
+    const atLine = disabledAt ? ` (${escapeHtml(disabledAt)})` : '';
+    listEl.innerHTML = `<div class="integration-paused-notice">
+      <strong>${renderIcon('lock', 'icon-sm')} SaePlus desactivado temporalmente</strong>
+      <span>La integración con SaePlus fue pausada temporalmente${atLine} hasta nuevo aviso.</span>
+    </div>`;
+    return;
+  }
 
   if (orders.length === 0 && isLoading) {
     listEl.innerHTML = '<div class="empty">Cargando órdenes técnicas desde SaePlus…</div>';
@@ -437,6 +477,29 @@ export async function loadNocOrders({ manual = false, forceRefresh = false } = {
 
   try {
     const res = await fetchOrdersFn(store.apiBaseUrl, { refresh: forceRefresh });
+    if (res?.disabled === true) {
+      orders = [];
+      totalCount = 0;
+      truncated = false;
+      fetchedAt = '';
+      lastError = '';
+      isDisabled = true;
+      disabledAt = res?.disabledAt ?? null;
+      disabledBy = res?.disabledBy ?? null;
+      hasBaseline = false;
+      seenOrderIds = new Set();
+      lastSyncMs = Date.now();
+      isLoading = false;
+      renderNocOrders();
+      onDataUpdatedFn?.();
+      if (manual) {
+        showToast('SaePlus está desactivado temporalmente', 'lock');
+      }
+      return true;
+    }
+    isDisabled = false;
+    disabledAt = null;
+    disabledBy = null;
     const rawOrders = Array.isArray(res?.data) ? res.data : [];
     const queryTimestamp = String(res?.queriedAt || res?.fetchedAt || new Date().toISOString());
     const parsedRefMs = Date.parse(queryTimestamp);
@@ -509,6 +572,9 @@ export function resetNocViewState() {
   lastSyncMs = 0;
   lastError = '';
   isLoading = false;
+  isDisabled = false;
+  disabledAt = null;
+  disabledBy = null;
   hasBaseline = false;
   seenOrderIds = new Set();
   slaFilter = '';

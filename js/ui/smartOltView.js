@@ -31,6 +31,9 @@ let snapshot = {
 let lastSyncMs = 0;
 let lastError = '';
 let isLoading = false;
+let isDisabled = false;
+let disabledAt = null;
+let disabledBy = null;
 let hasBaseline = false;
 let prevStateMap = {};
 let pollHandle = null;
@@ -47,7 +50,43 @@ export function getSmartOltSnapshot() {
     ...snapshot,
     lastError,
     isLoading,
+    disabled: isDisabled,
+    disabledAt,
+    disabledBy,
   };
+}
+
+/**
+ * Updates the local paused state for SmartOLT (e.g. right after a superadmin toggle).
+ */
+export function setSmartOltIntegrationDisabled({
+  disabled,
+  disabledAt: at = null,
+  disabledBy: by = null,
+} = {}) {
+  isDisabled = Boolean(disabled);
+  disabledAt = isDisabled ? at ?? null : null;
+  disabledBy = isDisabled ? by ?? null : null;
+  if (isDisabled) {
+    snapshot = {
+      hasData: false,
+      stale: false,
+      ageSeconds: null,
+      agentHealth: {
+        status: 'disabled',
+        reason: 'Desactivado temporalmente',
+      },
+      data: null,
+      collectedAt: null,
+      receivedAt: null,
+    };
+    lastError = '';
+    hasBaseline = false;
+    prevStateMap = {};
+    lastSyncMs = Date.now();
+  }
+  renderSmartOltView();
+  onDataUpdatedFn?.();
 }
 
 let boundElements = new WeakSet();
@@ -89,6 +128,9 @@ function renderStatusPill(statusCode, statusLabel, fallbackLabel = 'Desconocido'
 }
 
 function resolveAgentBadgeState() {
+  if (isDisabled) {
+    return { cls: 'is-neutral', text: 'Desactivado temporalmente' };
+  }
   const healthStatus = cleanStr(snapshot.agentHealth?.status).toLowerCase();
   if (healthStatus === 'circuit_open') {
     return { cls: 'is-danger', text: 'Protección IPS activa' };
@@ -123,6 +165,11 @@ function renderAgentStatusBar() {
   const updatedEl = $('smartoltUpdatedAt');
   if (!updatedEl) return;
 
+  if (isDisabled) {
+    updatedEl.textContent = 'SmartOLT desactivado temporalmente';
+    return;
+  }
+
   if (isLoading && !snapshot.hasData) {
     updatedEl.textContent = 'Consultando SmartOLT…';
     return;
@@ -146,6 +193,13 @@ function renderAgentStatusBar() {
 function renderBanner() {
   const banner = $('smartoltBanner');
   if (!banner) return;
+
+  if (isDisabled) {
+    const atLine = disabledAt ? ` (${escapeHtml(disabledAt)})` : '';
+    banner.className = 'banner warn show';
+    banner.innerHTML = `<span class="banner-inner">${renderIcon('lock', 'icon-sm')}<span><b>SmartOLT desactivado temporalmente:</b> la recepción e ingestión de datos fue pausada temporalmente${atLine} hasta nuevo aviso.</span></span>`;
+    return;
+  }
 
   const healthStatus = cleanStr(snapshot.agentHealth?.status).toLowerCase();
   const retryBtn = `<button type="button" class="btn-action btn-update" data-action="smartolt-refresh">${renderIcon('refresh', 'icon-xs')}Reintentar</button>`;
@@ -243,7 +297,12 @@ function renderOltsSection(olts) {
   if (!container) return;
 
   if (!snapshot.hasData) {
-    container.innerHTML = `<div class="empty">${escapeHtml(isLoading ? 'Consultando OLTs en SmartOLT…' : 'Esperando datos del agente local.')}</div>`;
+    const msg = isDisabled
+      ? 'SmartOLT desactivado temporalmente.'
+      : isLoading
+        ? 'Consultando OLTs en SmartOLT…'
+        : 'Esperando datos del agente local.';
+    container.innerHTML = `<div class="empty">${escapeHtml(msg)}</div>`;
     return;
   }
 
@@ -311,7 +370,12 @@ function renderInfraSection({ subtitleId, listId, label, items }) {
   if (!container) return;
 
   if (!snapshot.hasData) {
-    container.innerHTML = `<div class="empty">${escapeHtml(isLoading ? `Consultando ${label}…` : 'Esperando datos del agente local.')}</div>`;
+    const msg = isDisabled
+      ? 'SmartOLT desactivado temporalmente.'
+      : isLoading
+        ? `Consultando ${label}…`
+        : 'Esperando datos del agente local.';
+    container.innerHTML = `<div class="empty">${escapeHtml(msg)}</div>`;
     return;
   }
 
@@ -698,6 +762,37 @@ export async function refreshSmartOltView({ manual = false } = {}) {
 
   try {
     const res = await fetchStatusFn(store.apiBaseUrl);
+    if (res?.disabled === true) {
+      isDisabled = true;
+      disabledAt = res?.disabledAt ?? null;
+      disabledBy = res?.disabledBy ?? null;
+      snapshot = {
+        hasData: false,
+        stale: false,
+        ageSeconds: null,
+        agentHealth:
+          res?.agentHealth && typeof res.agentHealth === 'object'
+            ? res.agentHealth
+            : { status: 'disabled', reason: 'Desactivado temporalmente' },
+        data: null,
+        collectedAt: null,
+        receivedAt: null,
+      };
+      lastSyncMs = Date.now();
+      lastError = '';
+      hasBaseline = false;
+      prevStateMap = {};
+      isLoading = false;
+      renderSmartOltView();
+      onDataUpdatedFn?.();
+      if (manual) {
+        showToast('SmartOLT está desactivado temporalmente', 'lock');
+      }
+      return true;
+    }
+    isDisabled = false;
+    disabledAt = null;
+    disabledBy = null;
     snapshot = {
       hasData: Boolean(res?.hasData && res?.data),
       stale: res?.stale !== undefined ? Boolean(res.stale) : true,
@@ -793,6 +888,9 @@ export function resetSmartOltViewState() {
   lastSyncMs = 0;
   lastError = '';
   isLoading = false;
+  isDisabled = false;
+  disabledAt = null;
+  disabledBy = null;
   hasBaseline = false;
   prevStateMap = {};
   fetchStatusFn = fetchSmartOltStatus;

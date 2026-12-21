@@ -179,5 +179,33 @@ export function createKvMock(initialEntries = {}) {
     async delete(key) {
       store.delete(key);
     },
+    async list({ cursor, limit = 1000, prefix = '' } = {}) {
+      const normalizedPrefix = typeof prefix === 'string' ? prefix : '';
+      const parsedLimit =
+        Number.isFinite(Number(limit)) && Number(limit) > 0
+          ? Math.min(1000, Math.floor(Number(limit)))
+          : 1000;
+      const startIndex =
+        cursor !== undefined && cursor !== null && cursor !== ''
+          ? Math.max(0, Number.parseInt(String(cursor), 10) || 0)
+          : 0;
+
+      const matchingKeys = Array.from(store.keys())
+        .filter((name) => name.startsWith(normalizedPrefix))
+        .sort();
+
+      const page = matchingKeys.slice(startIndex, startIndex + parsedLimit);
+      const nextIndex = startIndex + page.length;
+      const listComplete = nextIndex >= matchingKeys.length;
+
+      const result = {
+        keys: page.map((name) => ({ name })),
+        list_complete: listComplete,
+      };
+      if (!listComplete) {
+        result.cursor = String(nextIndex);
+      }
+      return result;
+    },
   };
 }

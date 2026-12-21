@@ -331,6 +331,75 @@ describe('worker derivaciones, atomic remit, and technician isolation', () => {
     }
   });
 
+  it('allows remitting a reopened event that had a prior FINALIZACION but no derivacion', async () => {
+    const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
+    const env = makeEnv(db);
+
+    try {
+      const ctx = await seedTechniciansAndReport(env);
+      const report = await ctx.createReport({ ticket: 'TK-9099' });
+
+      const firstFin = await worker.fetch(
+        makeRequest('/api/registros', {
+          method: 'POST',
+          token: ctx.analistaToken,
+          body: {
+            id: report.id,
+            estado: 'FINALIZACION',
+            fecha: '2026-12-20',
+            hora: '10:11',
+            fechaAccion: '2026-12-20',
+            horaAccion: '11:58',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacionActualizacion: 'Cierre temporal',
+          },
+        }),
+        env
+      );
+      assert.equal(firstFin.status, 201);
+
+      const reopened = await worker.fetch(
+        makeRequest('/api/registros', {
+          method: 'POST',
+          token: ctx.analistaToken,
+          body: {
+            id: report.id,
+            estado: 'ACTUALIZACION',
+            fecha: '2026-12-20',
+            hora: '10:11',
+            fechaAccion: '2026-12-20',
+            horaAccion: '12:02',
+            tipoFalla: 'Avería de Red',
+            olt: 'HUB-CARUPANO',
+            observacionActualizacion: 'Falla volvió a presentarse',
+          },
+        }),
+        env
+      );
+      assert.equal(reopened.status, 201);
+
+      const remitRes = await worker.fetch(
+        makeRequest('/api/derivaciones', {
+          method: 'POST',
+          token: ctx.analistaToken,
+          body: {
+            corr: report.corr,
+            tecnicoUsuarioId: ctx.techA.id,
+            observacionDerivacion: 'Se remite tras reapertura',
+          },
+        }),
+        env
+      );
+      assert.equal(remitRes.status, 201);
+      const remitJson = await remitRes.json();
+      assert.equal(remitJson.registroFinalizado.estado, 'FINALIZACION');
+      assert.equal(remitJson.data.correlativo, report.corr);
+    } finally {
+      close();
+    }
+  });
+
   it('lists derivaciones for NOC roles with stats and filters (estado, tecnico_usuario_id, q, month)', async () => {
     const { db, close } = createD1Mock({ applyMigrations: true, applySeeds: true });
     const env = makeEnv(db);

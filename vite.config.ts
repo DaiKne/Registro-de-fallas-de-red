@@ -2,6 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { defineConfig } from 'vite';
 import { cloudflare } from '@cloudflare/vite-plugin';
+import {
+  SYSTEM_SNAPSHOT_ASSET_PATH,
+  SYSTEM_SNAPSHOT_META_PATH,
+  buildSystemSnapshotZip,
+} from './scripts/lib/systemSnapshotZip.mjs';
 
 function nocStaticCompatibilityPlugin() {
   return {
@@ -75,6 +80,18 @@ function nocStaticCompatibilityPlugin() {
           });
         }
       }
+
+      const { zipBytes, metadata } = buildSystemSnapshotZip(process.cwd());
+      this.emitFile({
+        type: 'asset',
+        fileName: SYSTEM_SNAPSHOT_ASSET_PATH.slice(1),
+        source: zipBytes,
+      });
+      this.emitFile({
+        type: 'asset',
+        fileName: SYSTEM_SNAPSHOT_META_PATH.slice(1),
+        source: JSON.stringify(metadata, null, 2),
+      });
     },
   };
 }

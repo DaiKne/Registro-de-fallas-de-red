@@ -196,6 +196,12 @@ function findInicioRow(existingRows) {
   return existingRows[0];
 }
 
+function isEventCurrentlyFinalized(existingRows) {
+  if (!Array.isArray(existingRows) || existingRows.length === 0) return false;
+  const latest = existingRows[existingRows.length - 1];
+  return String(latest?.estado ?? '').trim().toUpperCase() === 'FINALIZACION';
+}
+
 function pickExistingText(latestRow, inicioRow, column) {
   const latest = String(latestRow?.[column] ?? '').trim();
   if (latest !== '') return latest;
@@ -528,14 +534,10 @@ export async function createRegistro(db, input, nowDate = new Date()) {
       reassigned = true;
       existingRows = [];
     } else {
-      if (validated.estado === 'FINALIZACION') {
-        for (const existingRow of existingRows) {
-          if (String(existingRow?.estado ?? '').trim().toUpperCase() === 'FINALIZACION') {
-            throw new HttpError(409, 'Este evento ya se encuentra finalizado', 'EVENT_ALREADY_FINALIZED', {
-              corr: padCorrelativo(requestedCorr),
-            });
-          }
-        }
+      if (validated.estado === 'FINALIZACION' && isEventCurrentlyFinalized(existingRows)) {
+        throw new HttpError(409, 'Este evento ya se encuentra finalizado', 'EVENT_ALREADY_FINALIZED', {
+          corr: padCorrelativo(requestedCorr),
+        });
       }
       corrNum = requestedCorr;
       if (existingRows.length === 0) {
@@ -789,18 +791,6 @@ export async function updateRegistroEvent(db, corr, input, nowDate = new Date())
     }
     const currentEstado = String(latestRow?.estado ?? '').trim().toUpperCase();
     if (nextEstado !== currentEstado) {
-      if (nextEstado === 'FINALIZACION') {
-        const otherFinal = rows.some(
-          (row) =>
-            Number(row.id) !== Number(latestRow.id) &&
-            String(row?.estado ?? '').trim().toUpperCase() === 'FINALIZACION'
-        );
-        if (otherFinal) {
-          throw new HttpError(409, 'Este evento ya se encuentra finalizado', 'EVENT_ALREADY_FINALIZED', {
-            corr: padCorrelativo(corrNum),
-          });
-        }
-      }
       estadoUpdate = { id: Number(latestRow.id), estado: nextEstado, idEvento: formatEventId(nextEstado, corrNum) };
     }
   }

@@ -402,7 +402,7 @@ export function renderOrdenesSaeView() {
   if (!listEl) return;
 
   if (!isAdminActive()) {
-    listEl.innerHTML = '<div class="empty">Acceso restringido a administradores.</div>';
+    listEl.innerHTML = '<div class="empty">Acceso restringido.</div>';
     return;
   }
 
