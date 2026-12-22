@@ -5,6 +5,7 @@ import {
   detectSmartOltStateChanges,
   filterNotifiableSmartOltChanges,
 } from '../domain/smartOlt.js';
+import { filterAllowedSmartOltChanges } from '../domain/notificationTargets.js';
 import { fetchSmartOltStatus } from '../services/api.js';
 import { createBackgroundInterval } from '../services/backgroundKeepAlive.js';
 import { store } from '../state/store.js';
@@ -36,6 +37,8 @@ let disabledAt = null;
 let disabledBy = null;
 let hasBaseline = false;
 let prevStateMap = {};
+let mutedNotificationKeys = new Set();
+let mutedKeysSyncedFromResponse = false;
 let pollHandle = null;
 
 let fetchStatusFn = fetchSmartOltStatus;
@@ -54,6 +57,16 @@ export function getSmartOltSnapshot() {
     disabledAt,
     disabledBy,
   };
+}
+
+/**
+ * Updates the locally cached set of muted SmartOLT notification keys.
+ */
+export function setSmartOltMutedNotificationKeys(keys = []) {
+  mutedNotificationKeys = new Set(
+    Array.isArray(keys) ? keys.map((k) => String(k ?? '').trim()).filter(Boolean) : []
+  );
+  mutedKeysSyncedFromResponse = false;
 }
 
 /**
@@ -709,7 +722,8 @@ function trackSmartOltStateChanges(data) {
   }
 
   const rawChanges = detectSmartOltStateChanges(prevStateMap, data);
-  const changes = filterNotifiableSmartOltChanges(rawChanges);
+  const notifiableChanges = filterNotifiableSmartOltChanges(rawChanges);
+  const changes = filterAllowedSmartOltChanges(notifiableChanges, mutedNotificationKeys);
   prevStateMap = buildSmartOltStateMap(data, prevStateMap);
 
   if (changes.length > 0) {
@@ -793,6 +807,15 @@ export async function refreshSmartOltView({ manual = false } = {}) {
     isDisabled = false;
     disabledAt = null;
     disabledBy = null;
+    if (Array.isArray(res?.mutedNotificationKeys)) {
+      mutedNotificationKeys = new Set(
+        res.mutedNotificationKeys.map((k) => String(k ?? '').trim()).filter(Boolean)
+      );
+      mutedKeysSyncedFromResponse = true;
+    } else if (mutedKeysSyncedFromResponse) {
+      mutedNotificationKeys.clear();
+      mutedKeysSyncedFromResponse = false;
+    }
     snapshot = {
       hasData: Boolean(res?.hasData && res?.data),
       stale: res?.stale !== undefined ? Boolean(res.stale) : true,
@@ -893,6 +916,8 @@ export function resetSmartOltViewState() {
   disabledBy = null;
   hasBaseline = false;
   prevStateMap = {};
+  mutedNotificationKeys = new Set();
+  mutedKeysSyncedFromResponse = false;
   fetchStatusFn = fetchSmartOltStatus;
   activePollIntervalMs = SMARTOLT_POLL_INTERVAL_MS;
   onNavigateToSmartOltFn = null;

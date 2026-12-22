@@ -41,17 +41,16 @@ export default defineConfig(({ mode }) => {
         SMARTOLT_INGEST_TOKEN: bindings.secret(),
         SMARTOLT_STALE_AFTER_SECONDS: bindings.text('180'),
         AUTH_TOKEN_SECRET: bindings.secret(),
-        // Secretos opcionales para respaldo/desmantelamiento en Google Drive (Gestión → Sistema).
-        // Se configuran en Cloudflare vía `cf workers secrets update --worker registro-noc --type secret_text <NAME>`
-        // cuando se desee habilitar esa función; mientras falten, el endpoint reporta `ready: false`.
-        // GOOGLE_DRIVE_CLIENT_ID: bindings.secret(),
-        // GOOGLE_DRIVE_CLIENT_SECRET: bindings.secret(),
-        // GOOGLE_DRIVE_REFRESH_TOKEN: bindings.secret(),
+        // Secretos para respaldo/desmantelamiento en Google Drive (Gestión → Sistema).
+        // Se configuran en Cloudflare vía `cf workers secrets update --worker registro-noc --type secret_text <NAME>`.
+        GOOGLE_DRIVE_CLIENT_ID: bindings.secret(),
+        GOOGLE_DRIVE_CLIENT_SECRET: bindings.secret(),
+        GOOGLE_DRIVE_REFRESH_TOKEN: bindings.secret(),
         // GOOGLE_DRIVE_FOLDER_ID: bindings.secret(),
         GOOGLE_DRIVE_TARGET_EMAIL: bindings.text('indriagodiego6@gmail.com'),
         GOOGLE_DRIVE_ROOT_FOLDER_NAME: bindings.text('Respaldos Registro-NOC'),
-        // CLOUDFLARE_API_TOKEN: bindings.secret(),
-        // CLOUDFLARE_ACCOUNT_ID: bindings.secret(),
+        CLOUDFLARE_API_TOKEN: bindings.secret(),
+        CLOUDFLARE_ACCOUNT_ID: bindings.secret(),
         CLOUDFLARE_WORKER_NAME: bindings.text('registro-noc'),
       },
       observability: {

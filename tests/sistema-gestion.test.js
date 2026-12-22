@@ -725,4 +725,61 @@ describe('Sistema Gestión & Teardown Integration', () => {
     assert.deepEqual(putBodies[2], { enabled: true });
     assert.equal(callbackEvents[2].allEnabled, true);
   });
+
+  it('10. does not overwrite Analistas view when preloading integrations and teardown status in background', async () => {
+    const activeRole = AUTH_ROLES.SUPERADMIN;
+    setSuperadminSession();
+    const prevAnalistas = store.catalogs?.analistas;
+    store.catalogs.analistas = [{ id: 1, nombre: 'Ana Prueba' }];
+
+    globalThis.fetch = async (url) => {
+      if (String(url).includes('/system/integrations')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            services: {
+              saeplus: { enabled: true, disabledAt: null, updatedByNombre: null },
+              smartolt: { enabled: true, disabledAt: null, updatedByNombre: null },
+              adminolt: { enabled: true, disabledAt: null, updatedByNombre: null },
+            },
+            allEnabled: true,
+            allDisabled: false,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response(JSON.stringify(buildStatusPayload({ ready: true })), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+
+    try {
+      initGestionView({ getRole: () => activeRole });
+      initSistemaGestion({ getRole: () => activeRole });
+      setActiveGestionTab('analistas');
+      renderGestionView();
+
+      await Promise.all([
+        loadSistemaIntegrations(activeRole),
+        loadSistemaTeardownStatus(activeRole),
+      ]);
+
+      assert.equal(getActiveGestionTab(), 'analistas');
+      assert.equal(mockDoc.getElementById('gSectionTitle').textContent, 'Analistas');
+      const gList = mockDoc.getElementById('gList');
+      assert.match(gList.innerHTML, /Ana Prueba/);
+      assert.doesNotMatch(gList.innerHTML, /teardown-status-card/);
+      assert.doesNotMatch(gList.innerHTML, /danger-zone-card/);
+      assert.doesNotMatch(gList.innerHTML, /integrations-control-card/);
+
+      setActiveGestionTab('sistema');
+      renderGestionView();
+      assert.equal(getActiveGestionTab(), 'sistema');
+      assert.match(gList.innerHTML, /Pre-requisitos e inventario/);
+      assert.match(gList.innerHTML, /Control temporal de integraciones/);
+    } finally {
+      store.catalogs.analistas = prevAnalistas;
+    }
+  });
 });

@@ -63,6 +63,11 @@ function isSuperadmin(actorRole) {
   return resolveActorRole(actorRole) === AUTH_ROLES.SUPERADMIN;
 }
 
+function isSistemaTabActive() {
+  const activeBtn = document.querySelector?.('#gTabs [data-g-tab].active');
+  return activeBtn?.dataset?.gTab === 'sistema';
+}
+
 function getExpectedPhrase() {
   const raw = String(statusData?.confirmationPhrase ?? '').trim();
   return raw || SYSTEM_CONFIRMATION_PHRASE;
@@ -624,7 +629,9 @@ export async function loadSistemaIntegrations(actorRole) {
   const requestApiBase = store.apiBaseUrl;
   isLoadingIntegrations = true;
   integrationsError = '';
-  renderSistemaGestion(actorRole);
+  if (isSistemaTabActive()) {
+    renderSistemaGestion(actorRole);
+  }
 
   try {
     const res = await fetchSystemIntegrations(requestApiBase);
@@ -647,7 +654,9 @@ export async function loadSistemaIntegrations(actorRole) {
   } finally {
     if (epoch === integrationsEpoch && store.apiBaseUrl === requestApiBase) {
       isLoadingIntegrations = false;
-      renderSistemaGestion(actorRole);
+      if (isSistemaTabActive()) {
+        renderSistemaGestion(actorRole);
+      }
     }
   }
 }
@@ -661,7 +670,9 @@ export async function handleToggleIntegrations(payload, actorRole) {
   const requestApiBase = store.apiBaseUrl;
   isUpdatingIntegrations = true;
   integrationsError = '';
-  renderSistemaGestion(actorRole);
+  if (isSistemaTabActive()) {
+    renderSistemaGestion(actorRole);
+  }
 
   try {
     const res = await updateSystemIntegrations(requestApiBase, payload);
@@ -672,7 +683,9 @@ export async function handleToggleIntegrations(payload, actorRole) {
     integrationsError = '';
     isUpdatingIntegrations = false;
     onIntegrationsChangedHandler?.(res);
-    renderSistemaGestion(actorRole);
+    if (isSistemaTabActive()) {
+      renderSistemaGestion(actorRole);
+    }
 
     if (typeof payload?.enabled === 'boolean') {
       showToast(
@@ -708,7 +721,9 @@ export async function handleToggleIntegrations(payload, actorRole) {
       return false;
     }
     integrationsError = err?.message || 'No se pudo actualizar el estado de las integraciones.';
-    renderSistemaGestion(actorRole);
+    if (isSistemaTabActive()) {
+      renderSistemaGestion(actorRole);
+    }
     showToast(integrationsError, 'alert-triangle');
     return false;
   }
@@ -716,7 +731,9 @@ export async function handleToggleIntegrations(payload, actorRole) {
 
 export async function loadSistemaTeardownStatus(actorRole) {
   if (!isSuperadmin(actorRole)) {
-    renderSistemaGestion(actorRole);
+    if (isSistemaTabActive()) {
+      renderSistemaGestion(actorRole);
+    }
     return false;
   }
 
@@ -724,7 +741,9 @@ export async function loadSistemaTeardownStatus(actorRole) {
   const requestApiBase = store.apiBaseUrl;
   isLoading = true;
   loadError = '';
-  renderSistemaGestion(actorRole);
+  if (isSistemaTabActive()) {
+    renderSistemaGestion(actorRole);
+  }
 
   try {
     const res = await fetchSystemTeardownStatus(requestApiBase);
@@ -747,7 +766,9 @@ export async function loadSistemaTeardownStatus(actorRole) {
   } finally {
     if (epoch === requestEpoch && store.apiBaseUrl === requestApiBase) {
       isLoading = false;
-      renderSistemaGestion(actorRole);
+      if (isSistemaTabActive()) {
+        renderSistemaGestion(actorRole);
+      }
     }
   }
 }

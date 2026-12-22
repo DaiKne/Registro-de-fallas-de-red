@@ -454,6 +454,9 @@ export async function fetchAdminOltStatus(
     excludedCount: Number(body?.excludedCount ?? 0),
     fetchedAt: String(body?.fetchedAt ?? ''),
     fromCache: Boolean(body?.fromCache),
+    ...(Array.isArray(body?.mutedNotificationKeys)
+      ? { mutedNotificationKeys: body.mutedNotificationKeys }
+      : {}),
     ...(body?.disabled === true
       ? {
           disabled: true,
@@ -498,6 +501,9 @@ export async function fetchSmartOltStatus(
     data,
     collectedAt: body?.collectedAt ?? null,
     receivedAt: body?.receivedAt ?? null,
+    ...(Array.isArray(body?.mutedNotificationKeys)
+      ? { mutedNotificationKeys: body.mutedNotificationKeys }
+      : {}),
     ...(body?.disabled === true
       ? {
           disabled: true,
@@ -942,5 +948,72 @@ export async function updateSystemIntegrations(
       body?.integrations && typeof body.integrations === 'object' ? body.integrations : {},
     allEnabled: Boolean(body?.allEnabled),
     allDisabled: Boolean(body?.allDisabled),
+  };
+}
+
+/**
+ * Fetches unified AdminOLT and SmartOLT equipment/HUB/sectorial notification targets.
+ */
+export async function fetchSystemNotificationTargets(apiBase, fetchImpl = globalThis.fetch) {
+  const url = buildApiUrl(apiBase, '/system/notification-targets', { t: Date.now() });
+  const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
+  return {
+    ok: body?.ok !== false,
+    items: Array.isArray(body?.items) ? body.items : [],
+    mutedKeys: {
+      adminolt: Array.isArray(body?.mutedKeys?.adminolt) ? body.mutedKeys.adminolt : [],
+      smartolt: Array.isArray(body?.mutedKeys?.smartolt) ? body.mutedKeys.smartolt : [],
+    },
+    summary:
+      body?.summary && typeof body.summary === 'object'
+        ? body.summary
+        : {
+            total: 0,
+            enabledCount: 0,
+            mutedCount: 0,
+            bySource: {
+              adminolt: { total: 0, enabledCount: 0, mutedCount: 0 },
+              smartolt: { total: 0, enabledCount: 0, mutedCount: 0 },
+            },
+          },
+  };
+}
+
+/**
+ * Updates one or more AdminOLT/SmartOLT notification target mute/enable rules (superadmin only).
+ */
+export async function updateSystemNotificationTargets(
+  apiBase,
+  payload,
+  fetchImpl = globalThis.fetch
+) {
+  const url = buildApiUrl(apiBase, '/system/notification-targets');
+  const { body } = await requestJson(
+    url,
+    {
+      method: 'PUT',
+      body: payload ?? {},
+    },
+    fetchImpl
+  );
+  return {
+    ok: body?.ok !== false,
+    items: Array.isArray(body?.items) ? body.items : [],
+    mutedKeys: {
+      adminolt: Array.isArray(body?.mutedKeys?.adminolt) ? body.mutedKeys.adminolt : [],
+      smartolt: Array.isArray(body?.mutedKeys?.smartolt) ? body.mutedKeys.smartolt : [],
+    },
+    summary:
+      body?.summary && typeof body.summary === 'object'
+        ? body.summary
+        : {
+            total: 0,
+            enabledCount: 0,
+            mutedCount: 0,
+            bySource: {
+              adminolt: { total: 0, enabledCount: 0, mutedCount: 0 },
+              smartolt: { total: 0, enabledCount: 0, mutedCount: 0 },
+            },
+          },
   };
 }

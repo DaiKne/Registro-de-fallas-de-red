@@ -22,6 +22,11 @@ import {
   sendWebPushMessage,
 } from './webPush.js';
 import { saveNotificacion } from './notificacionesRepository.js';
+import { getMutedNotificationKeys } from './notificationTargetsRepository.js';
+import {
+  filterAllowedAdminOltChanges,
+  filterAllowedSmartOltChanges,
+} from '../js/domain/notificationTargets.js';
 
 const MAX_SEEN_NOC_IDS = 500;
 
@@ -837,12 +842,20 @@ export async function processAdminOltStatusChangesForPush(
     prevMap = {};
   }
 
-  const changes = detectAdminOltStateChanges(prevMap, snapshot);
+  const rawChanges = detectAdminOltStateChanges(prevMap, snapshot);
   const nextMap = buildAdminOltStateMap(snapshot, prevMap);
   await db
     .prepare('UPDATE push_adminolt_state SET states_json = ?, updated_at = ? WHERE id = 1')
     .bind(JSON.stringify(nextMap), now)
     .run();
+
+  let mutedKeys = [];
+  try {
+    mutedKeys = await getMutedNotificationKeys(db, 'adminolt');
+  } catch {
+    mutedKeys = [];
+  }
+  const changes = filterAllowedAdminOltChanges(rawChanges, mutedKeys);
 
   if (changes.length === 0) {
     return {
@@ -1005,7 +1018,14 @@ export async function processSmartOltStatusChangesForPush(
   }
 
   const allChanges = detectSmartOltStateChanges(prevMap, snapshot);
-  const changes = filterNotifiableSmartOltChanges(allChanges);
+  const notifiableChanges = filterNotifiableSmartOltChanges(allChanges);
+  let mutedKeys = [];
+  try {
+    mutedKeys = await getMutedNotificationKeys(db, 'smartolt');
+  } catch {
+    mutedKeys = [];
+  }
+  const changes = filterAllowedSmartOltChanges(notifiableChanges, mutedKeys);
   const nextMap = buildSmartOltStateMap(snapshot, prevMap);
 
   if (changes.length === 0) {

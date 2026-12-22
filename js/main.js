@@ -1,6 +1,12 @@
 import { AUTH_ROLES, POLL_INTERVAL_MS } from './config.js';
 import { formatTicketText } from './domain/formatters.js';
-import { fetchAuthMe, fetchCatalogs, fetchRegistros, setUnauthorizedHandler } from './services/api.js';
+import {
+  fetchAuthMe,
+  fetchCatalogs,
+  fetchRegistros,
+  fetchSystemNotificationTargets,
+  setUnauthorizedHandler,
+} from './services/api.js';
 import {
   clearSession,
   getSessionRemainingMs,
@@ -23,6 +29,7 @@ import {
   initAdminOltView,
   loadAdminOltStatus,
   setAdminOltIntegrationDisabled,
+  setAdminOltMutedNotificationKeys,
   startAdminOltPolling,
   stopAdminOltPolling,
 } from './ui/adminOltView.js';
@@ -48,6 +55,7 @@ import {
 import {
   initNotificacionesGestion,
   loadNotificacionesGestion,
+  loadNotificationTargetsGestion,
   resetNotificacionesGestionState,
 } from './ui/notificacionesGestion.js';
 import {
@@ -127,6 +135,7 @@ import {
   initSmartOltView,
   refreshSmartOltView,
   setSmartOltIntegrationDisabled,
+  setSmartOltMutedNotificationKeys,
   startSmartOltPolling,
   stopSmartOltPolling,
 } from './ui/smartOltView.js';
@@ -323,6 +332,7 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
     void loadUsuariosGestion();
     void loadNotificacionesGestion({ resetPage: false });
     if (activeSession?.role === AUTH_ROLES.SUPERADMIN) {
+      void loadNotificationTargetsGestion();
       void loadRemitidosGestion();
       void loadOrdenesSaeGestion();
       syncReportesGestionCountBadge();
@@ -676,8 +686,13 @@ function initAppViewsOnce() {
       });
     },
   });
+  const applyNotificationTargetsUpdate = (result) => {
+    setAdminOltMutedNotificationKeys(result?.mutedKeys?.adminolt || []);
+    setSmartOltMutedNotificationKeys(result?.mutedKeys?.smartolt || []);
+  };
   initNotificacionesGestion({
     getRole: () => activeSession?.role || '',
+    onNotificationTargetsChanged: applyNotificationTargetsUpdate,
     onOpenRemitido: (derivId) => {
       navigateTo('remitidos');
       if (derivId > 0 && !openRemitidoDetailModal(derivId)) {
@@ -839,6 +854,12 @@ function startAuthenticatedSession(session) {
   keepAliveLock?.release();
   keepAliveLock = acquireBackgroundKeepAliveLock();
 
+  void fetchSystemNotificationTargets(store.apiBaseUrl)
+    .then((result) => {
+      setAdminOltMutedNotificationKeys(result?.mutedKeys?.adminolt || []);
+      setSmartOltMutedNotificationKeys(result?.mutedKeys?.smartolt || []);
+    })
+    .catch(() => {});
   startNocPolling();
   startAdminOltPolling();
   startSmartOltPolling();

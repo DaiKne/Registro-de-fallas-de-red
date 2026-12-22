@@ -58,6 +58,11 @@ import {
   updateIntegrationControls,
 } from './integrationControlsRepository.js';
 import {
+  getMutedNotificationKeys,
+  listNotificationTargets,
+  updateNotificationTargets,
+} from './notificationTargetsRepository.js';
+import {
   createUser,
   deleteUser,
   listActiveTechnicians,
@@ -137,6 +142,7 @@ const STATIC_ROUTES = {
   '/system/teardown/status': ['GET'],
   '/system/backup-and-destroy': ['POST'],
   '/system/integrations': ['GET', 'PUT'],
+  '/system/notification-targets': ['GET', 'PUT'],
   '/derivaciones': ['GET', 'POST'],
   '/derivaciones/destinos': ['GET'],
   '/tecnico/derivaciones': ['GET'],
@@ -406,6 +412,12 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
       try {
         const stored = await getAdminOltSnapshot(env.DB);
         if (stored && stored.isFresh) {
+          let mutedNotificationKeys = [];
+          try {
+            mutedNotificationKeys = await getMutedNotificationKeys(env.DB, 'adminolt');
+          } catch {
+            mutedNotificationKeys = [];
+          }
           return {
             status: 200,
             body: {
@@ -417,6 +429,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
               excludedCount: stored.excludedCount,
               fetchedAt: stored.fetchedAt,
               fromCache: true,
+              ...(mutedNotificationKeys.length > 0 ? { mutedNotificationKeys } : {}),
             },
           };
         }
@@ -454,6 +467,14 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         await runBackgroundTask(ctx, processAdminOltStatusChangesForPush(env.DB, env, result));
       }
     }
+    let mutedNotificationKeys = [];
+    if (env?.DB) {
+      try {
+        mutedNotificationKeys = await getMutedNotificationKeys(env.DB, 'adminolt');
+      } catch {
+        mutedNotificationKeys = [];
+      }
+    }
     return {
       status: 200,
       body: {
@@ -465,6 +486,7 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         excludedCount: result.excludedCount,
         fetchedAt: result.fetchedAt,
         fromCache: Boolean(result.fromCache),
+        ...(mutedNotificationKeys.length > 0 ? { mutedNotificationKeys } : {}),
       },
     };
   }
@@ -555,6 +577,29 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
       body: {
         ok: true,
         ...(await updateIntegrationControls(db, body, session)),
+      },
+    };
+  }
+
+  if (routePath === '/system/notification-targets') {
+    if (method === 'GET') {
+      requireRoles(session, ['superadmin', 'admin', 'analista']);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          ...(await listNotificationTargets(db)),
+        },
+      };
+    }
+
+    requireRoles(session, ['superadmin']);
+    const body = await readBody();
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        ...(await updateNotificationTargets(db, body, session)),
       },
     };
   }
@@ -1150,11 +1195,18 @@ async function dispatchApi(request, env, routePath, query, ctx = null) {
         ? rawStaleSec
         : SMARTOLT_DEFAULT_STALE_SECONDS;
     const status = await getSmartOltSnapshot(db, { staleAfterMs: staleAfterSec * 1000 });
+    let mutedNotificationKeys = [];
+    try {
+      mutedNotificationKeys = await getMutedNotificationKeys(db, 'smartolt');
+    } catch {
+      mutedNotificationKeys = [];
+    }
     return {
       status: 200,
       body: {
         ok: true,
         ...status,
+        ...(mutedNotificationKeys.length > 0 ? { mutedNotificationKeys } : {}),
       },
     };
   }

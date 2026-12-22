@@ -13,6 +13,7 @@ import { renderIcon } from './icons.js';
 import {
   handleNotificacionesGestionSearch,
   loadNotificacionesGestion,
+  loadNotificationTargetsGestion,
   renderNotificacionesGestion,
   syncNotificacionesGestionCountBadge,
 } from './notificacionesGestion.js';
@@ -475,6 +476,9 @@ export function initGestionView({ onCatalogMutated, getRole } = {}) {
       void loadUsuariosGestion();
     } else if (activeTab === 'notificaciones') {
       void loadNotificacionesGestion({ resetPage: true });
+      if (isSuperadminActor()) {
+        void loadNotificationTargetsGestion();
+      }
     } else if (activeTab === 'remitidos') {
       void loadRemitidosGestion();
     } else if (activeTab === 'ordenes-sae') {

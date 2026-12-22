@@ -6,6 +6,7 @@ import {
   filterAdminOltItems,
   filterMonitoredOlts,
 } from '../domain/adminOlt.js';
+import { filterAllowedAdminOltChanges } from '../domain/notificationTargets.js';
 import { escapeHtml } from '../domain/formatters.js';
 import { fetchAdminOltStatus } from '../services/api.js';
 import { createBackgroundInterval } from '../services/backgroundKeepAlive.js';
@@ -33,6 +34,8 @@ let pollHandle = null;
 
 let hasBaseline = false;
 let prevStateMap = {};
+let mutedNotificationKeys = new Set();
+let mutedKeysSyncedFromResponse = false;
 
 let statusFilter = '';
 let searchQuery = '';
@@ -55,6 +58,16 @@ export function getAdminOltSnapshot() {
     disabledAt,
     disabledBy,
   };
+}
+
+/**
+ * Updates the locally cached set of muted AdminOLT notification keys.
+ */
+export function setAdminOltMutedNotificationKeys(keys = []) {
+  mutedNotificationKeys = new Set(
+    Array.isArray(keys) ? keys.map((k) => String(k ?? '').trim()).filter(Boolean) : []
+  );
+  mutedKeysSyncedFromResponse = false;
 }
 
 /**
@@ -370,8 +383,9 @@ function trackAdminOltStateChanges(snapshot) {
     return;
   }
 
-  const changes = detectAdminOltStateChanges(prevStateMap, snapshot);
+  const rawChanges = detectAdminOltStateChanges(prevStateMap, snapshot);
   prevStateMap = buildAdminOltStateMap(snapshot, prevStateMap);
+  const changes = filterAllowedAdminOltChanges(rawChanges, mutedNotificationKeys);
 
   if (changes.length > 0) {
     addAdminOltAlerts(changes);
@@ -428,6 +442,15 @@ export async function loadAdminOltStatus({ manual = false, forceRefresh = false 
     isDisabled = false;
     disabledAt = null;
     disabledBy = null;
+    if (Array.isArray(res?.mutedNotificationKeys)) {
+      mutedNotificationKeys = new Set(
+        res.mutedNotificationKeys.map((k) => String(k ?? '').trim()).filter(Boolean)
+      );
+      mutedKeysSyncedFromResponse = true;
+    } else if (mutedKeysSyncedFromResponse) {
+      mutedNotificationKeys.clear();
+      mutedKeysSyncedFromResponse = false;
+    }
     const nextOlts = filterMonitoredOlts(Array.isArray(res?.olts) ? res.olts : []);
     const nextHubs = Array.isArray(res?.hubOnus) ? res.hubOnus : [];
 
@@ -508,6 +531,8 @@ export function resetAdminOltViewState() {
   disabledBy = null;
   hasBaseline = false;
   prevStateMap = {};
+  mutedNotificationKeys = new Set();
+  mutedKeysSyncedFromResponse = false;
   statusFilter = '';
   searchQuery = '';
   fetchStatusFn = fetchAdminOltStatus;
