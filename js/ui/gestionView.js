@@ -11,6 +11,7 @@ import { store } from '../state/store.js';
 import { $, showToast } from './dom.js';
 import { renderIcon } from './icons.js';
 import {
+  getNotificacionesGestionState,
   handleNotificacionesGestionSearch,
   loadNotificacionesGestion,
   loadNotificationTargetsGestion,
@@ -79,6 +80,7 @@ const CATALOG_META = {
 
 const SUPERADMIN_ONLY_TABS = new Set(['remitidos', 'ordenes-sae', 'reportes', 'sistema']);
 const NO_ADD_TABS = new Set(['notificaciones', ...SUPERADMIN_ONLY_TABS]);
+const TABS_WITH_OWN_REFRESH = new Set(['notificaciones', 'sistema']);
 const VALID_TABS = new Set([
   ...Object.keys(CATALOG_META),
   'usuarios',
@@ -89,6 +91,8 @@ const VALID_TABS = new Set([
 let activeTab = 'analistas';
 let editingContext = null;
 let onCatalogMutatedCallback = null;
+let onEnsureCatalogsCallback = null;
+let onRefreshReportesCallback = null;
 let getRoleCallback = null;
 let isCreating = false;
 let isSavingEdit = false;
@@ -156,6 +160,7 @@ export function renderGestionView() {
   syncTabCounts();
   syncTabButtons();
   $('btnGestionAdd')?.classList?.toggle('is-hidden', NO_ADD_TABS.has(activeTab));
+  $('btnGestionRefresh')?.classList?.toggle('is-hidden', TABS_WITH_OWN_REFRESH.has(activeTab));
   document.querySelector?.('.gestion-search-bar')?.classList?.toggle('is-hidden', activeTab === 'sistema');
 
   if (activeTab === 'usuarios') {
@@ -456,10 +461,53 @@ async function handleDeleteItem(resource, id) {
   }
 }
 
-export function initGestionView({ onCatalogMutated, getRole } = {}) {
+export function loadActiveGestionTabData({ force = false } = {}) {
+  if (CATALOG_META[activeTab]) {
+    return onEnsureCatalogsCallback?.({ force });
+  }
+  if (activeTab === 'usuarios') {
+    return loadUsuariosGestion({ force });
+  }
+  if (activeTab === 'notificaciones') {
+    const subTab = getNotificacionesGestionState().subTab;
+    if (subTab === 'targets' && isSuperadminActor()) {
+      return loadNotificationTargetsGestion(undefined, { force });
+    }
+    return loadNotificacionesGestion({ resetPage: false, force });
+  }
+  if (activeTab === 'remitidos' && isSuperadminActor()) {
+    return loadRemitidosGestion(undefined, { force });
+  }
+  if (activeTab === 'ordenes-sae' && isSuperadminActor()) {
+    return loadOrdenesSaeGestion(undefined, { force });
+  }
+  if (activeTab === 'reportes' && isSuperadminActor()) {
+    if (force) {
+      return onRefreshReportesCallback?.();
+    }
+    syncReportesGestionCountBadge();
+    return true;
+  }
+  if (activeTab === 'sistema' && isSuperadminActor()) {
+    return Promise.all([
+      loadSistemaIntegrations(undefined, { force }),
+      loadSistemaTeardownStatus(undefined, { force }),
+    ]);
+  }
+  return false;
+}
+
+export function initGestionView({
+  onCatalogMutated,
+  onEnsureCatalogs,
+  onRefreshReportes,
+  getRole,
+} = {}) {
   activeTab = 'analistas';
   editingContext = null;
   onCatalogMutatedCallback = typeof onCatalogMutated === 'function' ? onCatalogMutated : null;
+  onEnsureCatalogsCallback = typeof onEnsureCatalogs === 'function' ? onEnsureCatalogs : null;
+  onRefreshReportesCallback = typeof onRefreshReportes === 'function' ? onRefreshReportes : null;
   getRoleCallback = typeof getRole === 'function' ? getRole : null;
 
   $('gTabs')?.addEventListener('click', (event) => {
@@ -472,21 +520,11 @@ export function initGestionView({ onCatalogMutated, getRole } = {}) {
     const searchEl = $('gSearch');
     if (searchEl) searchEl.value = '';
     renderGestionView();
-    if (activeTab === 'usuarios') {
-      void loadUsuariosGestion();
-    } else if (activeTab === 'notificaciones') {
-      void loadNotificacionesGestion({ resetPage: true });
-      if (isSuperadminActor()) {
-        void loadNotificationTargetsGestion();
-      }
-    } else if (activeTab === 'remitidos') {
-      void loadRemitidosGestion();
-    } else if (activeTab === 'ordenes-sae') {
-      void loadOrdenesSaeGestion();
-    } else if (activeTab === 'sistema') {
-      void loadSistemaIntegrations();
-      void loadSistemaTeardownStatus();
-    }
+    void loadActiveGestionTabData({ force: false });
+  });
+
+  $('btnGestionRefresh')?.addEventListener('click', () => {
+    void loadActiveGestionTabData({ force: true });
   });
 
   $('gSearch')?.addEventListener('input', () => {

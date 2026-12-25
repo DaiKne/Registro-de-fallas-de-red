@@ -1,5 +1,6 @@
 import { HttpError } from './errors.js';
 import { nowCaracasSql } from './mappers.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 import {
   filterNocScopedOrders,
   sortNocOrdersNewestFirst,
@@ -170,42 +171,43 @@ export async function upsertPushSubscription(
   userAgent = '',
   { userId = null, role = 'noc', authenticated = false } = {}
 ) {
-  await ensurePushTables(db);
   const { endpoint, p256dh, auth } = validatePushSubscriptionInput(body);
   const normalizedRole = normalizePushRole(role);
   const normalizedUserId = normalizePushUserId(userId);
 
-  if (!authenticated && normalizedUserId === null) {
-    const existing = await db
-      .prepare('SELECT role FROM push_subscriptions WHERE endpoint = ? LIMIT 1')
-      .bind(endpoint)
-      .first();
-    if (existing && String(existing.role ?? '').trim().toLowerCase() === 'tecnico') {
-      throw new HttpError(
-        401,
-        'Autenticación requerida para actualizar esta suscripción',
-        'UNAUTHORIZED'
-      );
+  await withEnsuredSchema(db, ensurePushTables, async () => {
+    if (!authenticated && normalizedUserId === null) {
+      const existing = await db
+        .prepare('SELECT role FROM push_subscriptions WHERE endpoint = ? LIMIT 1')
+        .bind(endpoint)
+        .first();
+      if (existing && String(existing.role ?? '').trim().toLowerCase() === 'tecnico') {
+        throw new HttpError(
+          401,
+          'Autenticación requerida para actualizar esta suscripción',
+          'UNAUTHORIZED'
+        );
+      }
     }
-  }
 
-  const cleanUa = String(userAgent ?? '').trim().slice(0, 500) || null;
-  const now = nowCaracasSql();
+    const cleanUa = String(userAgent ?? '').trim().slice(0, 500) || null;
+    const now = nowCaracasSql();
 
-  await db
-    .prepare(
-      'INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, user_id, role, created_at, updated_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
-        'ON CONFLICT(endpoint) DO UPDATE SET ' +
-        'p256dh = excluded.p256dh, ' +
-        'auth = excluded.auth, ' +
-        'user_agent = excluded.user_agent, ' +
-        'user_id = excluded.user_id, ' +
-        'role = excluded.role, ' +
-        'updated_at = excluded.updated_at'
-    )
-    .bind(endpoint, p256dh, auth, cleanUa, normalizedUserId, normalizedRole, now, now)
-    .run();
+    await db
+      .prepare(
+        'INSERT INTO push_subscriptions (endpoint, p256dh, auth, user_agent, user_id, role, created_at, updated_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?) ' +
+          'ON CONFLICT(endpoint) DO UPDATE SET ' +
+          'p256dh = excluded.p256dh, ' +
+          'auth = excluded.auth, ' +
+          'user_agent = excluded.user_agent, ' +
+          'user_id = excluded.user_id, ' +
+          'role = excluded.role, ' +
+          'updated_at = excluded.updated_at'
+      )
+      .bind(endpoint, p256dh, auth, cleanUa, normalizedUserId, normalizedRole, now, now)
+      .run();
+  });
 
   return {
     subscribed: true,
@@ -216,16 +218,14 @@ export async function upsertPushSubscription(
 }
 
 export async function deletePushSubscription(db, endpoint) {
-  await ensurePushTables(db);
   const cleanEndpoint = typeof endpoint === 'string' ? endpoint.trim() : '';
   if (!cleanEndpoint) {
     throw new HttpError(400, 'El endpoint de suscripción es obligatorio', 'INVALID_PUSH_SUBSCRIPTION');
   }
 
-  const res = await db
-    .prepare('DELETE FROM push_subscriptions WHERE endpoint = ?')
-    .bind(cleanEndpoint)
-    .run();
+  const res = await withEnsuredSchema(db, ensurePushTables, () =>
+    db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').bind(cleanEndpoint).run()
+  );
 
   return {
     unsubscribed: true,
@@ -237,7 +237,6 @@ export async function listPushSubscriptions(
   db,
   { role = null, userId = null, userIds = null } = {}
 ) {
-  await ensurePushTables(db);
   const whereClauses = [];
   const params = [];
 
@@ -275,10 +274,12 @@ export async function listPushSubscriptions(
   }
 
   const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
-  const stmt = db.prepare(
-    `SELECT endpoint, p256dh, auth FROM push_subscriptions${whereSql} ORDER BY id ASC`
-  );
-  const res = params.length > 0 ? await stmt.bind(...params).all() : await stmt.all();
+  const res = await withEnsuredSchema(db, ensurePushTables, () => {
+    const stmt = db.prepare(
+      `SELECT endpoint, p256dh, auth FROM push_subscriptions${whereSql} ORDER BY id ASC`
+    );
+    return params.length > 0 ? stmt.bind(...params).all() : stmt.all();
+  });
 
   const rows = Array.isArray(res?.results) ? res.results : [];
   return rows.map((row) => ({
@@ -660,15 +661,13 @@ export async function processNewNocOrdersForPush(
   rawOrders,
   { fetchImpl = globalThis.fetch } = {}
 ) {
-  await ensurePushTables(db);
-
   const scopedOrders = sortNocOrdersNewestFirst(filterNocScopedOrders(rawOrders));
   const currentKeys = scopedOrders.map(getOrderKey).filter(Boolean);
   const now = nowCaracasSql();
 
-  const row = await db
-    .prepare('SELECT seen_ids_json FROM push_noc_state WHERE id = 1 LIMIT 1')
-    .first();
+  const row = await withEnsuredSchema(db, ensurePushTables, () =>
+    db.prepare('SELECT seen_ids_json FROM push_noc_state WHERE id = 1 LIMIT 1').first()
+  );
 
   if (!row) {
     const initialIds = Array.from(new Set(currentKeys)).slice(0, MAX_SEEN_NOC_IDS);
@@ -805,12 +804,11 @@ export async function processAdminOltStatusChangesForPush(
   snapshot,
   { fetchImpl = globalThis.fetch } = {}
 ) {
-  await ensurePushTables(db);
   const now = nowCaracasSql();
 
-  const row = await db
-    .prepare('SELECT states_json FROM push_adminolt_state WHERE id = 1 LIMIT 1')
-    .first();
+  const row = await withEnsuredSchema(db, ensurePushTables, () =>
+    db.prepare('SELECT states_json FROM push_adminolt_state WHERE id = 1 LIMIT 1').first()
+  );
 
   if (!row) {
     const baselineMap = buildAdminOltStateMap(snapshot);
@@ -979,12 +977,11 @@ export async function processSmartOltStatusChangesForPush(
     return { seeded: false, changesCount: 0, sent: 0 };
   }
 
-  await ensurePushTables(db);
   const now = nowCaracasSql();
 
-  const row = await db
-    .prepare('SELECT states_json FROM push_smartolt_state WHERE id = 1 LIMIT 1')
-    .first();
+  const row = await withEnsuredSchema(db, ensurePushTables, () =>
+    db.prepare('SELECT states_json FROM push_smartolt_state WHERE id = 1 LIMIT 1').first()
+  );
 
   const rawStatesJson = typeof row?.states_json === 'string' ? row.states_json.trim() : '';
   let prevMap = null;

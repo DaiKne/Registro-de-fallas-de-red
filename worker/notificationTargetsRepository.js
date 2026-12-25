@@ -5,6 +5,7 @@
 
 import { HttpError } from './errors.js';
 import { nowCaracasSql } from './mappers.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 import { getAdminOltSnapshot } from './adminOltRepository.js';
 import { getSmartOltSnapshot } from './smartOltRepository.js';
 import { MONITORED_HUB_ONUS, isExcludedOltName } from '../js/domain/adminOlt.js';
@@ -131,14 +132,14 @@ export async function getMutedNotificationKeysBySource(db) {
     return { adminolt: [], smartolt: [] };
   }
 
-  await ensureNotificationTargetsTable(db);
-
-  const res = await db
-    .prepare(
-      'SELECT source, item_key FROM system_notification_targets ' +
-        'WHERE enabled = 0 ORDER BY source ASC, item_key ASC'
-    )
-    .all();
+  const res = await withEnsuredSchema(db, ensureNotificationTargetsTable, () =>
+    db
+      .prepare(
+        'SELECT source, item_key FROM system_notification_targets ' +
+          'WHERE enabled = 0 ORDER BY source ASC, item_key ASC'
+      )
+      .all()
+  );
 
   const grouped = { adminolt: [], smartolt: [] };
   for (const row of Array.isArray(res?.results) ? res.results : []) {
@@ -167,15 +168,15 @@ export async function getMutedNotificationKeys(db, source) {
     return [];
   }
 
-  await ensureNotificationTargetsTable(db);
-
-  const res = await db
-    .prepare(
-      'SELECT item_key FROM system_notification_targets ' +
-        'WHERE source = ? AND enabled = 0 ORDER BY item_key ASC'
-    )
-    .bind(normalizedSource)
-    .all();
+  const res = await withEnsuredSchema(db, ensureNotificationTargetsTable, () =>
+    db
+      .prepare(
+        'SELECT item_key FROM system_notification_targets ' +
+          'WHERE source = ? AND enabled = 0 ORDER BY item_key ASC'
+      )
+      .bind(normalizedSource)
+      .all()
+  );
 
   return (Array.isArray(res?.results) ? res.results : [])
     .map((row) => clean(row?.item_key))
@@ -317,13 +318,14 @@ export async function listNotificationTargets(db) {
     }
 
     // Overlay persisted preferences
-    await ensureNotificationTargetsTable(db);
-    const persistedRes = await db
-      .prepare(
-        'SELECT source, item_key, kind, display_name, enabled, updated_at, updated_by_nombre ' +
-          'FROM system_notification_targets'
-      )
-      .all();
+    const persistedRes = await withEnsuredSchema(db, ensureNotificationTargetsTable, () =>
+      db
+        .prepare(
+          'SELECT source, item_key, kind, display_name, enabled, updated_at, updated_by_nombre ' +
+            'FROM system_notification_targets'
+        )
+        .all()
+    );
 
     for (const row of Array.isArray(persistedRes?.results) ? persistedRes.results : []) {
       const source = normalizeNotificationTargetSource(row?.source);
@@ -480,7 +482,6 @@ export async function updateNotificationTargets(db, payload, actor = null) {
   }
 
   const targets = parseUpdateTargetList(payload);
-  await ensureNotificationTargetsTable(db);
 
   const updatedAt = nowCaracasSql();
   const rawUserId = Number(actor?.userId ?? actor?.id);
@@ -502,28 +503,30 @@ export async function updateNotificationTargets(db, payload, actor = null) {
     'updated_by_user_id = excluded.updated_by_user_id, ' +
     'updated_by_nombre = excluded.updated_by_nombre';
 
-  const statements = targets.map((t) =>
-    db
-      .prepare(sql)
-      .bind(
-        t.source,
-        t.itemKey,
-        t.kind,
-        t.displayName,
-        t.enabled ? 1 : 0,
-        updatedAt,
-        updatedByUserId,
-        updatedByNombre
-      )
-  );
+  await withEnsuredSchema(db, ensureNotificationTargetsTable, async () => {
+    const statements = targets.map((t) =>
+      db
+        .prepare(sql)
+        .bind(
+          t.source,
+          t.itemKey,
+          t.kind,
+          t.displayName,
+          t.enabled ? 1 : 0,
+          updatedAt,
+          updatedByUserId,
+          updatedByNombre
+        )
+    );
 
-  if (typeof db.batch === 'function' && statements.length > 1) {
-    await db.batch(statements);
-  } else {
-    for (const stmt of statements) {
-      await stmt.run();
+    if (typeof db.batch === 'function' && statements.length > 1) {
+      await db.batch(statements);
+    } else {
+      for (const stmt of statements) {
+        await stmt.run();
+      }
     }
-  }
+  });
 
   return listNotificationTargets(db);
 }

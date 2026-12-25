@@ -438,6 +438,89 @@ describe('notificacionesGestion UI module', () => {
     assert.equal(parsed.notificaciones.length, 60);
   });
 
+  it('exports full filtered set as Excel (.xlsx) with limit=1000 and XLSX MIME type', async () => {
+    const calls = [];
+    const downloads = [];
+    initNotificacionesGestion({
+      getRole: () => AUTH_ROLES.ADMIN,
+      fetchNotificacionesImpl: async (_base, params) => {
+        calls.push(params);
+        if (params.limit === 1000) {
+          return {
+            ok: true,
+            data: [
+              {
+                id: 1,
+                createdAt: '2026-12-19 09:00:00',
+                categoria: 'operaciones',
+                destinoRol: 'noc',
+                tipo: 'operaciones_recibida',
+                titulo: 'Orden recibida',
+                mensaje: 'Confirmada por Técnico A',
+                actorNombre: 'Técnico A',
+                correlativo: '000001',
+                derivacionId: 5,
+                payload: { derivacionId: 5 },
+              },
+            ],
+            maxId: 1,
+            total: 1,
+            page: 1,
+            limit: 1000,
+            totalPages: 1,
+            hasMore: false,
+          };
+        }
+        return {
+          ok: true,
+          data: [],
+          maxId: 0,
+          total: 0,
+          page: 1,
+          limit: 25,
+          totalPages: 1,
+          hasMore: false,
+        };
+      },
+      downloadImpl: (content, filename, mimeType) => {
+        downloads.push({ content, filename, mimeType });
+      },
+    });
+
+    await loadNotificacionesGestion({ resetPage: true });
+    elements.get('gList').dispatchEvent('change', {
+      target: makeTarget({ notifFilter: 'categoria' }, 'operaciones'),
+    });
+    await new Promise((r) => setImmediate(r));
+
+    elements.get('gList').dispatchEvent('change', {
+      target: makeTarget({ notifFilter: 'destino' }, 'noc'),
+    });
+    await new Promise((r) => setImmediate(r));
+
+    elements.get('gList').dispatchEvent('click', {
+      target: makeTarget({ notifAction: 'export-excel' }),
+    });
+    await new Promise((r) => setImmediate(r));
+
+    const exportCall = calls.find((c) => c.limit === 1000);
+    assert.ok(exportCall);
+    assert.equal(exportCall.categoria, 'operaciones');
+    assert.equal(exportCall.destino, 'noc');
+    assert.equal(exportCall.page, 1);
+    assert.equal(downloads.length, 1);
+    assert.equal(downloads[0].filename, 'notificaciones_noc_operaciones.xlsx');
+    assert.equal(
+      downloads[0].mimeType,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    );
+    assert.ok(downloads[0].content instanceof Uint8Array);
+    assert.equal(downloads[0].content[0], 0x50);
+    assert.equal(downloads[0].content[1], 0x4b);
+    assert.equal(downloads[0].content[2], 0x03);
+    assert.equal(downloads[0].content[3], 0x04);
+  });
+
   it('cancels in-flight export download and toast after resetNotificacionesGestionState (requestEpoch guard)', async () => {
     let resolveExport = null;
     const downloads = [];

@@ -113,6 +113,11 @@ export function createD1Mock({ applyMigrations = true, applySeeds = true } = {})
       'utf8'
     );
     sqlite.exec(derivNotifSql);
+    const notifCatIdxSql = fs.readFileSync(
+      path.join(rootDir, 'migrations', '0015_notificaciones_destino_categoria_idx.sql'),
+      'utf8'
+    );
+    sqlite.exec(notifCatIdxSql);
   }
   if (applySeeds) {
     const seedSql = fs.readFileSync(path.join(rootDir, 'migrations', '0002_seed_catalogs.sql'), 'utf8');

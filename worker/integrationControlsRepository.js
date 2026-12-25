@@ -4,6 +4,7 @@
 
 import { HttpError } from './errors.js';
 import { nowCaracasSql } from './mappers.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 
 export const INTEGRATION_SERVICE_KEYS = Object.freeze(['saeplus', 'smartolt', 'adminolt']);
 
@@ -82,13 +83,13 @@ export async function getIntegrationControls(db) {
     return buildControlsResponse([]);
   }
 
-  await ensureIntegrationControlsTable(db);
-
-  const res = await db
-    .prepare(
-      'SELECT service_key, enabled, updated_at, updated_by_nombre FROM system_integration_controls'
-    )
-    .all();
+  const res = await withEnsuredSchema(db, ensureIntegrationControlsTable, () =>
+    db
+      .prepare(
+        'SELECT service_key, enabled, updated_at, updated_by_nombre FROM system_integration_controls'
+      )
+      .all()
+  );
 
   return buildControlsResponse(Array.isArray(res?.results) ? res.results : []);
 }
@@ -103,15 +104,15 @@ export async function isIntegrationEnabled(db, serviceKey) {
     return createDefaultEntry();
   }
 
-  await ensureIntegrationControlsTable(db);
-
-  const row = await db
-    .prepare(
-      'SELECT service_key, enabled, updated_at, updated_by_nombre ' +
-        'FROM system_integration_controls WHERE service_key = ? LIMIT 1'
-    )
-    .bind(key)
-    .first();
+  const row = await withEnsuredSchema(db, ensureIntegrationControlsTable, () =>
+    db
+      .prepare(
+        'SELECT service_key, enabled, updated_at, updated_by_nombre ' +
+          'FROM system_integration_controls WHERE service_key = ? LIMIT 1'
+      )
+      .bind(key)
+      .first()
+  );
 
   if (!row) {
     return createDefaultEntry();
@@ -201,7 +202,6 @@ export async function updateIntegrationControls(db, payload, actor = null) {
   }
 
   const updates = parseUpdateTargets(payload);
-  await ensureIntegrationControlsTable(db);
 
   const updatedAt = nowCaracasSql();
   const rawUserId = Number(actor?.userId ?? actor?.id);
@@ -221,17 +221,19 @@ export async function updateIntegrationControls(db, payload, actor = null) {
     'updated_by_user_id = excluded.updated_by_user_id, ' +
     'updated_by_nombre = excluded.updated_by_nombre';
 
-  const statements = Array.from(updates.entries()).map(([serviceKey, enabled]) =>
-    db.prepare(sql).bind(serviceKey, enabled ? 1 : 0, updatedAt, updatedByUserId, updatedByNombre)
-  );
+  await withEnsuredSchema(db, ensureIntegrationControlsTable, async () => {
+    const statements = Array.from(updates.entries()).map(([serviceKey, enabled]) =>
+      db.prepare(sql).bind(serviceKey, enabled ? 1 : 0, updatedAt, updatedByUserId, updatedByNombre)
+    );
 
-  if (typeof db.batch === 'function' && statements.length > 1) {
-    await db.batch(statements);
-  } else {
-    for (const stmt of statements) {
-      await stmt.run();
+    if (typeof db.batch === 'function' && statements.length > 1) {
+      await db.batch(statements);
+    } else {
+      for (const stmt of statements) {
+        await stmt.run();
+      }
     }
-  }
+  });
 
   return getIntegrationControls(db);
 }

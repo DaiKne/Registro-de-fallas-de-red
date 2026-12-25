@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS notificaciones (
     created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_notificaciones_destino_id ON notificaciones(destino_rol, id);
+CREATE INDEX IF NOT EXISTS idx_notificaciones_destino_cat_id ON notificaciones(destino_rol, categoria, id);
 CREATE INDEX IF NOT EXISTS idx_notificaciones_tipo_created ON notificaciones(tipo, created_at);
 CREATE INDEX IF NOT EXISTS idx_notificaciones_created_at ON notificaciones(created_at);
 SQL);
@@ -74,6 +75,7 @@ CREATE TABLE IF NOT EXISTS `notificaciones` (
     `created_at` datetime NOT NULL,
     PRIMARY KEY (`id`),
     KEY `idx_notificaciones_destino_id` (`destino_rol`, `id`),
+    KEY `idx_notificaciones_destino_cat_id` (`destino_rol`, `categoria`, `id`),
     KEY `idx_notificaciones_tipo_created` (`tipo`, `created_at`),
     KEY `idx_notificaciones_created_at` (`created_at`),
     KEY `fk_notificaciones_actor` (`actor_usuario_id`),
@@ -312,6 +314,7 @@ SQL);
         }
 
         $rawSinceId = CatalogRepository::readScalarString($filters['since_id'] ?? $filters['sinceId'] ?? null, 'since_id');
+        $sinceId = 0;
         if ($rawSinceId !== '') {
             if (preg_match('/^\d+$/', $rawSinceId) !== 1) {
                 throw new HttpException(400, 'El parámetro since_id es inválido', 'INVALID_FILTER');
@@ -357,8 +360,39 @@ SQL);
             $page = (int) $rawPage;
         }
 
-        $offset = ($page - 1) * $limit;
         $whereSql = $where !== [] ? ' WHERE ' . implode(' AND ', $where) : '';
+        $isIncrementalPoll = $sinceId > 0 && $page === 1 && $month === '' && $date === '' && $q === '';
+
+        if ($isIncrementalPoll) {
+            $incSql = 'SELECT * FROM notificaciones' . $whereSql . ' ORDER BY id DESC LIMIT ' . ($limit + 1);
+            $stmt = $pdo->prepare($incSql);
+            $stmt->execute($params);
+            $rawRows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+            $hasMore = count($rawRows) > $limit;
+            if ($hasMore) {
+                $rawRows = array_slice($rawRows, 0, $limit);
+            }
+            $items = array_map([self::class, 'mapRow'], $rawRows);
+            $maxId = $sinceId;
+            foreach ($items as $item) {
+                $itemId = (int) ($item['id'] ?? 0);
+                if ($itemId > $maxId) {
+                    $maxId = $itemId;
+                }
+            }
+            $total = count($items);
+            return [
+                'data' => $items,
+                'maxId' => $maxId,
+                'total' => $total,
+                'page' => 1,
+                'limit' => $limit,
+                'totalPages' => $hasMore ? 2 : 1,
+                'hasMore' => $hasMore,
+            ];
+        }
+
+        $offset = ($page - 1) * $limit;
 
         $sql = 'SELECT * FROM notificaciones' . $whereSql . ' ORDER BY id DESC LIMIT ' . $limit . ' OFFSET ' . $offset;
         $stmt = $pdo->prepare($sql);

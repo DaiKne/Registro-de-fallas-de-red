@@ -137,10 +137,11 @@ export function applyIncrementalRows({
 } = {}) {
   const rawList = Array.isArray(data) ? data : [];
   const numericMaxId = Number(maxId) || 0;
-  const numericTotalCount = Number(totalCount) || 0;
+  const hasTotalCount = totalCount !== null && totalCount !== undefined;
+  const numericTotalCount = hasTotalCount ? Number(totalCount) || 0 : null;
   const needsFullResync =
     numericMaxId < store.lastDbId ||
-    (rawList.length === 0 && numericTotalCount !== store.rows.length);
+    (rawList.length === 0 && hasTotalCount && numericTotalCount !== store.rows.length);
 
   if (rawList.length === 0) {
     return { nuevas: [], changed: false, needsFullResync };

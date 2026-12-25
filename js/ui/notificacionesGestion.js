@@ -1,7 +1,9 @@
-import { AUTH_ROLES } from '../config.js';
+import { AUTH_ROLES, GESTION_CACHE_TTL_MS } from '../config.js';
 import {
+  XLSX_MIME_TYPE,
   buildNotificacionesExportFilename,
   buildNotificacionesJson,
+  buildNotificacionesXlsx,
 } from '../domain/export.js';
 import { escapeHtml } from '../domain/formatters.js';
 import { normalizeSearchText } from '../domain/olt.js';
@@ -70,6 +72,9 @@ let totalCount = 0;
 let currentPage = 1;
 let totalPages = 1;
 let hasMore = false;
+let hasLoaded = false;
+let lastLoadedAt = 0;
+let lastLoadedApiBase = '';
 let categoriaFilter = '';
 let destinoFilter = '';
 let monthFilter = '';
@@ -101,7 +106,31 @@ let isLoadingTargets = false;
 let isSavingTargets = false;
 let targetsError = '';
 let targetsLoaded = false;
+let lastTargetsLoadedAt = 0;
+let lastTargetsApiBase = '';
 let targetsEpoch = 0;
+
+function isNotifCacheFresh(apiBase, ttlMs = GESTION_CACHE_TTL_MS) {
+  return (
+    hasLoaded &&
+    !loadError &&
+    lastLoadedApiBase === apiBase &&
+    Date.now() - lastLoadedAt < ttlMs
+  );
+}
+
+function isTargetsCacheFresh(apiBase, ttlMs = GESTION_CACHE_TTL_MS) {
+  return (
+    targetsLoaded &&
+    !targetsError &&
+    lastTargetsApiBase === apiBase &&
+    Date.now() - lastTargetsLoadedAt < ttlMs
+  );
+}
+
+export function invalidateNotificacionesGestionCache() {
+  lastLoadedAt = 0;
+}
 
 function bindOnce(el, type, handler) {
   if (!el) return;
@@ -166,11 +195,11 @@ function getActiveSearchQuery() {
   return String($('gSearch')?.value ?? '').trim();
 }
 
-function triggerJsonDownload(content, filename) {
+function triggerJsonDownload(content, filename, mimeType = 'application/json;charset=utf-8;') {
   if (typeof Blob === 'undefined' || typeof URL === 'undefined' || !document?.createElement) {
     return;
   }
-  const blob = new Blob([content], { type: 'application/json;charset=utf-8;' });
+  const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
@@ -197,7 +226,11 @@ function buildFilterParams({ page = currentPage, limit = PAGE_SIZE, q = getActiv
 }
 
 export function syncNotificacionesGestionCountBadge(actorRole) {
-  const countText = isAdminOrSuperadmin(actorRole) ? String(totalCount) : '0';
+  const countText = isAdminOrSuperadmin(actorRole)
+    ? hasLoaded
+      ? String(totalCount)
+      : '—'
+    : '0';
   document.querySelectorAll?.('#gTabs [data-gcount]')?.forEach?.((el) => {
     if (el?.dataset?.gcount === 'notificaciones') {
       el.textContent = countText;
@@ -334,6 +367,9 @@ export function resetNotificacionesGestionState() {
   currentPage = 1;
   totalPages = 1;
   hasMore = false;
+  hasLoaded = false;
+  lastLoadedAt = 0;
+  lastLoadedApiBase = '';
   categoriaFilter = '';
   destinoFilter = '';
   monthFilter = '';
@@ -351,6 +387,8 @@ export function resetNotificacionesGestionState() {
   isSavingTargets = false;
   targetsError = '';
   targetsLoaded = false;
+  lastTargetsLoadedAt = 0;
+  lastTargetsApiBase = '';
   closeNotificacionDetailModal();
   syncNotificacionesGestionCountBadge('');
 }
@@ -389,7 +427,10 @@ function renderFilterBarHtml() {
       <button type="button" class="btn ghost btn-compact" data-notif-action="clear">
         ${renderIcon('x', 'icon-xs')}<span>Limpiar</span>
       </button>
-      <button type="button" class="btn btn-compact" data-notif-action="export"${isExporting ? ' disabled' : ''}>
+      <button type="button" class="btn btn-excel btn-compact" data-notif-action="export-excel"${isExporting ? ' disabled' : ''}>
+        ${renderIcon('file-table', 'icon-xs')}<span>${isExporting ? 'Exportando…' : 'Exportar Excel'}</span>
+      </button>
+      <button type="button" class="btn ghost btn-compact" data-notif-action="export"${isExporting ? ' disabled' : ''}>
         ${renderIcon('download', 'icon-xs')}<span>${isExporting ? 'Exportando…' : 'Exportar JSON'}</span>
       </button>
     </div>
@@ -630,8 +671,10 @@ export function setNotificacionesSubTab(nextSubTab, actorRole) {
   if (isNotificacionesTabActive()) {
     renderNotificacionesGestion(actorRole);
   }
-  if (activeSubTab === 'targets' && (!targetsLoaded || Boolean(targetsError))) {
-    void loadNotificationTargetsGestion(actorRole);
+  if (activeSubTab === 'targets') {
+    void loadNotificationTargetsGestion(actorRole, { force: false });
+  } else if (activeSubTab === 'historial') {
+    void loadNotificacionesGestion({ resetPage: false, force: false });
   }
   return true;
 }
@@ -769,13 +812,20 @@ export function renderNotificacionesGestion(actorRole) {
   listEl.innerHTML = subTabsHtml + filterBarHtml + headHtml + rowsHtml + paginationHtml;
 }
 
-export async function loadNotificationTargetsGestion(actorRole) {
+export async function loadNotificationTargetsGestion(
+  actorRole,
+  { force = true, ttlMs = GESTION_CACHE_TTL_MS } = {}
+) {
   if (!isSuperadmin(actorRole)) {
     return false;
   }
 
-  const epoch = ++targetsEpoch;
   const requestApiBase = store.apiBaseUrl;
+  if (!force && (isLoadingTargets || isTargetsCacheFresh(requestApiBase, ttlMs))) {
+    return true;
+  }
+
+  const epoch = ++targetsEpoch;
   isLoadingTargets = true;
   targetsError = '';
   if (isNotificacionesTabActive()) {
@@ -792,6 +842,8 @@ export async function loadNotificationTargetsGestion(actorRole) {
     targetsSummary =
       res?.summary && typeof res.summary === 'object' ? res.summary : computeSummaryFromItems(items);
     targetsLoaded = true;
+    lastTargetsLoadedAt = Date.now();
+    lastTargetsApiBase = requestApiBase;
     targetsError = '';
     onNotificationTargetsChangedHandler?.(res);
     return true;
@@ -838,6 +890,8 @@ async function applyNotificationTargetsUpdate(targetsPayload, successMessage, ac
     targetsSummary =
       res?.summary && typeof res.summary === 'object' ? res.summary : computeSummaryFromItems(items);
     targetsLoaded = true;
+    lastTargetsLoadedAt = Date.now();
+    lastTargetsApiBase = requestApiBase;
     targetsError = '';
     isSavingTargets = false;
     onNotificationTargetsChangedHandler?.(res);
@@ -866,15 +920,25 @@ async function applyNotificationTargetsUpdate(targetsPayload, successMessage, ac
   }
 }
 
-export async function loadNotificacionesGestion({ page = null, resetPage = false } = {}) {
+export async function loadNotificacionesGestion({
+  page = null,
+  resetPage = false,
+  force = true,
+  ttlMs = GESTION_CACHE_TTL_MS,
+} = {}) {
   if (!isAdminOrSuperadmin()) {
     syncNotificacionesGestionCountBadge();
     return false;
   }
 
+  const requestApiBase = store.apiBaseUrl;
+  if (!force && !resetPage && page === null && (isLoading || isNotifCacheFresh(requestApiBase, ttlMs))) {
+    syncNotificacionesGestionCountBadge();
+    return true;
+  }
+
   const targetPage = resetPage ? 1 : Math.max(1, Number(page ?? currentPage) || 1);
   const epoch = ++requestEpoch;
-  const requestApiBase = store.apiBaseUrl;
 
   isLoading = true;
   loadError = '';
@@ -910,6 +974,9 @@ export async function loadNotificacionesGestion({ page = null, resetPage = false
     currentPage = nextPage;
     totalPages = nextTotalPages;
     hasMore = Boolean(res?.hasMore ?? currentPage * PAGE_SIZE < totalCount);
+    hasLoaded = true;
+    lastLoadedAt = Date.now();
+    lastLoadedApiBase = requestApiBase;
     loadError = '';
     syncNotificacionesGestionCountBadge();
     return true;
@@ -933,7 +1000,7 @@ export async function loadNotificacionesGestion({ page = null, resetPage = false
   }
 }
 
-async function handleExportFilteredJson() {
+async function handleExportFiltered(format = 'json') {
   if (isExporting || !isAdminOrSuperadmin()) return;
   const epoch = requestEpoch;
   const requestApiBase = store.apiBaseUrl;
@@ -958,6 +1025,23 @@ async function handleExportFilteredJson() {
       return;
     }
 
+    if (format === 'xlsx') {
+      const xlsxBytes = buildNotificacionesXlsx(items, {
+        month: effectiveMonth,
+        date: dateFilter,
+        categoria: categoriaFilter,
+        destino: destinoFilter,
+      });
+      const filename = buildNotificacionesExportFilename('xlsx', {
+        month: effectiveMonth,
+        date: dateFilter,
+        categoria: categoriaFilter,
+      });
+      downloadFn(xlsxBytes, filename, XLSX_MIME_TYPE);
+      showToast(`Exportadas ${items.length} notificación(es) en Excel (.xlsx)`, 'download');
+      return;
+    }
+
     const json = buildNotificacionesJson(items, {
       month: effectiveMonth || null,
       date: dateFilter || null,
@@ -968,7 +1052,7 @@ async function handleExportFilteredJson() {
       date: dateFilter,
       categoria: categoriaFilter,
     });
-    downloadFn(json, filename);
+    downloadFn(json, filename, 'application/json;charset=utf-8;');
     showToast(`Exportadas ${items.length} notificación(es) en JSON`, 'download');
   } catch (err) {
     if (epoch !== requestEpoch) {
@@ -1158,7 +1242,9 @@ function bindListeners() {
       if (searchEl) searchEl.value = '';
       void loadNotificacionesGestion({ resetPage: true });
     } else if (action === 'export') {
-      void handleExportFilteredJson();
+      void handleExportFiltered('json');
+    } else if (action === 'export-excel') {
+      void handleExportFiltered('xlsx');
     }
   });
 

@@ -100,6 +100,46 @@ export function applyCorsHeaders(headers, corsOrigin) {
   }
 }
 
+const D1_QUOTA_ERROR_RE =
+  /D1_ERROR.*(exceeded.*limit|daily.*row.*(read|write).*limit|quota)|exceeded D1'?s .*limit/i;
+const D1_UNAVAILABLE_ERROR_RE =
+  /D1_ERROR.*(overloaded|database is locked|SQLITE_BUSY|network connection lost|reset because its code was updated|temporarily unavailable)/i;
+
+/**
+ * Maps known Cloudflare D1 quota or transient availability errors to HTTP 503 HttpError.
+ */
+export function classifyDatabaseError(err) {
+  if (!err) return null;
+  const messages = [];
+  if (typeof err === 'string') {
+    messages.push(err);
+  } else {
+    if (typeof err.message === 'string') messages.push(err.message);
+    if (err.cause && typeof err.cause.message === 'string') messages.push(err.cause.message);
+    if (messages.length === 0) messages.push(String(err));
+  }
+
+  if (messages.some((msg) => D1_QUOTA_ERROR_RE.test(msg))) {
+    return new HttpError(
+      503,
+      'Límite diario de consultas de la base de datos alcanzado. Intenta nuevamente más tarde.',
+      'D1_QUOTA_EXCEEDED',
+      { retryable: true }
+    );
+  }
+
+  if (messages.some((msg) => D1_UNAVAILABLE_ERROR_RE.test(msg))) {
+    return new HttpError(
+      503,
+      'Base de datos temporalmente ocupada. Intenta nuevamente en unos segundos.',
+      'D1_UNAVAILABLE',
+      { retryable: true }
+    );
+  }
+
+  return null;
+}
+
 export function jsonResponse(body, { status = 200, corsOrigin = null } = {}) {
   const headers = new Headers({
     'Cache-Control': 'no-store, no-cache, must-revalidate',

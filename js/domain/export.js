@@ -1896,6 +1896,441 @@ export function buildOrdenesSaeXlsx(
   return wb.toUint8Array();
 }
 
+const NOTIFICACIONES_CATEGORIA_LABELS = Object.freeze({
+  operaciones: 'Operaciones',
+  derivacion: 'Derivaciones',
+  sae: 'SAE',
+  adminolt: 'AdminOLT',
+  smartolt: 'SmartOLT',
+  registro: 'Registros',
+});
+
+const NOTIFICACIONES_DESTINO_LABELS = Object.freeze({
+  noc: 'NOC',
+  tecnico: 'Operaciones',
+});
+
+function formatNotificacionCategoria(cat) {
+  const key = String(cat ?? '').trim().toLowerCase();
+  if (!key) return 'General';
+  return NOTIFICACIONES_CATEGORIA_LABELS[key] || String(cat).trim();
+}
+
+function formatNotificacionDestino(dest) {
+  const key = String(dest ?? '').trim().toLowerCase();
+  if (!key) return '—';
+  return NOTIFICACIONES_DESTINO_LABELS[key] || String(dest).trim();
+}
+
+function formatNotificacionPayload(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return '';
+  }
+  if (Object.keys(payload).length === 0) {
+    return '';
+  }
+  let raw = '';
+  try {
+    raw = JSON.stringify(payload);
+  } catch {
+    return '';
+  }
+  if (raw.length > 32000) {
+    return `${raw.slice(0, 31999)}…`;
+  }
+  return raw;
+}
+
+export const NOTIFICACIONES_EXPORT_COLUMNS = [
+  { key: 'id', label: 'ID' },
+  { key: 'createdAt', label: 'Fecha y Hora' },
+  {
+    key: 'categoria',
+    label: 'Categoría',
+    getValue: (n) => formatNotificacionCategoria(n?.categoria),
+  },
+  {
+    key: 'destinoRol',
+    label: 'Destino',
+    getValue: (n) => formatNotificacionDestino(n?.destinoRol),
+  },
+  { key: 'tipo', label: 'Tipo' },
+  { key: 'titulo', label: 'Título' },
+  { key: 'mensaje', label: 'Mensaje' },
+  {
+    key: 'actorNombre',
+    label: 'Actor',
+    getValue: (n) => String(n?.actorNombre || '').trim() || 'Sistema',
+  },
+  { key: 'correlativo', label: 'Correlativo' },
+  { key: 'derivacionId', label: 'ID Derivación' },
+  {
+    key: 'payload',
+    label: 'Payload JSON',
+    getValue: (n) => formatNotificacionPayload(n?.payload),
+  },
+];
+
+const NOTIFICACIONES_COL_BOUNDS = {
+  id: { min: 8, max: 12 },
+  createdAt: { min: 19, max: 22 },
+  categoria: { min: 14, max: 18 },
+  destinoRol: { min: 13, max: 16 },
+  tipo: { min: 18, max: 28 },
+  titulo: { min: 24, max: 40 },
+  mensaje: { min: 28, max: 52 },
+  actorNombre: { min: 16, max: 26 },
+  correlativo: { min: 13, max: 18 },
+  derivacionId: { min: 13, max: 16 },
+  payload: { min: 28, max: 54 },
+};
+
+const NOTIFICACIONES_CENTERED_KEYS = new Set(['createdAt', 'correlativo']);
+const NOTIFICACIONES_WRAPPED_KEYS = new Set(['titulo', 'mensaje', 'payload']);
+
+function getNotificacionCategoriaPillStyle(theme, categoria) {
+  const key = String(categoria ?? '').trim().toLowerCase();
+  if (key === 'operaciones') return theme.pills.ACTUALIZACION;
+  if (key === 'derivacion') return theme.pills.INICIO;
+  if (key === 'sae') return theme.pills.FINALIZACION;
+  if (key === 'adminolt') return theme.pills.NOCTURNO;
+  if (key === 'smartolt') return theme.pills.DIURNO;
+  return theme.pills.DEFAULT_PILL;
+}
+
+function getNotificacionDestinoPillStyle(theme, destinoRol) {
+  const key = String(destinoRol ?? '').trim().toLowerCase();
+  if (key === 'noc') return theme.pills.ACTUALIZACION;
+  if (key === 'tecnico') return theme.pills.INICIO;
+  return null;
+}
+
+/**
+ * Builds an executive, multi-sheet styled .xlsx workbook for persisted notifications.
+ */
+export function buildNotificacionesXlsx(
+  items = [],
+  { month = '', date = '', categoria = '', destino = '', generatedAt = new Date() } = {}
+) {
+  const safeItems = Array.isArray(items) ? items : [];
+  const wb = createWorkbook({
+    title: 'NOC Wave - Historial de Notificaciones',
+    subject: 'Historial de notificaciones NOC',
+    createdAt: generatedAt,
+  });
+  const theme = createWorkbookTheme(wb);
+
+  const filterParts = [];
+  if (date) filterParts.push(`Fecha: ${date}`);
+  else if (month) filterParts.push(`Mes: ${formatMonthLabel(month)}`);
+  if (categoria) filterParts.push(`Categoría: ${formatNotificacionCategoria(categoria)}`);
+  if (destino) filterParts.push(`Destino: ${formatNotificacionDestino(destino)}`);
+  const filterLabel = filterParts.length > 0 ? filterParts.join(' · ') : 'Todas las notificaciones';
+  const subtitleText = `Filtro: ${filterLabel}  |  Generado: ${formatGeneratedTimestamp(generatedAt)}`;
+
+  // --- Sheet 1: Notificaciones ---
+  const sheet = wb.addSheet('Notificaciones', {
+    tabColor: EXCEL_PALETTE.navy,
+    orientation: 'landscape',
+    freezeRows: 7,
+    printTitleRows: [7, 7],
+  });
+
+  const totalCols = NOTIFICACIONES_EXPORT_COLUMNS.length;
+  sheet.setRowHeight(1, 34);
+  sheet.setCell(1, 1, 'NOC WAVE  ·  HISTORIAL DE NOTIFICACIONES', {
+    style: theme.bannerTitle,
+  });
+  sheet.merge(1, 1, 1, totalCols, theme.bannerTitle);
+
+  sheet.setRowHeight(2, 22);
+  sheet.setCell(2, 1, subtitleText, { style: theme.bannerSubtitle });
+  sheet.merge(2, 1, 2, totalCols, theme.bannerSubtitle);
+
+  sheet.setRowHeight(3, 8);
+  sheet.setRowHeight(6, 8);
+
+  const totalCount = safeItems.length;
+  let nocCount = 0;
+  let operacionesDestCount = 0;
+  let withDerivacionCount = 0;
+  const distinctCategories = new Set();
+
+  for (const item of safeItems) {
+    const destKey = String(item?.destinoRol ?? '').trim().toLowerCase();
+    if (destKey === 'noc') nocCount += 1;
+    else if (destKey === 'tecnico') operacionesDestCount += 1;
+
+    const derivNum = parseOptionalNumber(item?.derivacionId);
+    if (derivNum !== null && derivNum > 0) {
+      withDerivacionCount += 1;
+    }
+
+    const catLabel = formatNotificacionCategoria(item?.categoria);
+    if (catLabel) distinctCategories.add(catLabel);
+  }
+  const distinctCategoriesCount = distinctCategories.size;
+
+  const dataStartRow = 8;
+  const dataEndRow = totalCount > 0 ? dataStartRow + totalCount - 1 : dataStartRow;
+  const hasData = totalCount > 0;
+
+  renderKpiStrip(sheet, [
+    {
+      startCol: 1,
+      endCol: 2,
+      label: 'TOTAL NOTIFICACIONES',
+      value: totalCount,
+      formula: hasData ? `COUNTA(A${dataStartRow}:A${dataEndRow})` : undefined,
+      styles: theme.kpi.navy,
+    },
+    {
+      startCol: 3,
+      endCol: 4,
+      label: 'DESTINO NOC',
+      value: nocCount,
+      formula: hasData ? `COUNTIF(D${dataStartRow}:D${dataEndRow},"NOC")` : undefined,
+      styles: theme.kpi.blue,
+    },
+    {
+      startCol: 5,
+      endCol: 6,
+      label: 'DESTINO OPERACIONES',
+      value: operacionesDestCount,
+      formula: hasData ? `COUNTIF(D${dataStartRow}:D${dataEndRow},"Operaciones")` : undefined,
+      styles: theme.kpi.amber,
+    },
+    {
+      startCol: 7,
+      endCol: 8,
+      label: 'CON DERIVACIÓN',
+      value: withDerivacionCount,
+      formula: hasData ? `COUNT(J${dataStartRow}:J${dataEndRow})` : undefined,
+      styles: theme.kpi.green,
+    },
+    {
+      startCol: 9,
+      endCol: 11,
+      label: 'CATEGORÍAS ACTIVAS',
+      value: distinctCategoriesCount,
+      styles: theme.kpi.navy,
+    },
+  ]);
+
+  const headerRow = 7;
+  sheet.setRowHeight(headerRow, 30);
+  const colSamples = NOTIFICACIONES_EXPORT_COLUMNS.map((col) => [col.label]);
+  NOTIFICACIONES_EXPORT_COLUMNS.forEach((col, idx) => {
+    sheet.setCell(headerRow, idx + 1, col.label, { style: theme.tableHeader });
+  });
+
+  safeItems.forEach((item) => {
+    NOTIFICACIONES_EXPORT_COLUMNS.forEach((col, idx) => {
+      const val = col.getValue ? col.getValue(item) : (item?.[col.key] ?? '');
+      if (val !== null && val !== undefined && val !== '') {
+        colSamples[idx].push(String(val));
+      }
+    });
+  });
+
+  const colWidths = NOTIFICACIONES_EXPORT_COLUMNS.map((col, idx) => {
+    const bounds = NOTIFICACIONES_COL_BOUNDS[col.key] || { min: 12, max: 36 };
+    return computeColumnWidth(colSamples[idx], { ...bounds, padding: 3 });
+  });
+  sheet.setColumns(colWidths);
+
+  safeItems.forEach((item, rIdx) => {
+    const excelRow = dataStartRow + rIdx;
+    const zebra = rIdx % 2 === 0 ? theme.rowEven : theme.rowOdd;
+    const wrappedCells = [];
+
+    NOTIFICACIONES_EXPORT_COLUMNS.forEach((col, cIdx) => {
+      const colNum = cIdx + 1;
+      const rawVal = col.getValue ? col.getValue(item) : (item?.[col.key] ?? '');
+
+      if (col.key === 'id') {
+        const num = parseOptionalNumber(rawVal);
+        if (num !== null) {
+          sheet.setCell(excelRow, colNum, num, { style: zebra.boldCenter, type: 'n' });
+        } else {
+          sheet.setCell(excelRow, colNum, rawVal ?? '', { style: zebra.boldCenter });
+        }
+        return;
+      }
+
+      if (col.key === 'categoria') {
+        const pillStyle = getNotificacionCategoriaPillStyle(theme, item?.categoria);
+        sheet.setCell(excelRow, colNum, rawVal, { style: pillStyle });
+        return;
+      }
+
+      if (col.key === 'destinoRol') {
+        const pillStyle = getNotificacionDestinoPillStyle(theme, item?.destinoRol) || zebra.center;
+        sheet.setCell(excelRow, colNum, rawVal, { style: pillStyle });
+        return;
+      }
+
+      if (col.key === 'derivacionId') {
+        const num = parseOptionalNumber(rawVal);
+        if (num !== null && num > 0) {
+          sheet.setCell(excelRow, colNum, num, { style: zebra.numberCenter, type: 'n' });
+        } else {
+          sheet.setCell(excelRow, colNum, '', { style: zebra.center });
+        }
+        return;
+      }
+
+      if (NOTIFICACIONES_WRAPPED_KEYS.has(col.key)) {
+        const text = rawVal ?? '';
+        sheet.setCell(excelRow, colNum, text, { style: zebra.wrap });
+        if (text !== '') {
+          wrappedCells.push({ text: String(text), width: colWidths[cIdx] });
+        }
+        return;
+      }
+
+      const style = NOTIFICACIONES_CENTERED_KEYS.has(col.key) ? zebra.center : zebra.left;
+      sheet.setCell(excelRow, colNum, rawVal ?? '', { style });
+    });
+
+    sheet.setRowHeight(
+      excelRow,
+      estimateWrappedRowHeight(wrappedCells, { baseHeight: 22, maxHeight: 160 })
+    );
+  });
+
+  const footerRow = dataStartRow + totalCount;
+  sheet.setRowHeight(footerRow, 26);
+  for (let c = 1; c <= totalCols; c++) {
+    if (c === 1) {
+      sheet.setCell(footerRow, c, 'TOTALES', { style: theme.footer.left });
+    } else if (c === 2) {
+      sheet.setCell(footerRow, c, totalCount, {
+        style: theme.footer.center,
+        formula: hasData ? `COUNTA(A${dataStartRow}:A${dataEndRow})` : undefined,
+        type: hasData ? undefined : 'n',
+      });
+    } else {
+      sheet.setCell(footerRow, c, '', { style: theme.footer.left });
+    }
+  }
+
+  sheet.setAutoFilter(headerRow, 1, Math.max(headerRow, dataStartRow + totalCount - 1), totalCols);
+
+  // --- Sheet 2: Resumen ---
+  const summarySheet = wb.addSheet('Resumen', {
+    tabColor: EXCEL_PALETTE.slate,
+    showGridLines: false,
+    orientation: 'portrait',
+  });
+
+  summarySheet.setRowHeight(1, 32);
+  summarySheet.setCell(1, 1, 'NOC WAVE  ·  RESUMEN DE NOTIFICACIONES', {
+    style: theme.bannerTitle,
+  });
+  summarySheet.merge(1, 1, 1, 3, theme.bannerTitle);
+
+  summarySheet.setRowHeight(2, 20);
+  summarySheet.setCell(2, 1, subtitleText, { style: theme.bannerSubtitle });
+  summarySheet.merge(2, 1, 2, 3, theme.bannerSubtitle);
+  summarySheet.setRowHeight(3, 10);
+
+  const summaryColSamples = [[], [], []];
+  const byCategoria = new Map();
+  const byDestino = new Map();
+  const byActor = new Map();
+
+  for (const item of safeItems) {
+    const catLabel = formatNotificacionCategoria(item?.categoria);
+    byCategoria.set(catLabel, (byCategoria.get(catLabel) || 0) + 1);
+
+    const destLabel = formatNotificacionDestino(item?.destinoRol);
+    byDestino.set(destLabel, (byDestino.get(destLabel) || 0) + 1);
+
+    const actorLabel = String(item?.actorNombre || '').trim() || 'Sistema';
+    byActor.set(actorLabel, (byActor.get(actorLabel) || 0) + 1);
+  }
+
+  const toSortedCounts = (map) =>
+    Array.from(map.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'es'));
+
+  const buildCountRows = (entries) =>
+    entries.map((entry) => ({
+      cells: [
+        { value: entry.name, kind: 'left' },
+        { value: entry.count, kind: 'number' },
+        { value: totalCount > 0 ? entry.count / totalCount : 0, kind: 'percent' },
+      ],
+    }));
+
+  const catEntries = toSortedCounts(byCategoria);
+  const catDataStart = 6;
+  const catTotalRow = catDataStart + catEntries.length;
+  let nextRow = renderSummarySection(summarySheet, theme, 4, {
+    title: 'DISTRIBUCIÓN POR CATEGORÍA',
+    headers: ['Categoría', 'Cantidad', '% del Total'],
+    colWidthsTracker: summaryColSamples,
+    rows: buildCountRows(catEntries),
+    totalRow: [
+      { value: 'TOTAL', kind: 'left' },
+      {
+        value: totalCount,
+        kind: 'number',
+        formula: catEntries.length ? `SUM(B${catDataStart}:B${catTotalRow - 1})` : undefined,
+      },
+      { value: totalCount > 0 ? 1 : 0, kind: 'percent' },
+    ],
+  });
+
+  const destEntries = toSortedCounts(byDestino);
+  const destDataStart = nextRow + 2;
+  const destTotalRow = destDataStart + destEntries.length;
+  nextRow = renderSummarySection(summarySheet, theme, nextRow, {
+    title: 'DISTRIBUCIÓN POR DESTINO',
+    headers: ['Destino', 'Cantidad', '% del Total'],
+    colWidthsTracker: summaryColSamples,
+    rows: buildCountRows(destEntries),
+    totalRow: [
+      { value: 'TOTAL', kind: 'left' },
+      {
+        value: totalCount,
+        kind: 'number',
+        formula: destEntries.length ? `SUM(B${destDataStart}:B${destTotalRow - 1})` : undefined,
+      },
+      { value: totalCount > 0 ? 1 : 0, kind: 'percent' },
+    ],
+  });
+
+  const actorEntries = toSortedCounts(byActor);
+  const actorDataStart = nextRow + 2;
+  const actorTotalRow = actorDataStart + actorEntries.length;
+  renderSummarySection(summarySheet, theme, nextRow, {
+    title: 'ACTIVIDAD POR ACTOR',
+    headers: ['Actor', 'Cantidad', '% del Total'],
+    colWidthsTracker: summaryColSamples,
+    rows: buildCountRows(actorEntries),
+    totalRow: [
+      { value: 'TOTAL', kind: 'left' },
+      {
+        value: totalCount,
+        kind: 'number',
+        formula: actorEntries.length ? `SUM(B${actorDataStart}:B${actorTotalRow - 1})` : undefined,
+      },
+      { value: totalCount > 0 ? 1 : 0, kind: 'percent' },
+    ],
+  });
+
+  summarySheet.setColumns([
+    computeColumnWidth(summaryColSamples[0], { min: 26, max: 38, padding: 4 }),
+    computeColumnWidth(summaryColSamples[1], { min: 14, max: 18, padding: 4 }),
+    computeColumnWidth(summaryColSamples[2], { min: 14, max: 18, padding: 4 }),
+  ]);
+
+  return wb.toUint8Array();
+}
+
 /**
  * Serializes persisted notifications to pretty-printed JSON with export metadata.
  */

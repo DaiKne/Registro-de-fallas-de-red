@@ -1,4 +1,4 @@
-import { AUTH_ROLES } from '../config.js';
+import { AUTH_ROLES, GESTION_CACHE_TTL_MS } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
 import { normalizeSearchText } from '../domain/olt.js';
 import {
@@ -24,6 +24,9 @@ const boundElements = new WeakSet();
 const boundDocs = new WeakSet();
 
 let usuariosList = [];
+let hasLoaded = false;
+let lastLoadedAt = 0;
+let lastLoadedApiBase = '';
 let isLoading = false;
 let loadError = '';
 let isSaving = false;
@@ -34,6 +37,32 @@ let modalActorRole = '';
 let onUsersChangedHandler = null;
 let getRoleHandler = null;
 let onUnauthorizedHandler = null;
+
+function isCacheFresh(apiBase, ttlMs = GESTION_CACHE_TTL_MS) {
+  return (
+    hasLoaded &&
+    !loadError &&
+    lastLoadedApiBase === apiBase &&
+    Date.now() - lastLoadedAt < ttlMs
+  );
+}
+
+export function invalidateUsuariosGestionCache() {
+  lastLoadedAt = 0;
+}
+
+export function resetUsuariosGestionState() {
+  usuariosList = [];
+  hasLoaded = false;
+  lastLoadedAt = 0;
+  lastLoadedApiBase = '';
+  isLoading = false;
+  loadError = '';
+  isSaving = false;
+  isDeleting = false;
+  closeUsuarioModal();
+  syncUsuariosCountBadge();
+}
 
 function bindOnce(el, type, handler) {
   if (!el || boundElements.has(el)) return;
@@ -67,7 +96,7 @@ export function getUsuariosCount(actorRole) {
 }
 
 export function syncUsuariosCountBadge(actorRole) {
-  const countText = String(getUsuariosCount(actorRole));
+  const countText = hasLoaded ? String(getUsuariosCount(actorRole)) : '—';
   document.querySelectorAll?.('#gTabs [data-gcount]')?.forEach?.((el) => {
     if (el?.dataset?.gcount === 'usuarios') {
       el.textContent = countText;
@@ -133,6 +162,9 @@ function isUsuariosTabActive() {
 
 export function setUsuariosList(users) {
   usuariosList = Array.isArray(users) ? [...users] : [];
+  hasLoaded = true;
+  lastLoadedAt = Date.now();
+  lastLoadedApiBase = store.apiBaseUrl;
   loadError = '';
   syncUsuariosCountBadge();
 }
@@ -340,8 +372,11 @@ export function renderUsuariosGestion(actorRole) {
   listEl.innerHTML = head + rowsHtml + footer;
 }
 
-export async function loadUsuariosGestion() {
+export async function loadUsuariosGestion({ force = true, ttlMs = GESTION_CACHE_TTL_MS } = {}) {
   const requestApiBase = store.apiBaseUrl;
+  if (!force && (isLoading || isCacheFresh(requestApiBase, ttlMs))) {
+    return { ok: true, data: getUsuariosList(), cached: true };
+  }
   isLoading = true;
   loadError = '';
   if (isUsuariosTabActive() && !usuariosList.length) {
@@ -449,6 +484,9 @@ async function handleSaveUsuario() {
       showToast('Usuario creado', 'check-circle');
     }
 
+    hasLoaded = true;
+    lastLoadedAt = Date.now();
+    lastLoadedApiBase = store.apiBaseUrl;
     syncUsuariosCountBadge(actorRole);
     if (isUsuariosTabActive()) {
       renderUsuariosGestion(actorRole);
@@ -491,6 +529,9 @@ async function handleDeleteUsuario(userId, actorRole) {
   try {
     await deleteUsuario(store.apiBaseUrl, numericId);
     usuariosList = usuariosList.filter((entry) => Number(entry?.id) !== numericId);
+    hasLoaded = true;
+    lastLoadedAt = Date.now();
+    lastLoadedApiBase = store.apiBaseUrl;
     syncUsuariosCountBadge(resolvedRole);
     if (isUsuariosTabActive()) {
       renderUsuariosGestion(resolvedRole);

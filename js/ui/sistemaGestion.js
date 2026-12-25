@@ -1,4 +1,4 @@
-import { AUTH_ROLES } from '../config.js';
+import { AUTH_ROLES, GESTION_CACHE_TTL_MS } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
 import {
   executeSystemBackupAndDestroy,
@@ -24,6 +24,9 @@ const boundElements = new WeakSet();
 const boundDocs = new WeakSet();
 
 let statusData = null;
+let statusLoaded = false;
+let lastStatusLoadedAt = 0;
+let lastStatusApiBase = '';
 let isLoading = false;
 let loadError = '';
 let isExecuting = false;
@@ -32,10 +35,36 @@ let partialResult = null;
 let requestEpoch = 0;
 
 let integrationsState = null;
+let integrationsLoaded = false;
+let lastIntegrationsLoadedAt = 0;
+let lastIntegrationsApiBase = '';
 let isLoadingIntegrations = false;
 let isUpdatingIntegrations = false;
 let integrationsError = '';
 let integrationsEpoch = 0;
+
+function isStatusCacheFresh(apiBase, ttlMs = GESTION_CACHE_TTL_MS) {
+  return (
+    statusLoaded &&
+    !loadError &&
+    lastStatusApiBase === apiBase &&
+    Date.now() - lastStatusLoadedAt < ttlMs
+  );
+}
+
+function isIntegrationsCacheFresh(apiBase, ttlMs = GESTION_CACHE_TTL_MS) {
+  return (
+    integrationsLoaded &&
+    !integrationsError &&
+    lastIntegrationsApiBase === apiBase &&
+    Date.now() - lastIntegrationsLoadedAt < ttlMs
+  );
+}
+
+export function invalidateSistemaGestionCache() {
+  lastStatusLoadedAt = 0;
+  lastIntegrationsLoadedAt = 0;
+}
 
 let getRoleHandler = null;
 let onSystemDestroyedHandler = null;
@@ -620,13 +649,20 @@ export function renderSistemaGestion(actorRole) {
   listEl.innerHTML = integrationsCardHtml + statusCardHtml + dangerCardHtml;
 }
 
-export async function loadSistemaIntegrations(actorRole) {
+export async function loadSistemaIntegrations(
+  actorRole,
+  { force = true, ttlMs = GESTION_CACHE_TTL_MS } = {}
+) {
   if (!isSuperadmin(actorRole)) {
     return false;
   }
 
-  const epoch = ++integrationsEpoch;
   const requestApiBase = store.apiBaseUrl;
+  if (!force && (isLoadingIntegrations || isIntegrationsCacheFresh(requestApiBase, ttlMs))) {
+    return true;
+  }
+
+  const epoch = ++integrationsEpoch;
   isLoadingIntegrations = true;
   integrationsError = '';
   if (isSistemaTabActive()) {
@@ -639,6 +675,9 @@ export async function loadSistemaIntegrations(actorRole) {
       return false;
     }
     integrationsState = res;
+    integrationsLoaded = true;
+    lastIntegrationsLoadedAt = Date.now();
+    lastIntegrationsApiBase = requestApiBase;
     integrationsError = '';
     return true;
   } catch (err) {
@@ -680,6 +719,9 @@ export async function handleToggleIntegrations(payload, actorRole) {
       return false;
     }
     integrationsState = res;
+    integrationsLoaded = true;
+    lastIntegrationsLoadedAt = Date.now();
+    lastIntegrationsApiBase = requestApiBase;
     integrationsError = '';
     isUpdatingIntegrations = false;
     onIntegrationsChangedHandler?.(res);
@@ -729,7 +771,10 @@ export async function handleToggleIntegrations(payload, actorRole) {
   }
 }
 
-export async function loadSistemaTeardownStatus(actorRole) {
+export async function loadSistemaTeardownStatus(
+  actorRole,
+  { force = true, ttlMs = GESTION_CACHE_TTL_MS } = {}
+) {
   if (!isSuperadmin(actorRole)) {
     if (isSistemaTabActive()) {
       renderSistemaGestion(actorRole);
@@ -737,8 +782,12 @@ export async function loadSistemaTeardownStatus(actorRole) {
     return false;
   }
 
-  const epoch = ++requestEpoch;
   const requestApiBase = store.apiBaseUrl;
+  if (!force && (isLoading || isStatusCacheFresh(requestApiBase, ttlMs))) {
+    return true;
+  }
+
+  const epoch = ++requestEpoch;
   isLoading = true;
   loadError = '';
   if (isSistemaTabActive()) {
@@ -751,6 +800,9 @@ export async function loadSistemaTeardownStatus(actorRole) {
       return false;
     }
     statusData = res;
+    statusLoaded = true;
+    lastStatusLoadedAt = Date.now();
+    lastStatusApiBase = requestApiBase;
     loadError = '';
     return true;
   } catch (err) {
@@ -818,10 +870,16 @@ export function resetSistemaGestionState({ preserveDestroyedResult = false } = {
   requestEpoch += 1;
   integrationsEpoch += 1;
   statusData = null;
+  statusLoaded = false;
+  lastStatusLoadedAt = 0;
+  lastStatusApiBase = '';
   isLoading = false;
   loadError = '';
   isExecuting = false;
   integrationsState = null;
+  integrationsLoaded = false;
+  lastIntegrationsLoadedAt = 0;
+  lastIntegrationsApiBase = '';
   isLoadingIntegrations = false;
   isUpdatingIntegrations = false;
   integrationsError = '';

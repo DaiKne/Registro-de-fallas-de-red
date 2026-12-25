@@ -5,6 +5,7 @@
 import { HttpError } from './errors.js';
 import { readScalarString, utf8Length } from './catalogRepository.js';
 import { nowCaracasSql } from './mappers.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 
 const DEFAULT_LIST_LIMIT = 200;
 const MAX_LIST_LIMIT = 1000;
@@ -50,6 +51,11 @@ export async function ensureNotificacionesTable(db) {
   await db
     .prepare(
       'CREATE INDEX IF NOT EXISTS idx_notificaciones_destino_id ON notificaciones(destino_rol, id)'
+    )
+    .run();
+  await db
+    .prepare(
+      'CREATE INDEX IF NOT EXISTS idx_notificaciones_destino_cat_id ON notificaciones(destino_rol, categoria, id)'
     )
     .run();
   await db
@@ -136,7 +142,6 @@ function mapNotificacionRow(row) {
  */
 export async function saveNotificacion(db, input = {}, nowDate = new Date()) {
   if (!db) return null;
-  await ensureNotificacionesTable(db);
 
   const tipo = normalizeBoundedText(input?.tipo || 'evento', 64) || 'evento';
   const rawCategoria = String(input?.categoria ?? 'operaciones').trim().toLowerCase();
@@ -155,26 +160,28 @@ export async function saveNotificacion(db, input = {}, nowDate = new Date()) {
   const payloadJson = JSON.stringify(payloadObj);
   const createdAt = nowCaracasSql(nowDate);
 
-  const insertRes = await db
-    .prepare(
-      'INSERT INTO notificaciones ' +
-        '(tipo, categoria, destino_rol, titulo, mensaje, actor_usuario_id, actor_nombre, derivacion_id, correlativo, payload_json, created_at) ' +
-        'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    )
-    .bind(
-      tipo,
-      categoria,
-      destinoRol,
-      titulo,
-      mensaje,
-      actorUsuarioId,
-      actorNombre,
-      derivacionId,
-      correlativo,
-      payloadJson,
-      createdAt
-    )
-    .run();
+  const insertRes = await withEnsuredSchema(db, ensureNotificacionesTable, () =>
+    db
+      .prepare(
+        'INSERT INTO notificaciones ' +
+          '(tipo, categoria, destino_rol, titulo, mensaje, actor_usuario_id, actor_nombre, derivacion_id, correlativo, payload_json, created_at) ' +
+          'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      )
+      .bind(
+        tipo,
+        categoria,
+        destinoRol,
+        titulo,
+        mensaje,
+        actorUsuarioId,
+        actorNombre,
+        derivacionId,
+        correlativo,
+        payloadJson,
+        createdAt
+      )
+      .run()
+  );
 
   const insertedId = Number(insertRes?.meta?.last_row_id ?? 0);
   if (insertedId > 0) {
@@ -207,8 +214,6 @@ export async function saveNotificacion(db, input = {}, nowDate = new Date()) {
  * Lists notifications with optional `sinceId`, `month`, `date`, `categoria`, `tipo`, `destino`, `q`, `page`, and `limit` filters.
  */
 export async function listNotificaciones(db, filters = {}) {
-  await ensureNotificacionesTable(db);
-
   const whereClauses = [];
   const params = [];
   const maxWhereClauses = [];
@@ -271,13 +276,14 @@ export async function listNotificaciones(db, filters = {}) {
   }
 
   const rawSinceId = readScalarString(filters?.sinceId ?? filters?.since_id, 'since_id');
+  let sinceId = 0;
   if (rawSinceId !== '') {
     if (!/^\d+$/.test(rawSinceId)) {
       throw new HttpError(400, 'El parámetro since_id es inválido', 'INVALID_FILTER', {
         field: 'since_id',
       });
     }
-    const sinceId = Number.parseInt(rawSinceId, 10);
+    sinceId = Number.parseInt(rawSinceId, 10);
     if (sinceId > 0) {
       whereClauses.push('id > ?');
       params.push(sinceId);
@@ -319,8 +325,33 @@ export async function listNotificaciones(db, filters = {}) {
     page = Number.parseInt(rawPage, 10);
   }
 
-  const offset = (page - 1) * limit;
   const whereSql = whereClauses.length > 0 ? ` WHERE ${whereClauses.join(' AND ')}` : '';
+  const isIncrementalPoll =
+    sinceId > 0 && page === 1 && month === '' && date === '' && q === '';
+
+  if (isIncrementalPoll) {
+    const incSql = `SELECT * FROM notificaciones${whereSql} ORDER BY id DESC LIMIT ?`;
+    const incParams = [...params, limit + 1];
+    const listRes = await withEnsuredSchema(db, ensureNotificacionesTable, () =>
+      db.prepare(incSql).bind(...incParams).all()
+    );
+    const rawRows = Array.isArray(listRes?.results) ? listRes.results : [];
+    const hasMore = rawRows.length > limit;
+    const items = (hasMore ? rawRows.slice(0, limit) : rawRows).map(mapNotificacionRow);
+    const maxId = items.reduce((acc, item) => Math.max(acc, Number(item.id) || 0), sinceId);
+    const total = items.length;
+    return {
+      data: items,
+      maxId,
+      total,
+      page: 1,
+      limit,
+      totalPages: hasMore ? 2 : 1,
+      hasMore,
+    };
+  }
+
+  const offset = (page - 1) * limit;
   const sql = `SELECT * FROM notificaciones${whereSql} ORDER BY id DESC LIMIT ? OFFSET ?`;
   const listParams = [...params, limit, offset];
   const countSql = `SELECT COUNT(*) AS total_count FROM notificaciones${whereSql}`;
@@ -330,15 +361,20 @@ export async function listNotificaciones(db, filters = {}) {
     maxSql += ` WHERE ${maxWhereClauses.join(' AND ')}`;
   }
 
-  const [listRes, countRow, maxRow] = await Promise.all([
-    db.prepare(sql).bind(...listParams).all(),
-    params.length > 0
-      ? db.prepare(countSql).bind(...params).first()
-      : db.prepare(countSql).first(),
-    maxParams.length > 0
-      ? db.prepare(maxSql).bind(...maxParams).first()
-      : db.prepare(maxSql).first(),
-  ]);
+  const [listRes, countRow, maxRow] = await withEnsuredSchema(
+    db,
+    ensureNotificacionesTable,
+    () =>
+      Promise.all([
+        db.prepare(sql).bind(...listParams).all(),
+        params.length > 0
+          ? db.prepare(countSql).bind(...params).first()
+          : db.prepare(countSql).first(),
+        maxParams.length > 0
+          ? db.prepare(maxSql).bind(...maxParams).first()
+          : db.prepare(maxSql).first(),
+      ])
+  );
 
   const items = (Array.isArray(listRes?.results) ? listRes.results : []).map(mapNotificacionRow);
   const maxId = Number(maxRow?.max_id ?? 0);

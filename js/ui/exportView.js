@@ -10,6 +10,7 @@ import {
   buildJson,
   buildNotificacionesExportFilename,
   buildNotificacionesJson,
+  buildNotificacionesXlsx,
   buildOrdenesSaeCsv,
   buildOrdenesSaeExportFilename,
   buildOrdenesSaeJson,
@@ -343,7 +344,12 @@ export function initExportView() {
   $('eNotifMonth')?.addEventListener('change', updateNotificacionesExportSummary);
   $('eNotifCategoria')?.addEventListener('change', updateNotificacionesExportSummary);
   $('eNotifDate')?.addEventListener('change', updateNotificacionesExportSummary);
-  $('btnExportNotificacionesJson')?.addEventListener('click', () => exportNotificacionesJson());
+  $('btnExportNotificacionesExcel')?.addEventListener('click', () =>
+    exportNotificacionesDataset('xlsx')
+  );
+  $('btnExportNotificacionesJson')?.addEventListener('click', () =>
+    exportNotificacionesDataset('json')
+  );
   updateExportSummary();
 }
 
@@ -593,26 +599,26 @@ export function updateNotificacionesExportSummary() {
       return;
     }
     if (date) {
-      summaryEl.textContent = `${filtered.length} notificación(es) encontrada(s) para la fecha ${date}, lista(s) para descargar en JSON.`;
+      summaryEl.textContent = `${filtered.length} notificación(es) encontrada(s) para la fecha ${date}, lista(s) para descargar.`;
       return;
     }
     if (month) {
-      summaryEl.textContent = `${filtered.length} notificación(es) guardada(s) (${formatMonthLabel(month)}), lista(s) para descargar en JSON.`;
+      summaryEl.textContent = `${filtered.length} notificación(es) guardada(s) (${formatMonthLabel(month)}), lista(s) para descargar.`;
       return;
     }
-    summaryEl.textContent = `${filtered.length} notificación(es) guardada(s) lista(s) para descargar en JSON.`;
+    summaryEl.textContent = `${filtered.length} notificación(es) guardada(s) lista(s) para descargar.`;
     return;
   }
 
   if (date) {
-    summaryEl.textContent = `Notificaciones filtradas por fecha ${date} listas para descargar en JSON.`;
+    summaryEl.textContent = `Notificaciones filtradas por fecha ${date} listas para descargar.`;
     return;
   }
   if (month) {
-    summaryEl.textContent = `Notificaciones (${formatMonthLabel(month)}) listas para descargar en JSON.`;
+    summaryEl.textContent = `Notificaciones (${formatMonthLabel(month)}) listas para descargar.`;
     return;
   }
-  summaryEl.textContent = 'Todas las notificaciones guardadas listas para descargar en JSON.';
+  summaryEl.textContent = 'Todas las notificaciones guardadas listas para descargar.';
 }
 
 export async function refreshNotificacionesAvailability() {
@@ -626,8 +632,9 @@ export async function refreshNotificacionesAvailability() {
   }
 }
 
-async function exportNotificacionesJson() {
+async function exportNotificacionesDataset(format = 'json') {
   if (isExportingNotificaciones) return;
+  const excelBtn = $('btnExportNotificacionesExcel');
   const jsonBtn = $('btnExportNotificacionesJson');
   const selectedMonth = ($('eNotifMonth')?.value || '').trim();
   const selectedCategoria = ($('eNotifCategoria')?.value || '').trim();
@@ -635,6 +642,7 @@ async function exportNotificacionesJson() {
   const queryMonth = selectedDate ? '' : selectedMonth;
 
   isExportingNotificaciones = true;
+  if (excelBtn) excelBtn.disabled = true;
   if (jsonBtn) jsonBtn.disabled = true;
 
   try {
@@ -655,6 +663,22 @@ async function exportNotificacionesJson() {
       return;
     }
 
+    if (format === 'xlsx') {
+      const xlsxBytes = buildNotificacionesXlsx(items, {
+        month: selectedMonth,
+        date: selectedDate,
+        categoria: selectedCategoria,
+      });
+      const filename = buildNotificacionesExportFilename('xlsx', {
+        month: selectedMonth,
+        date: selectedDate,
+        categoria: selectedCategoria,
+      });
+      triggerDownload(xlsxBytes, filename, XLSX_MIME_TYPE);
+      showToast(`Exportadas ${items.length} notificación(es) en Excel (.xlsx)`, 'download');
+      return;
+    }
+
     const json = buildNotificacionesJson(items, {
       month: selectedMonth || null,
       date: selectedDate || null,
@@ -671,6 +695,7 @@ async function exportNotificacionesJson() {
     showToast(err?.message || 'Error al exportar notificaciones', 'alert-triangle');
   } finally {
     isExportingNotificaciones = false;
+    if (excelBtn) excelBtn.disabled = false;
     if (jsonBtn) jsonBtn.disabled = false;
   }
 }

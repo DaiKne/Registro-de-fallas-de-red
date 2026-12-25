@@ -55,6 +55,7 @@ export const NOC_POLL_INTERVAL_MS = 60000;
 export const ADMINOLT_POLL_INTERVAL_MS = 60000;
 export const SMARTOLT_POLL_INTERVAL_MS = 60000;
 export const REMITIDOS_NOTIF_POLL_INTERVAL_MS = 30000;
+export const GESTION_CACHE_TTL_MS = 60000;
 export const NOC_NOTIFICATION_SOUND_URL = 'audio/noc-notification.mp3';
 export const INITIAL_CLOSED_GROUPS = 4;
 export const CLOSED_GROUPS_STEP = 6;

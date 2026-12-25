@@ -413,20 +413,26 @@ function validateAndNormalizeCreateInput(input, nowDate) {
   };
 }
 
-export async function listRegistros(db, filters = {}, nowDate = new Date()) {
-  const meta = (await db
-    .prepare('SELECT COUNT(*) AS total_count, COALESCE(MAX(id), 0) AS max_id FROM registros')
-    .first()) || { total_count: 0, max_id: 0 };
+function parseOptionalBoolFlag(rawVal) {
+  if (rawVal === true) return true;
+  if (typeof rawVal === 'string') {
+    const clean = rawVal.trim().toLowerCase();
+    return clean === '1' || clean === 'true';
+  }
+  return false;
+}
 
+export async function listRegistros(db, filters = {}, nowDate = new Date()) {
   const whereClauses = [];
   const params = [];
 
   const sinceStr = readScalarString(filters?.since_id ?? filters?.sinceId, 'since_id');
+  let sinceId = 0;
   if (sinceStr !== '') {
     if (!/^\d+$/.test(sinceStr)) {
       throw new HttpError(400, 'El parámetro since_id es inválido', 'INVALID_FILTER');
     }
-    const sinceId = Number.parseInt(sinceStr, 10);
+    sinceId = Number.parseInt(sinceStr, 10);
     if (sinceId > 0) {
       whereClauses.push('r.id > ?');
       params.push(sinceId);
@@ -462,26 +468,80 @@ export async function listRegistros(db, filters = {}, nowDate = new Date()) {
     whereClauses.push(`(${searchCols.join(' OR ')})`);
   }
 
+  const limitStr = readScalarString(filters?.limit, 'limit');
+  let limitVal = null;
+  if (limitStr !== '') {
+    if (!/^\d+$/.test(limitStr) || Number.parseInt(limitStr, 10) <= 0) {
+      throw new HttpError(400, 'El parámetro limit es inválido', 'INVALID_FILTER');
+    }
+    limitVal = Math.min(5000, Number.parseInt(limitStr, 10));
+  }
+
+  const skipTotal = parseOptionalBoolFlag(filters?.skip_total ?? filters?.skipTotal);
+
   let sql = BASE_SELECT_SQL;
   if (whereClauses.length > 0) {
     sql += ` WHERE ${whereClauses.join(' AND ')}`;
   }
   sql += ' ORDER BY r.id ASC';
 
-  const limitStr = readScalarString(filters?.limit, 'limit');
-  if (limitStr !== '') {
-    if (!/^\d+$/.test(limitStr) || Number.parseInt(limitStr, 10) <= 0) {
-      throw new HttpError(400, 'El parámetro limit es inválido', 'INVALID_FILTER');
-    }
+  const queryParams = [...params];
+  if (limitVal !== null) {
     sql += ' LIMIT ?';
-    params.push(Math.min(5000, Number.parseInt(limitStr, 10)));
+    queryParams.push(limitVal);
   }
 
-  const { results } = await db.prepare(sql).bind(...params).all();
+  // Path 1: full unfiltered sync -> single query, derive count and maxId in memory.
+  if (whereClauses.length === 0 && limitVal === null) {
+    const { results } = await db.prepare(sql).all();
+    const rows = results || [];
+    const lastRow = rows.length > 0 ? rows[rows.length - 1] : null;
+    return {
+      data: rows.map((row) => mapRowToFrontend(row, nowDate)),
+      maxId: Number(lastRow?.id ?? 0),
+      totalCount: rows.length,
+    };
+  }
+
+  // Path 2: lightweight incremental poll with skip_total -> only read MAX(id) (1 PK row).
+  if (skipTotal && sinceId > 0) {
+    const maxRow = await db.prepare('SELECT COALESCE(MAX(id), 0) AS max_id FROM registros').first();
+    const maxId = Number(maxRow?.max_id ?? 0);
+    if (maxId <= sinceId) {
+      return {
+        data: [],
+        maxId,
+        totalCount: null,
+      };
+    }
+    const { results } = await db.prepare(sql).bind(...queryParams).all();
+    return {
+      data: (results || []).map((row) => mapRowToFrontend(row, nowDate)),
+      maxId,
+      totalCount: null,
+    };
+  }
+
+  // Path 3: standard metadata query (includes totalCount for reconciliation or filtered queries).
+  const meta = (await db
+    .prepare('SELECT COUNT(*) AS total_count, COALESCE(MAX(id), 0) AS max_id FROM registros')
+    .first()) || { total_count: 0, max_id: 0 };
+  const maxId = Number(meta?.max_id ?? 0);
+  const totalCount = Number(meta?.total_count ?? 0);
+
+  if (sinceId > 0 && maxId <= sinceId) {
+    return {
+      data: [],
+      maxId,
+      totalCount,
+    };
+  }
+
+  const { results } = await db.prepare(sql).bind(...queryParams).all();
   return {
     data: (results || []).map((row) => mapRowToFrontend(row, nowDate)),
-    maxId: Number(meta?.max_id ?? 0),
-    totalCount: Number(meta?.total_count ?? 0),
+    maxId,
+    totalCount,
   };
 }
 

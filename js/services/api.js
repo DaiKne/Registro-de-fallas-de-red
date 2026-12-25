@@ -168,7 +168,7 @@ export async function fetchCatalogs(apiBase, fetchImpl = globalThis.fetch) {
  */
 export async function fetchRegistros(
   apiBase,
-  { sinceId, estado, q, limit } = {},
+  { sinceId, estado, q, limit, skipTotal = false } = {},
   fetchImpl = globalThis.fetch
 ) {
   const url = buildApiUrl(apiBase, '/registros', {
@@ -176,13 +176,14 @@ export async function fetchRegistros(
     estado,
     q,
     limit,
+    skip_total: skipTotal ? '1' : undefined,
     t: Date.now(),
   });
   const { body } = await requestJson(url, { method: 'GET' }, fetchImpl);
   return {
     data: Array.isArray(body?.data) ? body.data : [],
     maxId: Number(body?.maxId ?? 0),
-    totalCount: Number(body?.totalCount ?? 0),
+    totalCount: body?.totalCount === null ? null : Number(body?.totalCount ?? 0),
   };
 }
 

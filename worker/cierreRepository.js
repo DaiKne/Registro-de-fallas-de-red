@@ -1,6 +1,7 @@
 import { HttpError } from './errors.js';
 import { nowCaracasSql } from './mappers.js';
 import { readScalarString, resolveAnalistaId, utf8Length } from './catalogRepository.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 
 const CIERRES_KV_KEY = 'cierres_jornada.json';
 
@@ -246,36 +247,36 @@ function parseEventosJsonSafe(raw) {
 }
 
 async function readD1Cierres(db, { limit = 200 } = {}) {
-  await ensureCierresTable(db);
   const safeLimit = Math.max(1, Math.min(500, Number(limit) || 200));
-  let res;
-  try {
-    res = await db
-      .prepare(
-        `SELECT c.id, c.turno, c.fecha, c.fecha_iso, c.hora, c.analista_id,
-                COALESCE(NULLIF(c.analista_nombre, ''), a.nombre, '') AS analista_nombre,
-                c.proveedor, c.antenas, c.adicional, c.eventos_json,
-                c.total_eventos, c.activos, c.finalizados, c.mensaje_completo, c.created_at
-         FROM cierres_jornada c
-         LEFT JOIN analistas a ON a.id = c.analista_id
-         ORDER BY c.created_at DESC, c.id DESC
-         LIMIT ?`
-      )
-      .bind(safeLimit)
-      .all();
-  } catch {
-    res = await db
-      .prepare(
-        `SELECT id, turno, fecha, fecha_iso, hora, analista_id, analista_nombre,
-                proveedor, antenas, adicional, eventos_json,
-                total_eventos, activos, finalizados, mensaje_completo, created_at
-         FROM cierres_jornada
-         ORDER BY created_at DESC, id DESC
-         LIMIT ?`
-      )
-      .bind(safeLimit)
-      .all();
-  }
+  const res = await withEnsuredSchema(db, ensureCierresTable, async () => {
+    try {
+      return await db
+        .prepare(
+          `SELECT c.id, c.turno, c.fecha, c.fecha_iso, c.hora, c.analista_id,
+                  COALESCE(NULLIF(c.analista_nombre, ''), a.nombre, '') AS analista_nombre,
+                  c.proveedor, c.antenas, c.adicional, c.eventos_json,
+                  c.total_eventos, c.activos, c.finalizados, c.mensaje_completo, c.created_at
+           FROM cierres_jornada c
+           LEFT JOIN analistas a ON a.id = c.analista_id
+           ORDER BY c.created_at DESC, c.id DESC
+           LIMIT ?`
+        )
+        .bind(safeLimit)
+        .all();
+    } catch {
+      return await db
+        .prepare(
+          `SELECT id, turno, fecha, fecha_iso, hora, analista_id, analista_nombre,
+                  proveedor, antenas, adicional, eventos_json,
+                  total_eventos, activos, finalizados, mensaje_completo, created_at
+           FROM cierres_jornada
+           ORDER BY created_at DESC, id DESC
+           LIMIT ?`
+        )
+        .bind(safeLimit)
+        .all();
+    }
+  });
 
   const rows = Array.isArray(res?.results) ? res.results : [];
   return rows.map((row) =>
@@ -491,34 +492,35 @@ export async function createCierre(kv, db, input, nowDate = new Date()) {
 
   let persistedToDb = false;
   if (useDb) {
-    await ensureCierresTable(db);
-    await db
-      .prepare(
-        `INSERT INTO cierres_jornada (
-          id, turno, fecha, fecha_iso, hora, analista_id, analista_nombre,
-          proveedor, antenas, adicional, eventos_json,
-          total_eventos, activos, finalizados, mensaje_completo, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        entry.id,
-        entry.turno,
-        entry.fecha,
-        entry.fechaIso,
-        entry.hora,
-        entry.analistaId,
-        entry.analistaNombre,
-        entry.proveedor,
-        entry.antenas,
-        entry.adicional,
-        JSON.stringify(entry.eventos),
-        entry.resumen.totalEventos,
-        entry.resumen.activos,
-        entry.resumen.finalizados,
-        entry.mensajeCompleto,
-        entry.createdAt
-      )
-      .run();
+    await withEnsuredSchema(db, ensureCierresTable, () =>
+      db
+        .prepare(
+          `INSERT INTO cierres_jornada (
+            id, turno, fecha, fecha_iso, hora, analista_id, analista_nombre,
+            proveedor, antenas, adicional, eventos_json,
+            total_eventos, activos, finalizados, mensaje_completo, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          entry.id,
+          entry.turno,
+          entry.fecha,
+          entry.fechaIso,
+          entry.hora,
+          entry.analistaId,
+          entry.analistaNombre,
+          entry.proveedor,
+          entry.antenas,
+          entry.adicional,
+          JSON.stringify(entry.eventos),
+          entry.resumen.totalEventos,
+          entry.resumen.activos,
+          entry.resumen.finalizados,
+          entry.mensajeCompleto,
+          entry.createdAt
+        )
+        .run()
+    );
     persistedToDb = true;
   }
 

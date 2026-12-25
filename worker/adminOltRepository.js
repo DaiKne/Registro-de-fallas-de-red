@@ -3,6 +3,7 @@
  */
 
 import { nowCaracasSql } from './mappers.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 
 export const DEFAULT_ADMINOLT_SNAPSHOT_MAX_AGE_MS = 120_000;
 
@@ -58,8 +59,6 @@ export async function saveAdminOltSnapshot(db, snapshot) {
     return null;
   }
 
-  await ensureAdminOltSnapshotTable(db);
-
   const fetchedAt = String(snapshot.fetchedAt || new Date().toISOString()).trim();
   const rawExcluded = Number(snapshot.excludedCount);
   const excludedCount = Number.isFinite(rawExcluded) ? Math.max(0, Math.trunc(rawExcluded)) : 0;
@@ -69,18 +68,20 @@ export async function saveAdminOltSnapshot(db, snapshot) {
   });
   const updatedAt = nowCaracasSql();
 
-  await db
-    .prepare(
-      'INSERT INTO adminolt_snapshot (id, snapshot_json, fetched_at, excluded_count, updated_at) ' +
-        'VALUES (1, ?, ?, ?, ?) ' +
-        'ON CONFLICT(id) DO UPDATE SET ' +
-        'snapshot_json = excluded.snapshot_json, ' +
-        'fetched_at = excluded.fetched_at, ' +
-        'excluded_count = excluded.excluded_count, ' +
-        'updated_at = excluded.updated_at'
-    )
-    .bind(snapshotJson, fetchedAt, excludedCount, updatedAt)
-    .run();
+  await withEnsuredSchema(db, ensureAdminOltSnapshotTable, () =>
+    db
+      .prepare(
+        'INSERT INTO adminolt_snapshot (id, snapshot_json, fetched_at, excluded_count, updated_at) ' +
+          'VALUES (1, ?, ?, ?, ?) ' +
+          'ON CONFLICT(id) DO UPDATE SET ' +
+          'snapshot_json = excluded.snapshot_json, ' +
+          'fetched_at = excluded.fetched_at, ' +
+          'excluded_count = excluded.excluded_count, ' +
+          'updated_at = excluded.updated_at'
+      )
+      .bind(snapshotJson, fetchedAt, excludedCount, updatedAt)
+      .run()
+  );
 
   return {
     fetchedAt,
@@ -100,13 +101,13 @@ export async function getAdminOltSnapshot(
     return null;
   }
 
-  await ensureAdminOltSnapshotTable(db);
-
-  const row = await db
-    .prepare(
-      'SELECT snapshot_json, fetched_at, excluded_count FROM adminolt_snapshot WHERE id = 1 LIMIT 1'
-    )
-    .first();
+  const row = await withEnsuredSchema(db, ensureAdminOltSnapshotTable, () =>
+    db
+      .prepare(
+        'SELECT snapshot_json, fetched_at, excluded_count FROM adminolt_snapshot WHERE id = 1 LIMIT 1'
+      )
+      .first()
+  );
 
   if (!row) {
     return null;

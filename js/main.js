@@ -1,4 +1,4 @@
-import { AUTH_ROLES, POLL_INTERVAL_MS } from './config.js';
+import { AUTH_ROLES, GESTION_CACHE_TTL_MS, POLL_INTERVAL_MS } from './config.js';
 import { formatTicketText } from './domain/formatters.js';
 import {
   fetchAuthMe,
@@ -50,22 +50,22 @@ import {
 } from './ui/exportView.js';
 import {
   initGestionView,
+  loadActiveGestionTabData,
   renderGestionView,
 } from './ui/gestionView.js';
 import {
   initNotificacionesGestion,
-  loadNotificacionesGestion,
-  loadNotificationTargetsGestion,
+  invalidateNotificacionesGestionCache,
   resetNotificacionesGestionState,
 } from './ui/notificacionesGestion.js';
 import {
   initOrdenesSaeGestion,
-  loadOrdenesSaeGestion,
+  invalidateOrdenesSaeGestionCache,
   resetOrdenesSaeGestionState,
 } from './ui/ordenesSaeGestion.js';
 import {
   initRemitidosGestion,
-  loadRemitidosGestion,
+  invalidateRemitidosGestionCache,
   resetRemitidosGestionState,
 } from './ui/remitidosGestion.js';
 import {
@@ -75,13 +75,11 @@ import {
 } from './ui/reportesGestion.js';
 import {
   initSistemaGestion,
-  loadSistemaIntegrations,
-  loadSistemaTeardownStatus,
   resetSistemaGestionState,
 } from './ui/sistemaGestion.js';
 import {
   initUsuariosGestion,
-  loadUsuariosGestion,
+  resetUsuariosGestionState,
 } from './ui/usuariosGestion.js';
 import {
   initLiveView,
@@ -227,12 +225,15 @@ function stopAllBackgroundActivity({ preserveSystemDestroyed = false } = {}) {
   stopRemitidosNotificationsPolling();
   resetOrdenesSaeViewState();
   resetRemitidosViewState();
+  resetUsuariosGestionState();
   resetRemitidosGestionState();
   resetNotificacionesGestionState();
   resetOrdenesSaeGestionState();
   resetReportesGestionState();
   resetSistemaGestionState({ preserveDestroyedResult: preserveSystemDestroyed });
   resetRemitirModalState();
+  lastCatalogsLoadedAt = 0;
+  lastCatalogsApiBase = '';
 }
 
 function lockApp({ message = '' } = {}) {
@@ -328,17 +329,7 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
     void refreshNotificacionesAvailability();
   } else if (pageName === 'gestion') {
     renderGestionView();
-    loadCatalogsFromApi();
-    void loadUsuariosGestion();
-    void loadNotificacionesGestion({ resetPage: false });
-    if (activeSession?.role === AUTH_ROLES.SUPERADMIN) {
-      void loadNotificationTargetsGestion();
-      void loadRemitidosGestion();
-      void loadOrdenesSaeGestion();
-      syncReportesGestionCountBadge();
-      void loadSistemaIntegrations();
-      void loadSistemaTeardownStatus();
-    }
+    void loadActiveGestionTabData({ force: false });
   }
 
   if (!skipRegistrosSync && REGISTROS_SYNC_PAGES.has(pageName)) {
@@ -351,8 +342,11 @@ function navigateTo(pageName, { skipRegistrosSync = false } = {}) {
 
 let isSyncing = false;
 let pendingFullSync = false;
+let incrementalSyncCount = 0;
 let pollHandle = null;
 let keepAliveLock = null;
+let lastCatalogsLoadedAt = 0;
+let lastCatalogsApiBase = '';
 
 function hasCatalogData(catalogs) {
   return Boolean(
@@ -382,12 +376,22 @@ function refreshAllViews() {
  * Loads dynamic catalogs from GET /catalogs and hydrates selects and OLT groups,
  * falling back to cached store catalogs when offline.
  */
-export async function loadCatalogsFromApi() {
+export async function loadCatalogsFromApi({ force = true, ttlMs = GESTION_CACHE_TTL_MS } = {}) {
   const requestApiBase = store.apiBaseUrl;
+  if (
+    !force &&
+    hasCatalogData(store.catalogs) &&
+    lastCatalogsApiBase === requestApiBase &&
+    Date.now() - lastCatalogsLoadedAt < ttlMs
+  ) {
+    return;
+  }
   try {
     const catalogs = await fetchCatalogs(requestApiBase);
     if (store.apiBaseUrl !== requestApiBase) return;
     setCatalogs(catalogs);
+    lastCatalogsLoadedAt = Date.now();
+    lastCatalogsApiBase = requestApiBase;
     populateCatalogSelects(store.catalogs, { allowEmpty: true });
     populateOlts(store.rows, store.catalogs.equipos);
     renderGestionView();
@@ -418,15 +422,21 @@ export async function sync(full = false, { manual = full } = {}) {
   try {
     let syncResult;
     if (full || store.lastDbId === 0) {
+      incrementalSyncCount = 0;
       const res = await fetchRegistros(requestApiBase);
       if (store.apiBaseUrl !== requestApiBase) return;
       syncResult = applySyncedRows(res.data);
       store.lastDbId = Math.max(store.lastDbId, Number(res.maxId) || 0);
     } else {
-      const res = await fetchRegistros(requestApiBase, { sinceId: store.lastDbId });
+      incrementalSyncCount += 1;
+      const res = await fetchRegistros(requestApiBase, {
+        sinceId: store.lastDbId,
+        skipTotal: incrementalSyncCount % 6 !== 0,
+      });
       if (store.apiBaseUrl !== requestApiBase) return;
       const incremental = applyIncrementalRows(res);
       if (incremental.needsFullResync) {
+        incrementalSyncCount = 0;
         const fullRes = await fetchRegistros(requestApiBase);
         if (store.apiBaseUrl !== requestApiBase) return;
         syncResult = applySyncedRows(fullRes.data);
@@ -579,6 +589,8 @@ function initAppViewsOnce() {
 
   initRemitirModal({
     onRemitted: () => {
+      invalidateRemitidosGestionCache();
+      invalidateNotificacionesGestionCache();
       refreshAllViews();
       void sync(false);
       void loadRemitidos({ manual: false });
@@ -602,7 +614,8 @@ function initAppViewsOnce() {
     },
     onConfigSaved: () => {
       refreshAllViews();
-      loadCatalogsFromApi();
+      lastCatalogsLoadedAt = 0;
+      loadCatalogsFromApi({ force: true });
       sync(true);
     },
   });
@@ -642,15 +655,21 @@ function initAppViewsOnce() {
     onPushReceived: (data) => {
       if (!ensureActiveSession()) return;
       if (data?.type === 'noc-order') {
+        invalidateNotificacionesGestionCache();
         void loadNocOrders({ manual: false, forceRefresh: false });
       } else if (data?.type === 'adminolt') {
+        invalidateNotificacionesGestionCache();
         void loadAdminOltStatus({ manual: false, forceRefresh: false });
       } else if (data?.type === 'smartolt') {
+        invalidateNotificacionesGestionCache();
         void refreshSmartOltView({ manual: false });
       } else if (data?.type === 'derivacion-noc') {
+        invalidateRemitidosGestionCache();
+        invalidateNotificacionesGestionCache();
         void pollOperacionesNotifications({ fromPush: true });
         void loadRemitidos({ manual: false });
       } else {
+        invalidateNotificacionesGestionCache();
         void sync(false);
       }
     },
@@ -668,8 +687,10 @@ function initAppViewsOnce() {
   });
   initGestionView({
     getRole: () => activeSession?.role || '',
+    onEnsureCatalogs: ({ force = false } = {}) => loadCatalogsFromApi({ force }),
+    onRefreshReportes: () => sync(true, { manual: true }),
     onCatalogMutated: async ({ shouldResyncRows = false } = {}) => {
-      await loadCatalogsFromApi();
+      await loadCatalogsFromApi({ force: true });
       if (shouldResyncRows) {
         await sync(true, { manual: false });
       }
@@ -733,12 +754,10 @@ function initAppViewsOnce() {
   initReportesGestion({
     getRole: () => activeSession?.role || '',
     onReportesChanged: async () => {
+      invalidateRemitidosGestionCache();
       await sync(true, { manual: false });
       renderGestionView();
       void loadRemitidos({ manual: false });
-      if (activeSession?.role === AUTH_ROLES.SUPERADMIN) {
-        void loadRemitidosGestion();
-      }
     },
     onUnauthorized: () => {
       lockApp({

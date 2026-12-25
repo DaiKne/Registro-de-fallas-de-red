@@ -1,6 +1,7 @@
 import {
   HttpError,
   applyCorsHeaders,
+  classifyDatabaseError,
   errorPayload,
   jsonResponse,
   parseJsonObject,
@@ -1276,19 +1277,22 @@ export async function handleApiRequest(request, env, ctx = null) {
     }
     return jsonResponse(res.body, { status: res.status, corsOrigin });
   } catch (err) {
-    if (err instanceof HttpError) {
-      const payload = errorPayload(err.status, err.message, err.code, err.details);
-      console.error(
-        JSON.stringify({
-          level: 'error',
-          method,
-          path: routePath,
-          status: payload.status,
-          code: err.code,
-          error: err.message,
-          durationMs: Date.now() - startedAt,
-        })
-      );
+    const httpErr = err instanceof HttpError ? err : classifyDatabaseError(err);
+    if (httpErr) {
+      const payload = errorPayload(httpErr.status, httpErr.message, httpErr.code, httpErr.details);
+      const logEntry = {
+        level: 'error',
+        method,
+        path: routePath,
+        status: payload.status,
+        code: httpErr.code,
+        error: httpErr.message,
+        durationMs: Date.now() - startedAt,
+      };
+      if (httpErr !== err) {
+        logEntry.rawError = err instanceof Error ? err.message : String(err);
+      }
+      console.error(JSON.stringify(logEntry));
       return jsonResponse(payload.body, { status: payload.status, corsOrigin });
     }
 

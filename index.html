@@ -1073,9 +1073,13 @@
                 <input type="date" id="eNotifDate" aria-label="Filtrar notificaciones por fecha específica">
               </div>
             </div>
-            <div class="export-summary" id="eNotifSummary">Todas las notificaciones guardadas listas para descargar en JSON.</div>
-            <p class="export-hint">Incluye confirmaciones de recibido, finalizaciones y comentarios de Operaciones, además de las alertas del sistema en formato JSON.</p>
+            <div class="export-summary" id="eNotifSummary">Todas las notificaciones guardadas listas para descargar.</div>
+            <p class="export-hint">El formato Excel (.xlsx) incluye diseño corporativo, tarjetas KPI, filtros automáticos y hoja de resumen por categoría, destino y actor. También disponible en JSON.</p>
             <div class="acts">
+              <button type="button" class="btn btn-excel big" id="btnExportNotificacionesExcel">
+                <svg class="icon" aria-hidden="true"><use href="#icon-file-table"></use></svg>
+                <span>Descargar Excel (.xlsx)</span>
+              </button>
               <button type="button" class="btn ghost big" id="btnExportNotificacionesJson">
                 <svg class="icon" aria-hidden="true"><use href="#icon-file-code"></use></svg>
                 <span>Descargar JSON</span>
@@ -1159,19 +1163,19 @@
             </button>
             <button type="button" class="filter-btn" data-g-tab="usuarios">
               <span>Usuarios</span>
-              <span class="tab-count" data-gcount="usuarios">0</span>
+              <span class="tab-count" data-gcount="usuarios">—</span>
             </button>
             <button type="button" class="filter-btn" data-g-tab="notificaciones">
               <span>Notificaciones</span>
-              <span class="tab-count" data-gcount="notificaciones">0</span>
+              <span class="tab-count" data-gcount="notificaciones">—</span>
             </button>
             <button type="button" class="filter-btn is-hidden" data-g-tab="remitidos" data-superadmin-only="true">
               <span>Remitidos</span>
-              <span class="tab-count" data-gcount="remitidos">0</span>
+              <span class="tab-count" data-gcount="remitidos">—</span>
             </button>
             <button type="button" class="filter-btn is-hidden" data-g-tab="ordenes-sae" data-superadmin-only="true">
               <span>Historial SAE</span>
-              <span class="tab-count" data-gcount="ordenes-sae">0</span>
+              <span class="tab-count" data-gcount="ordenes-sae">—</span>
             </button>
             <button type="button" class="filter-btn is-hidden" data-g-tab="reportes" data-superadmin-only="true">
               <span>Reportes</span>
@@ -1186,6 +1190,12 @@
             <div>
               <h2 class="panel-title" id="gSectionTitle">Analistas</h2>
               <p class="panel-subtitle" id="gSectionSubtitle">0 elementos registrados</p>
+            </div>
+            <div class="panel-toolbar-actions">
+              <button type="button" class="btn ghost btn-compact" id="btnGestionRefresh">
+                <svg class="icon icon-sm" aria-hidden="true"><use href="#icon-refresh"></use></svg>
+                <span>Actualizar</span>
+              </button>
             </div>
           </div>
 

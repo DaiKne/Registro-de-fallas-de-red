@@ -3,6 +3,7 @@ import { parseRequiredPositiveId } from './catalogRepository.js';
 import { nowCaracasSql } from './mappers.js';
 import { parseOrderCreationTimestamp } from './saePlusClient.js';
 import { filterNocScopedOrders } from '../js/domain/nocOrders.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 
 export const SAE_ORDER_WATCH_WINDOW_MS = 24 * 60 * 60 * 1000;
 export const MAX_STATUS_CHECKS_PER_CYCLE = 50;
@@ -304,8 +305,6 @@ export async function syncTrackedSaeOrders(
     };
   }
 
-  await ensureOrdenesSaeTables(db);
-
   const nowIso = new Date(nowMs).toISOString();
   const watchUntilIso = new Date(nowMs + SAE_ORDER_WATCH_WINDOW_MS).toISOString();
   const list = Array.isArray(rawOrders) ? rawOrders : [];
@@ -326,10 +325,12 @@ export async function syncTrackedSaeOrders(
     const nroOrden = cleanStr(order?.nroOrden);
     const snapshotJson = JSON.stringify(order);
 
-    const existing = await db
-      .prepare('SELECT status, ordenes_sae_id FROM ordenes_sae_seguimiento WHERE id_orden = ? LIMIT 1')
-      .bind(idOrden)
-      .first();
+    const existing = await withEnsuredSchema(db, ensureOrdenesSaeTables, () =>
+      db
+        .prepare('SELECT status, ordenes_sae_id FROM ordenes_sae_seguimiento WHERE id_orden = ? LIMIT 1')
+        .bind(idOrden)
+        .first()
+    );
 
     if (!existing) {
       await db
@@ -366,13 +367,15 @@ export async function syncTrackedSaeOrders(
     }
   }
 
-  const trackingRes = await db
-    .prepare(
-      'SELECT id_orden, nro_orden, first_seen_at, watch_until, order_snapshot_json ' +
-        "FROM ordenes_sae_seguimiento WHERE status = 'TRACKING' " +
-        'ORDER BY first_seen_at ASC'
-    )
-    .all();
+  const trackingRes = await withEnsuredSchema(db, ensureOrdenesSaeTables, () =>
+    db
+      .prepare(
+        'SELECT id_orden, nro_orden, first_seen_at, watch_until, order_snapshot_json ' +
+          "FROM ordenes_sae_seguimiento WHERE status = 'TRACKING' " +
+          'ORDER BY first_seen_at ASC'
+      )
+      .all()
+  );
   const trackingRows = Array.isArray(trackingRes?.results) ? trackingRes.results : [];
 
   const canFetchDetail = typeof saeClient?.fetchOrderDetailById === 'function';
@@ -636,8 +639,6 @@ export async function listOrdenesSae(
   db,
   { month = '', analistaId = null, q = '', limit = DEFAULT_LIST_LIMIT } = {}
 ) {
-  await ensureOrdenesSaeTables(db);
-
   const cleanMonth = cleanStr(month);
   if (cleanMonth !== '' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(cleanMonth)) {
     throw new HttpError(400, 'El parámetro month debe tener formato YYYY-MM', 'INVALID_FILTER');
@@ -657,21 +658,23 @@ export async function listOrdenesSae(
     Math.max(1, Number.isFinite(Number(limit)) && Number(limit) > 0 ? Math.floor(Number(limit)) : DEFAULT_LIST_LIMIT)
   );
 
-  const [rowsRes, segCountsRes] = await Promise.all([
-    db
-      .prepare(
-        'SELECT o.id, o.descripcion, o.analista_id, o.fecha_registro, a.nombre AS analista_nombre_db ' +
-          'FROM ordenes_sae o ' +
-          'LEFT JOIN analistas a ON a.id = o.analista_id ' +
-          'ORDER BY o.id DESC ' +
-          'LIMIT ?'
-      )
-      .bind(parsedLimit)
-      .all(),
-    db
-      .prepare('SELECT status, COUNT(*) AS total FROM ordenes_sae_seguimiento GROUP BY status')
-      .all(),
-  ]);
+  const [rowsRes, segCountsRes] = await withEnsuredSchema(db, ensureOrdenesSaeTables, () =>
+    Promise.all([
+      db
+        .prepare(
+          'SELECT o.id, o.descripcion, o.analista_id, o.fecha_registro, a.nombre AS analista_nombre_db ' +
+            'FROM ordenes_sae o ' +
+            'LEFT JOIN analistas a ON a.id = o.analista_id ' +
+            'ORDER BY o.id DESC ' +
+            'LIMIT ?'
+        )
+        .bind(parsedLimit)
+        .all(),
+      db
+        .prepare('SELECT status, COUNT(*) AS total FROM ordenes_sae_seguimiento GROUP BY status')
+        .all(),
+    ])
+  );
 
   let activeTracking = 0;
   let expiredTracking = 0;
@@ -769,10 +772,11 @@ export async function listOrdenesSae(
  * The tracking row is kept (detached) so the same order is never saved again.
  */
 export async function deleteOrdenSae(db, id) {
-  await ensureOrdenesSaeTables(db);
   const numericId = parseRequiredPositiveId(id, 'El ID de la orden SAE es inválido', 'INVALID_ID');
 
-  const existing = await db.prepare('SELECT id FROM ordenes_sae WHERE id = ? LIMIT 1').bind(numericId).first();
+  const existing = await withEnsuredSchema(db, ensureOrdenesSaeTables, () =>
+    db.prepare('SELECT id FROM ordenes_sae WHERE id = ? LIMIT 1').bind(numericId).first()
+  );
   if (!existing) {
     throw new HttpError(404, 'Orden SAE no encontrada', 'NOT_FOUND');
   }

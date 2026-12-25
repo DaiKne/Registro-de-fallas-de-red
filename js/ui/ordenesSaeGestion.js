@@ -1,4 +1,4 @@
-import { AUTH_ROLES } from '../config.js';
+import { AUTH_ROLES, GESTION_CACHE_TTL_MS } from '../config.js';
 import { escapeHtml } from '../domain/formatters.js';
 import { normalizeSearchText } from '../domain/olt.js';
 import { deleteOrdenSae, fetchOrdenesSae } from '../services/api.js';
@@ -11,6 +11,9 @@ const SLA_LIMIT_SECONDS = 15 * 60;
 const boundElements = new WeakSet();
 
 let ordersList = [];
+let hasLoaded = false;
+let lastLoadedAt = 0;
+let lastLoadedApiBase = '';
 let isLoading = false;
 let loadError = '';
 let isDeleting = false;
@@ -84,8 +87,25 @@ function getSlaPillClass(order) {
   return 'actualizacion';
 }
 
+function isCacheFresh(apiBase, ttlMs = GESTION_CACHE_TTL_MS) {
+  return (
+    hasLoaded &&
+    !loadError &&
+    lastLoadedApiBase === apiBase &&
+    Date.now() - lastLoadedAt < ttlMs
+  );
+}
+
+export function invalidateOrdenesSaeGestionCache() {
+  lastLoadedAt = 0;
+}
+
 export function syncOrdenesSaeGestionCountBadge(actorRole) {
-  const countText = isSuperadmin(actorRole) ? String(ordersList.length) : '0';
+  const countText = isSuperadmin(actorRole)
+    ? hasLoaded
+      ? String(ordersList.length)
+      : '—'
+    : '0';
   document.querySelectorAll?.('#gTabs [data-gcount]')?.forEach?.((el) => {
     if (el?.dataset?.gcount === 'ordenes-sae') {
       el.textContent = countText;
@@ -95,6 +115,9 @@ export function syncOrdenesSaeGestionCountBadge(actorRole) {
 
 export function setOrdenesSaeGestionList(items) {
   ordersList = Array.isArray(items) ? [...items] : [];
+  hasLoaded = true;
+  lastLoadedAt = Date.now();
+  lastLoadedApiBase = store.apiBaseUrl;
   loadError = '';
   syncOrdenesSaeGestionCountBadge();
 }
@@ -105,6 +128,9 @@ export function getOrdenesSaeGestionList() {
 
 export function resetOrdenesSaeGestionState() {
   ordersList = [];
+  hasLoaded = false;
+  lastLoadedAt = 0;
+  lastLoadedApiBase = '';
   isLoading = false;
   loadError = '';
   isDeleting = false;
@@ -231,12 +257,18 @@ export function renderOrdenesSaeGestion(actorRole) {
   listEl.innerHTML = head + rowsHtml + footer;
 }
 
-export async function loadOrdenesSaeGestion(actorRole) {
+export async function loadOrdenesSaeGestion(
+  actorRole,
+  { force = true, ttlMs = GESTION_CACHE_TTL_MS } = {}
+) {
   if (!isSuperadmin(actorRole)) {
     return { ok: false, error: 'FORBIDDEN' };
   }
 
   const requestApiBase = store.apiBaseUrl;
+  if (!force && (isLoading || isCacheFresh(requestApiBase, ttlMs))) {
+    return { ok: true, data: getOrdenesSaeGestionList(), cached: true };
+  }
   isLoading = true;
   loadError = '';
   if (isOrdenesSaeTabActive() && !ordersList.length) {
@@ -289,6 +321,8 @@ async function handleDeleteOrdenSae(orderId, actorRole) {
   try {
     await deleteOrdenSae(store.apiBaseUrl, numericId);
     ordersList = ordersList.filter((entry) => Number(entry?.id) !== numericId);
+    lastLoadedAt = Date.now();
+    lastLoadedApiBase = store.apiBaseUrl;
     syncOrdenesSaeGestionCountBadge(actorRole);
     if (isOrdenesSaeTabActive()) {
       renderOrdenesSaeGestion(actorRole);

@@ -1,4 +1,4 @@
-import { AUTH_ROLES } from '../config.js';
+import { AUTH_ROLES, GESTION_CACHE_TTL_MS } from '../config.js';
 import { escapeHtml, formatFriendlyDate } from '../domain/formatters.js';
 import { normalizeSearchText } from '../domain/olt.js';
 import {
@@ -23,6 +23,9 @@ const boundDocs = new WeakSet();
 
 let remitidosList = [];
 let destinosList = [];
+let hasLoaded = false;
+let lastLoadedAt = 0;
+let lastLoadedApiBase = '';
 let visibilityFilter = 'all';
 let isLoading = false;
 let loadError = '';
@@ -66,8 +69,25 @@ function getEstadoMeta(estado) {
   return ESTADO_META[key] || { label: key || 'Pendiente', cls: 'rem-pendiente' };
 }
 
+function isCacheFresh(apiBase, ttlMs = GESTION_CACHE_TTL_MS) {
+  return (
+    hasLoaded &&
+    !loadError &&
+    lastLoadedApiBase === apiBase &&
+    Date.now() - lastLoadedAt < ttlMs
+  );
+}
+
+export function invalidateRemitidosGestionCache() {
+  lastLoadedAt = 0;
+}
+
 export function syncRemitidosGestionCountBadge(actorRole) {
-  const countText = isSuperadmin(actorRole) ? String(remitidosList.length) : '0';
+  const countText = isSuperadmin(actorRole)
+    ? hasLoaded
+      ? String(remitidosList.length)
+      : '—'
+    : '0';
   document.querySelectorAll?.('#gTabs [data-gcount]')?.forEach?.((el) => {
     if (el?.dataset?.gcount === 'remitidos') {
       el.textContent = countText;
@@ -80,6 +100,9 @@ export function setRemitidosGestionList(items, destinos = null) {
   if (Array.isArray(destinos)) {
     destinosList = [...destinos];
   }
+  hasLoaded = true;
+  lastLoadedAt = Date.now();
+  lastLoadedApiBase = store.apiBaseUrl;
   loadError = '';
   syncRemitidosGestionCountBadge();
 }
@@ -91,6 +114,9 @@ export function getRemitidosGestionList() {
 export function resetRemitidosGestionState() {
   remitidosList = [];
   destinosList = [];
+  hasLoaded = false;
+  lastLoadedAt = 0;
+  lastLoadedApiBase = '';
   visibilityFilter = 'all';
   isLoading = false;
   loadError = '';
@@ -348,12 +374,18 @@ export function renderRemitidosGestion(actorRole) {
   listEl.innerHTML = visChipsHtml + head + rowsHtml + footer;
 }
 
-export async function loadRemitidosGestion(actorRole) {
+export async function loadRemitidosGestion(
+  actorRole,
+  { force = true, ttlMs = GESTION_CACHE_TTL_MS } = {}
+) {
   if (!isSuperadmin(actorRole)) {
     return { ok: false, error: 'FORBIDDEN' };
   }
 
   const requestApiBase = store.apiBaseUrl;
+  if (!force && (isLoading || isCacheFresh(requestApiBase, ttlMs))) {
+    return { ok: true, data: getRemitidosGestionList(), cached: true };
+  }
   isLoading = true;
   loadError = '';
   if (isRemitidosTabActive() && !remitidosList.length) {
@@ -424,6 +456,8 @@ async function handleSaveRemitidoEdit(actorRole) {
       }
     }
     closeRemitidoEditModal();
+    lastLoadedAt = Date.now();
+    lastLoadedApiBase = store.apiBaseUrl;
     syncRemitidosGestionCountBadge(actorRole);
     if (isRemitidosTabActive()) {
       renderRemitidosGestion(actorRole);
@@ -471,6 +505,8 @@ async function handleToggleHidden(derivacionId, actorRole) {
     } else {
       item.oculto = nextOculto;
     }
+    lastLoadedAt = Date.now();
+    lastLoadedApiBase = store.apiBaseUrl;
     showToast(nextOculto ? 'Remitido ocultado' : 'Remitido visible nuevamente', 'check-circle');
     await onRemitidosChangedHandler?.();
   } catch (err) {
@@ -508,6 +544,8 @@ async function handleDeleteRemitido(derivacionId, actorRole) {
   try {
     await deleteDerivacion(store.apiBaseUrl, numericId);
     remitidosList = remitidosList.filter((entry) => Number(entry?.id) !== numericId);
+    lastLoadedAt = Date.now();
+    lastLoadedApiBase = store.apiBaseUrl;
     syncRemitidosGestionCountBadge(actorRole);
     if (isRemitidosTabActive()) {
       renderRemitidosGestion(actorRole);

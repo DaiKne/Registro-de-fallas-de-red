@@ -8,6 +8,7 @@ import {
 } from '../js/domain/smartOlt.js';
 import { HttpError } from './errors.js';
 import { nowCaracasSql } from './mappers.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 
 const DEFAULT_AGENT_HEALTH = Object.freeze({ status: 'unknown' });
 
@@ -114,11 +115,11 @@ export async function saveSmartOltSnapshot(db, payload, receivedAtIso = new Date
     throw new HttpError(400, 'snapshot debe ser un objeto válido', 'INVALID_SMARTOLT_PAYLOAD');
   }
 
-  await ensureSmartOltTables(db);
-
-  const existing = await db
-    .prepare('SELECT snapshot_json, collected_at, received_at FROM smartolt_snapshot WHERE id = 1')
-    .first();
+  const existing = await withEnsuredSchema(db, ensureSmartOltTables, () =>
+    db
+      .prepare('SELECT snapshot_json, collected_at, received_at FROM smartolt_snapshot WHERE id = 1')
+      .first()
+  );
 
   const hasSnapshot = payload.snapshot !== undefined && payload.snapshot !== null;
   const normalizedReceivedAt =
@@ -165,13 +166,13 @@ export async function getSmartOltSnapshot(
   db,
   { nowMs = Date.now(), staleAfterMs = 180_000 } = {}
 ) {
-  await ensureSmartOltTables(db);
-
-  const row = await db
-    .prepare(
-      'SELECT snapshot_json, agent_health_json, collected_at, received_at FROM smartolt_snapshot WHERE id = 1'
-    )
-    .first();
+  const row = await withEnsuredSchema(db, ensureSmartOltTables, () =>
+    db
+      .prepare(
+        'SELECT snapshot_json, agent_health_json, collected_at, received_at FROM smartolt_snapshot WHERE id = 1'
+      )
+      .first()
+  );
 
   const agentHealth = parseJsonObject(row?.agent_health_json) || { ...DEFAULT_AGENT_HEALTH };
   const data = parseJsonObject(row?.snapshot_json);

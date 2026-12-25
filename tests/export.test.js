@@ -19,6 +19,8 @@ import {
   buildCierresXlsx,
   buildNotificacionesJson,
   buildNotificacionesExportFilename,
+  NOTIFICACIONES_EXPORT_COLUMNS,
+  buildNotificacionesXlsx,
 } from '../js/domain/export.js';
 import { crc32 } from '../js/domain/xlsx.js';
 
@@ -582,6 +584,7 @@ describe('export domain logic', () => {
     assert.match(pExportMatch[1], /id="eNotifMonth"/);
     assert.match(pExportMatch[1], /id="eNotifCategoria"/);
     assert.match(pExportMatch[1], /id="eNotifDate"/);
+    assert.match(pExportMatch[1], /id="btnExportNotificacionesExcel"/);
     assert.match(pExportMatch[1], /id="btnExportNotificacionesJson"/);
     assert.match(css, /\.export-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 
@@ -624,5 +627,100 @@ describe('export domain logic', () => {
       }),
       'notificaciones_noc_operaciones_2026-12-18.json'
     );
+    assert.equal(
+      buildNotificacionesExportFilename('xlsx', {
+        month: '2026-12',
+        date: '2026-12-18',
+        categoria: 'operaciones',
+      }),
+      'notificaciones_noc_operaciones_2026-12-18.xlsx'
+    );
+  });
+
+  it('builds valid multi-sheet Notificaciones .xlsx with KPI formulas, pill styles, escaping, and Resumen sheet', () => {
+    assert.equal(NOTIFICACIONES_EXPORT_COLUMNS.length, 11);
+    const bytes = buildNotificacionesXlsx(
+      [
+        {
+          id: 101,
+          createdAt: '2026-12-18 13:10:00',
+          categoria: 'operaciones',
+          destinoRol: 'noc',
+          tipo: 'operaciones_recibida',
+          titulo: 'Orden <recibida> & "confirmada"\u0000\u0007',
+          mensaje: 'Técnico A marcó como recibida la orden',
+          actorNombre: 'Técnico A',
+          correlativo: '000012',
+          derivacionId: 7,
+          payload: { derivacionId: 7, nota: 'OK <test>' },
+        },
+        {
+          id: 102,
+          createdAt: '2026-12-18 14:20:00',
+          categoria: 'derivacion',
+          destinoRol: 'tecnico',
+          tipo: 'derivacion_creada',
+          titulo: 'Nueva derivación NOC',
+          mensaje: 'Atender nodo sur',
+          actorNombre: 'David Moro',
+          correlativo: '000015',
+          derivacionId: 9,
+          payload: {},
+        },
+        {
+          id: 103,
+          createdAt: '2026-12-18 15:00:00',
+          categoria: 'adminolt',
+          destinoRol: 'noc',
+          tipo: 'adminolt_cambio_estado',
+          titulo: 'OLT caida',
+          mensaje: 'Sin respuesta SNMP',
+          actorNombre: '',
+          correlativo: null,
+          derivacionId: null,
+          payload: { olt: 'OLT-1' },
+        },
+      ],
+      {
+        month: '2026-12',
+        date: '2026-12-18',
+        categoria: 'operaciones',
+        destino: 'noc',
+        generatedAt: new Date('2026-12-18T17:15:00.000Z'),
+      }
+    );
+
+    const entries = readZipEntries(bytes);
+    const sheet1 = entries.get('xl/worksheets/sheet1.xml');
+    assert.ok(sheet1);
+    assert.match(sheet1, /tabSelected="1"/);
+    assert.match(sheet1, /ySplit="7"/);
+    assert.match(sheet1, /<autoFilter ref="A7:K10"\/>/);
+    assert.match(sheet1, /<f>COUNTA\(A8:A10\)<\/f><v>3<\/v>/);
+    assert.match(sheet1, /<f>COUNTIF\(D8:D10,&quot;NOC&quot;\)<\/f><v>2<\/v>/);
+    assert.match(sheet1, /<f>COUNTIF\(D8:D10,&quot;Operaciones&quot;\)<\/f><v>1<\/v>/);
+    assert.match(sheet1, /<f>COUNT\(J8:J10\)<\/f><v>2<\/v>/);
+    assert.match(sheet1, /<c r="A8" s="\d+"><v>101<\/v><\/c>/);
+    assert.match(sheet1, /<c r="J8" s="\d+"><v>7<\/v><\/c>/);
+
+    const sharedStrings = entries.get('xl/sharedStrings.xml');
+    assert.match(sharedStrings, /NOC WAVE  ·  HISTORIAL DE NOTIFICACIONES/);
+    assert.match(sharedStrings, /Orden &lt;recibida&gt; &amp; &quot;confirmada&quot;/);
+    assert.doesNotMatch(sharedStrings, /\u0000|\u0007/);
+    assert.match(sharedStrings, /DISTRIBUCIÓN POR CATEGORÍA/);
+    assert.match(sharedStrings, /DISTRIBUCIÓN POR DESTINO/);
+    assert.match(sharedStrings, /ACTIVIDAD POR ACTOR/);
+
+    const workbookXml = entries.get('xl/workbook.xml');
+    assert.match(workbookXml, /name="Notificaciones"/);
+    assert.match(workbookXml, /name="Resumen"/);
+  });
+
+  it('builds valid Notificaciones .xlsx cleanly with 0 items without formula ranges', () => {
+    const bytes = buildNotificacionesXlsx([]);
+    const entries = readZipEntries(bytes);
+    const sheet1 = entries.get('xl/worksheets/sheet1.xml');
+    assert.match(sheet1, /<autoFilter ref="A7:K7"\/>/);
+    assert.doesNotMatch(sheet1, /<f>/);
   });
 });

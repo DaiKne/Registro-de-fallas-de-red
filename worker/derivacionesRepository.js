@@ -18,6 +18,7 @@ import {
   padCorrelativo,
 } from './mappers.js';
 import { createRegistro, findRegistrosByCorrelativo } from './registroRepository.js';
+import { withEnsuredSchema } from './schemaGuard.js';
 
 export const VALID_DERIVACION_ESTADOS = new Set(['PENDIENTE', 'EN_PROCESO', 'RESUELTO']);
 
@@ -445,7 +446,6 @@ function parseOptionalListLimit(rawLimit) {
  * Atomically finalizes an active event in `registros` and creates its `derivaciones` record.
  */
 export async function createDerivacion(db, body, session, nowDate = new Date()) {
-  await ensureDerivacionesTimestamps(db);
   const tecnicoUsuarioId = parseRequiredPositiveId(
     body?.tecnicoUsuarioId ?? body?.tecnico_usuario_id,
     'El técnico asignado es inválido',
@@ -582,25 +582,27 @@ export async function createDerivacion(db, body, session, nowDate = new Date()) 
     const finalizedDbId = Number(createdReg.data.dbId);
     let insertRes;
     try {
-      insertRes = await db
-        .prepare(
-          'INSERT INTO derivaciones ' +
-            '(registro_id, correlativo, tecnico_usuario_id, observacion_derivacion, fecha_derivacion, area_derivada, remitido_por, estado) ' +
-            'SELECT ?, ?, ?, ?, ?, ?, ?, ? ' +
-            'WHERE NOT EXISTS (SELECT 1 FROM derivaciones WHERE correlativo = ?)'
-        )
-        .bind(
-          finalizedDbId,
-          paddedCorr,
-          tecnicoUsuarioId,
-          observacionDerivacion !== '' ? observacionDerivacion : null,
-          nowSql,
-          areaDerivada,
-          remitidoPor,
-          'PENDIENTE',
-          paddedCorr
-        )
-        .run();
+      insertRes = await withEnsuredSchema(db, ensureDerivacionesTimestamps, () =>
+        db
+          .prepare(
+            'INSERT INTO derivaciones ' +
+              '(registro_id, correlativo, tecnico_usuario_id, observacion_derivacion, fecha_derivacion, area_derivada, remitido_por, estado) ' +
+              'SELECT ?, ?, ?, ?, ?, ?, ?, ? ' +
+              'WHERE NOT EXISTS (SELECT 1 FROM derivaciones WHERE correlativo = ?)'
+          )
+          .bind(
+            finalizedDbId,
+            paddedCorr,
+            tecnicoUsuarioId,
+            observacionDerivacion !== '' ? observacionDerivacion : null,
+            nowSql,
+            areaDerivada,
+            remitidoPor,
+            'PENDIENTE',
+            paddedCorr
+          )
+          .run()
+      );
     } catch (err) {
       await db.prepare('DELETE FROM registros WHERE id = ?').bind(finalizedDbId).run().catch(() => {});
       if (/UNIQUE/i.test(String(err?.message || ''))) {
@@ -638,7 +640,6 @@ export async function createDerivacion(db, body, session, nowDate = new Date()) 
  * Lists remitted reports for NOC operators with stats and optional filters.
  */
 export async function listDerivaciones(db, filters = {}) {
-  await ensureDerivacionesTimestamps(db);
   const month = readScalarString(filters?.month, 'month');
   if (month !== '' && !/^\d{4}-\d{2}$/.test(month)) {
     throw new HttpError(400, 'El parámetro month debe tener formato YYYY-MM', 'INVALID_FILTER', {
@@ -658,7 +659,6 @@ export async function listDerivaciones(db, filters = {}) {
   }
   const statsWhereSql =
     statsWhereClauses.length > 0 ? `WHERE ${statsWhereClauses.join(' AND ')}` : '';
-  const stats = await computeDerivacionStats(db, statsWhereSql, statsParams);
 
   const whereClauses = [];
   const params = [];
@@ -703,7 +703,11 @@ export async function listDerivaciones(db, filters = {}) {
   sql += ' ORDER BY d.id DESC LIMIT ?';
   params.push(limit);
 
-  const { results } = await db.prepare(sql).bind(...params).all();
+  const { stats, results } = await withEnsuredSchema(db, ensureDerivacionesTimestamps, async () => {
+    const statsRes = await computeDerivacionStats(db, statsWhereSql, statsParams);
+    const listRes = await db.prepare(sql).bind(...params).all();
+    return { stats: statsRes, results: listRes.results };
+  });
   return {
     data: (results || []).map(mapDerivacionRow),
     stats,
@@ -714,7 +718,6 @@ export async function listDerivaciones(db, filters = {}) {
  * Lists derivations visible to the authenticated technician user or their department (`area`).
  */
 export async function listDerivacionesForTecnico(db, tecnicoUserId, filters = {}) {
-  await ensureDerivacionesTimestamps(db);
   const actor = await resolveTecnicoUser(db, tecnicoUserId);
 
   const scopeClause =
@@ -722,12 +725,6 @@ export async function listDerivacionesForTecnico(db, tecnicoUserId, filters = {}
       ? `(d.tecnico_usuario_id = ? OR ${EFFECTIVE_AREA_EXPR} = ?)`
       : 'd.tecnico_usuario_id = ?';
   const scopeParams = actor.areaKey !== '' ? [actor.id, actor.areaKey] : [actor.id];
-
-  const stats = await computeDerivacionStats(
-    db,
-    `WHERE ${scopeClause} AND COALESCE(d.oculto, 0) = 0`,
-    scopeParams
-  );
 
   const whereClauses = [scopeClause, 'COALESCE(d.oculto, 0) = 0'];
   const params = [...scopeParams];
@@ -744,7 +741,15 @@ export async function listDerivacionesForTecnico(db, tecnicoUserId, filters = {}
   }
 
   const sql = `${BASE_DERIVACION_SELECT} WHERE ${whereClauses.join(' AND ')} ORDER BY d.id DESC`;
-  const { results } = await db.prepare(sql).bind(...params).all();
+  const { stats, results } = await withEnsuredSchema(db, ensureDerivacionesTimestamps, async () => {
+    const statsRes = await computeDerivacionStats(
+      db,
+      `WHERE ${scopeClause} AND COALESCE(d.oculto, 0) = 0`,
+      scopeParams
+    );
+    const listRes = await db.prepare(sql).bind(...params).all();
+    return { stats: statsRes, results: listRes.results };
+  });
 
   return {
     data: (results || []).map(mapDerivacionRow),
@@ -761,7 +766,6 @@ export async function markDerivacionesVistoByTecnico(
   body = {},
   nowDate = new Date()
 ) {
-  await ensureDerivacionesTimestamps(db);
   const actor = await resolveTecnicoUser(db, tecnicoUserId);
 
   const rawList = Array.isArray(body?.ids)
@@ -792,14 +796,16 @@ export async function markDerivacionesVistoByTecnico(
   const scopeParams = actor.areaKey !== '' ? [actor.id, actor.areaKey] : [actor.id];
   const placeholders = cleanIds.map(() => '?').join(', ');
 
-  const eligibleRes = await db
-    .prepare(
-      'SELECT d.id FROM derivaciones d ' +
-        'LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ' +
-        `WHERE ${scopeClause} AND COALESCE(d.oculto, 0) = 0 AND d.visto_at IS NULL AND d.id IN (${placeholders})`
-    )
-    .bind(...scopeParams, ...cleanIds)
-    .all();
+  const eligibleRes = await withEnsuredSchema(db, ensureDerivacionesTimestamps, () =>
+    db
+      .prepare(
+        'SELECT d.id FROM derivaciones d ' +
+          'LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ' +
+          `WHERE ${scopeClause} AND COALESCE(d.oculto, 0) = 0 AND d.visto_at IS NULL AND d.id IN (${placeholders})`
+      )
+      .bind(...scopeParams, ...cleanIds)
+      .all()
+  );
   const eligibleIds = (Array.isArray(eligibleRes?.results) ? eligibleRes.results : [])
     .map((r) => Number(r?.id ?? 0))
     .filter((id) => id > 0);
@@ -833,7 +839,6 @@ export async function updateDerivacionByTecnicoWithEvent(
   body = {},
   nowDate = new Date()
 ) {
-  await ensureDerivacionesTimestamps(db);
   const id = parseRequiredPositiveId(
     derivacionId,
     'El ID de la derivación es inválido',
@@ -865,18 +870,20 @@ export async function updateDerivacionByTecnicoWithEvent(
     });
   }
 
-  const existing = await db
-    .prepare(
-      'SELECT d.id, d.tecnico_usuario_id, d.area_derivada, d.estado, d.observacion_area, ' +
-        'd.recibido_at, d.recibido_por_usuario_id, d.recibido_por_nombre, ' +
-        'd.comentario_at, d.comentario_por_usuario_id, d.comentario_por_nombre, ' +
-        'd.oculto, u.area AS tecnico_area ' +
-        'FROM derivaciones d ' +
-        'LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ' +
-        'WHERE d.id = ? LIMIT 1'
-    )
-    .bind(id)
-    .first();
+  const existing = await withEnsuredSchema(db, ensureDerivacionesTimestamps, () =>
+    db
+      .prepare(
+        'SELECT d.id, d.tecnico_usuario_id, d.area_derivada, d.estado, d.observacion_area, ' +
+          'd.recibido_at, d.recibido_por_usuario_id, d.recibido_por_nombre, ' +
+          'd.comentario_at, d.comentario_por_usuario_id, d.comentario_por_nombre, ' +
+          'd.oculto, u.area AS tecnico_area ' +
+          'FROM derivaciones d ' +
+          'LEFT JOIN usuarios u ON u.id = d.tecnico_usuario_id ' +
+          'WHERE d.id = ? LIMIT 1'
+      )
+      .bind(id)
+      .first()
+  );
   if (!existing || Number(existing.oculto ?? 0) === 1) {
     throw new HttpError(404, 'Derivación no encontrada', 'NOT_FOUND');
   }
@@ -1082,17 +1089,15 @@ export async function updateDerivacionBySuperadmin(
   body = {},
   nowDate = new Date()
 ) {
-  await ensureDerivacionesTimestamps(db);
   const id = parseRequiredPositiveId(
     derivacionId,
     'El ID de la derivación es inválido',
     'INVALID_ID'
   );
 
-  const existing = await db
-    .prepare('SELECT * FROM derivaciones WHERE id = ? LIMIT 1')
-    .bind(id)
-    .first();
+  const existing = await withEnsuredSchema(db, ensureDerivacionesTimestamps, () =>
+    db.prepare('SELECT * FROM derivaciones WHERE id = ? LIMIT 1').bind(id).first()
+  );
   if (!existing) {
     throw new HttpError(404, 'Derivación no encontrada', 'NOT_FOUND');
   }
@@ -1279,17 +1284,15 @@ export async function updateDerivacionBySuperadmin(
  * Permanently deletes a derivation record by ID (superadmin only), keeping historical `registros`.
  */
 export async function deleteDerivacionBySuperadmin(db, derivacionId) {
-  await ensureDerivacionesTimestamps(db);
   const id = parseRequiredPositiveId(
     derivacionId,
     'El ID de la derivación es inválido',
     'INVALID_ID'
   );
 
-  const existing = await db
-    .prepare('SELECT id FROM derivaciones WHERE id = ? LIMIT 1')
-    .bind(id)
-    .first();
+  const existing = await withEnsuredSchema(db, ensureDerivacionesTimestamps, () =>
+    db.prepare('SELECT id FROM derivaciones WHERE id = ? LIMIT 1').bind(id).first()
+  );
   if (!existing) {
     throw new HttpError(404, 'Derivación no encontrada', 'NOT_FOUND');
   }
